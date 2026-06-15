@@ -1,0 +1,18 @@
+{
+  "hooks": {
+    "PreToolUse": [
+    ],
+    "PreCompact": [
+    ],
+    "SessionStart": [
+    ],
+    "PostToolUse": [
+    ],
+    "PostToolUseFailure": [
+    ],
+    "Stop": [
+    ],
+    "SessionEnd": [
+    ]
+  }
+}

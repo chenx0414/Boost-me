@@ -11,20 +11,26 @@ packages/*/dist-firefox/
 
 # Environment
 .env
+.env.local
+.env.*.local
 
 # Editor files
 .vscode/
 .zed/
 .idea/
-.claude/
-*.swp
-*.swo
-*~
 
-# Package specific
+# Build / cache
+.next/
+.turbo/
+.cache/
 .npm/
 coverage/
 .nyc_output/
+
+# Worktrees
+.worktrees/
+
+# Package specific
 .pi_config/
 tui-debug.log
 compaction-results/
@@ -39,3 +45,7 @@ plans/
 .pi/hf-sessions/
 .pi/hf-sessions-backup/
 collect.sh
+
+# MCP local overrides
+.mcp.json
+.mcp.local.json

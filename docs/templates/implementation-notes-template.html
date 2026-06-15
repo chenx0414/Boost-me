@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{PROJECT_NAME}} - 实现笔记</title>
+<style>
+/* ============================================================
+   Base
+   ============================================================ */
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 24px 20px 80px;
+  line-height: 1.7;
+  color: #24292e;
+  background: #fff;
+}
+
+h1 {
+  border-bottom: 2px solid #0366d6;
+  padding-bottom: 10px;
+  margin-top: 0;
+}
+
+h2 {
+  margin-top: 36px;
+  border-bottom: 1px solid #e1e4e8;
+  padding-bottom: 6px;
+}
+
+h3 {
+  margin-top: 24px;
+}
+
+a { color: #0366d6; }
+a:hover { text-decoration: underline; }
+
+code {
+  background: #f0f0f0;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-size: 0.9em;
+  font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+}
+
+pre {
+  background: #f6f8fa;
+  padding: 14px 16px;
+  border-radius: 6px;
+  overflow-x: auto;
+  font-size: 0.88em;
+  line-height: 1.5;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 12px 0;
+}
+
+th, td {
+  border: 1px solid #dfe2e5;
+  padding: 8px 12px;
+  text-align: left;
+  vertical-align: top;
+}
+
+th {
+  background: #f6f8fa;
+  font-weight: 600;
+}
+
+hr {
+  border: none;
+  border-top: 2px solid #e1e4e8;
+  margin: 36px 0;
+}
+
+/* ============================================================
+   Page header
+   ============================================================ */
+.page-header {
+  background: #f6f8fa;
+  border-radius: 6px;
+  padding: 16px 20px;
+  margin-bottom: 24px;
+}
+
+.page-header p {
+  margin: 4px 0;
+  font-size: 0.92em;
+  color: #586069;
+}
+
+.page-header strong {
+  color: #24292e;
+}
+
+/* ============================================================
+   TOC — 目录导航
+   ============================================================ */
+nav.toc {
+  background: #f6f8fa;
+  border: 1px solid #e1e4e8;
+  border-radius: 6px;
+  padding: 16px 20px;
+  margin-bottom: 32px;
+}
+
+nav.toc summary {
+  font-weight: 600;
+  font-size: 1.05em;
+  cursor: pointer;
+  user-select: none;
+}
+
+nav.toc summary:hover {
+  color: #0366d6;
+}
+
+nav.toc ol {
+  margin: 12px 0 0 0;
+  padding-left: 24px;
+}
+
+nav.toc ol li {
+  margin: 4px 0;
+}
+
+nav.toc ol ol {
+  margin-top: 2px;
+  padding-left: 20px;
+}
+
+nav.toc ol ol li {
+  font-size: 0.95em;
+}
+
+nav.toc .toc-part-label {
+  font-weight: 600;
+  color: #586069;
+}
+
+nav.toc .toc-count {
+  color: #586069;
+  font-size: 0.88em;
+}
+
+/* ============================================================
+   Part divider
+   ============================================================ */
+.part-title {
+  border-left: 4px solid #0366d6;
+  padding-left: 14px;
+  margin-top: 48px;
+  font-size: 1.3em;
+  color: #0366d6;
+  border-bottom: none;
+}
+
+/* ============================================================
+   Callout boxes — 统一配色体系
+   ============================================================ */
+.callout {
+  padding: 10px 14px;
+  margin: 12px 0;
+  border-radius: 4px;
+  border-left: 4px solid;
+}
+
+.decision {
+  background: #d1ecf1;
+  border-left-color: #17a2b8;
+}
+
+.deviation {
+  background: #fff3e6;
+  border-left-color: #fd7e14;
+}
+
+.issue {
+  background: #fff8e1;
+  border-left-color: #ffc107;
+}
+
+.backlog-item {
+  background: #f3eef9;
+  border-left-color: #6f42c1;
+}
+
+.delivery {
+  background: #e6f9ed;
+  border-left-color: #28a745;
+}
+
+/* ============================================================
+   Badges
+   ============================================================ */
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 0.78em;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.badge-open     { background: #fff3cd; color: #856404; }
+.badge-resolved { background: #d4edda; color: #155724; }
+.badge-wontfix  { background: #e2e3e5; color: #6c757d; }
+
+.badge-p0 { background: #f8d7da; color: #721c24; }
+.badge-p1 { background: #fff3cd; color: #856404; }
+.badge-p2 { background: #d6d8db; color: #495057; }
+
+/* ============================================================
+   Back-to-top link
+   ============================================================ */
+.back-to-top {
+  font-size: 0.85em;
+  float: right;
+  font-weight: normal;
+}
+
+/* ============================================================
+   Requirement block (Part II)
+   ============================================================ */
+section.req-block {
+  border-top: 2px solid #e1e4e8;
+  padding-top: 20px;
+  margin-top: 32px;
+}
+
+section.req-block:target {
+  background: #fffbdd;
+  padding: 20px 16px;
+  border-radius: 6px;
+  border-top-color: #f0c000;
+}
+
+.req-block h2 {
+  border-bottom: none;
+  margin-top: 0;
+  color: #24292e;
+}
+
+.req-block .req-meta {
+  color: #586069;
+  font-size: 0.9em;
+  margin-bottom: 16px;
+}
+
+.req-block .req-meta a {
+  color: #586069;
+}
+
+/* ============================================================
+   Print
+   ============================================================ */
+@media print {
+  body { max-width: none; padding: 0; font-size: 11pt; }
+  nav.toc, .back-to-top { display: none; }
+  .callout, .decision, .deviation, .issue, .backlog-item, .delivery {
+    background: none !important;
+    border-left: 2px solid #aaa;
+    padding: 6px 10px;
+  }
+  h2, h3 { page-break-after: avoid; }
+  section.req-block { page-break-before: always; }
+  .page-header { background: none; border-bottom: 1px solid #000; border-radius: 0; }
+}
+</style>
+</head>
+<body>
+
+<!-- ============================================================
+     页眉
+     ============================================================ -->
+<div class="page-header">
+  <h1>{{PROJECT_NAME}} - 实现笔记</h1>
+  <p><strong>分支:</strong> {{BRANCH}}</p>
+  <p><strong>最后更新:</strong> {{LAST_UPDATED}}</p>
+  <p><strong>模板版本:</strong> v1.0 — 使用前删除所有 <code>&lt;!-- EXAMPLE --&gt;</code> 标记的示例条目</p>
+</div>
+
+<!-- ============================================================
+     目录导航 (TOC)
+     每次追加后需同步更新：计数 + Part II 需求列表
+     ============================================================ -->
+<nav class="toc" id="toc">
+  <details open>
+    <summary>目录</summary>
+
+    <!-- ═══ Part I ═══ -->
+    <ol>
+      <li><span class="toc-part-label">Part I — 跨需求共享记录</span>
+        <ol>
+          <li><a href="#sec-design-decisions">设计决策</a> <span class="toc-count">(<!-- DECISION-COUNT -->0<!-- /DECISION-COUNT --> 条)</span></li>
+          <li><a href="#sec-deviations">实现偏差</a> <span class="toc-count">(<!-- DEVIATION-COUNT -->0<!-- /DEVIATION-COUNT --> 条)</span></li>
+          <li><a href="#sec-tradeoffs">权衡取舍</a> <span class="toc-count">(<!-- TRADEOFF-COUNT -->0<!-- /TRADEOFF-COUNT --> 条)</span></li>
+          <li><a href="#sec-issues">未决问题</a> <span class="toc-count">(<!-- ISSUE-COUNT -->0<!-- /ISSUE-COUNT --> 条)</span></li>
+          <li><a href="#sec-backlog">Backlog</a> <span class="toc-count">(<!-- BACKLOG-COUNT -->0<!-- /BACKLOG-COUNT --> 条)</span></li>
+        </ol>
+      </li>
+      <!-- ═══ Part II ═══ -->
+      <li><span class="toc-part-label">Part II — 需求交付记录</span>
+        <ol>
+          <!-- REQ-LIST-START -->
+          <!-- REQ-LIST-END -->
+        </ol>
+      </li>
+    </ol>
+  </details>
+</nav>
+
+<!-- ============================================================
+     Part I — 跨需求共享记录
+     ============================================================ -->
+
+<h2 class="part-title">Part I — 跨需求共享记录</h2>
+
+<!-- ──────────────────────────────────────────────
+     SECTION: 设计决策
+     追加规则: 每条一个 .decision callout
+     ────────────────────────────────────────────── -->
+<h2 id="sec-design-decisions">
+  1. 设计决策
+  <a href="#toc" class="back-to-top">↑ 目录</a>
+</h2>
+
+<!-- EXAMPLE-START: 完成首个需求后删除 -->
+<div class="decision">
+  <h3>示例: <占位决策标题></h3>
+  <p><strong>选择:</strong> <描述具体选择></p>
+  <p><strong>原因:</strong> <为什么该选择更合适></p>
+  <p><strong>代价:</strong> <当前方案的已知代价或限制></p>
+  <p><em>2026-06-XX — 来源: 需求 1</em></p>
+</div>
+<!-- EXAMPLE-END -->
+
+<!-- SECTION-END: design-decisions -->
+
+<!-- ──────────────────────────────────────────────
+     SECTION: 实现偏差
+     追加规则: 每条一个 .deviation callout
+     ────────────────────────────────────────────── -->
+<h2 id="sec-deviations">
+  2. 实现偏差
+  <a href="#toc" class="back-to-top">↑ 目录</a>
+</h2>
+
+<!-- EXAMPLE-START: 完成首个需求后删除 -->
+<div class="deviation">
+  <h3>示例: <占位偏差标题></h3>
+  <p><strong>偏差:</strong> <与 Spec 不一致的地方></p>
+  <p><strong>原因:</strong> <偏离原因></p>
+  <p><strong>影响:</strong> <是否影响最终交付></p>
+  <p><em>2026-06-XX — 来源: 需求 1</em></p>
+</div>
+<!-- EXAMPLE-END -->
+
+<!-- SECTION-END: deviations -->
+
+<!-- ──────────────────────────────────────────────
+     SECTION: 权衡取舍
+     追加规则: 每条记录列出方案 A vs B + 选择理由
+     ────────────────────────────────────────────── -->
+<h2 id="sec-tradeoffs">
+  3. 权衡取舍
+  <a href="#toc" class="back-to-top">↑ 目录</a>
+</h2>
+
+<!-- EXAMPLE-START: 完成首个需求后删除 -->
+<h3>示例: <占位取舍标题></h3>
+<p><strong>考虑过的方案:</strong></p>
+<ul>
+  <li>A) <方案A描述> — <优点/缺点></li>
+  <li>B) <方案B描述> — <优点/缺点></li>
+</ul>
+<p><strong>选择了 <方案>:</strong> <理由></p>
+<p><strong>代价:</strong> <放弃的收益></p>
+<p><em>2026-06-XX — 来源: 需求 1</em></p>
+<!-- EXAMPLE-END -->
+
+<!-- SECTION-END: tradeoffs -->
+
+<!-- ──────────────────────────────────────────────
+     SECTION: 未决问题
+     追加规则: 每条一个 .issue callout + 状态徽章
+     状态: open | resolved | wontfix
+     ────────────────────────────────────────────── -->
+<h2 id="sec-issues">
+  4. 未决问题
+  <a href="#toc" class="back-to-top">↑ 目录</a>
+</h2>
+
+<!-- EXAMPLE-START: 完成首个需求后删除 -->
+<div class="issue">
+  <h3>示例: <未决问题标题> <span class="badge badge-open">待确认</span></h3>
+  <p><strong>问题:</strong> <需要用户确认或外部条件的事项></p>
+  <p><strong>当前默认假设:</strong> <在确认前采用的临时方案></p>
+  <p><strong>后续可优化方向:</strong> <一旦确认后的改进路径></p>
+  <p><em>2026-06-XX — 来源: 需求 1</em></p>
+</div>
+<!-- EXAMPLE-END -->
+
+<!-- SECTION-END: issues -->
+
+<!-- ──────────────────────────────────────────────
+     SECTION: Backlog
+     追加规则: 每条一个 .backlog-item callout + 优先级徽章
+     优先级: P0 (必须), P1 (应该), P2 (可延后)
+     ────────────────────────────────────────────── -->
+<h2 id="sec-backlog">
+  5. Backlog
+  <a href="#toc" class="back-to-top">↑ 目录</a>
+</h2>
+
+<!-- EXAMPLE-START: 完成首个需求后删除 -->
+<div class="backlog-item">
+  <h3>示例: <Backlog 条目标题> <span class="badge badge-p1">P1</span></h3>
+  <p><strong>描述:</strong> <后续值得做的方向或新发现的改进思路></p>
+  <p><strong>发现来源:</strong> 需求 1 — <简述触发场景></p>
+  <p><em>2026-06-XX</em></p>
+</div>
+<!-- EXAMPLE-END -->
+
+<!-- SECTION-END: backlog -->
+
+<!-- ============================================================
+     Part II — 按需求交付记录
+     每完成一个需求，在下方追加一个 section.req-block
+     ============================================================ -->
+
+<h2 class="part-title">Part II — 需求交付记录</h2>
+
+<!-- ═══════════════════════════════════════════════
+     SECTION: 需求 N 模板
+     追加规则:
+     1. 复制从 "<!-- REQ-TEMPLATE-START -->" 到 "<!-- REQ-TEMPLATE-END -->" 之间的内容
+     2. 替换所有 {{ }} 占位符
+     3. 删除模板注释标记
+     4. 在 TOC 的 REQ-LIST 区域添加 <li><a href="#req-{{REQ_ID}}">需求 {{REQ_ID}}: {{REQ_TITLE}}</a></li>
+     5. 更新 TOC 中各分区的条目计数
+     ═══════════════════════════════════════════════ -->
+
+<!-- REQ-TEMPLATE-START: 追加新需求时复制此块，删除本行 -->
+<section class="req-block" id="req-{{REQ_ID}}">
+  <h2>需求 {{REQ_ID}}: {{REQ_TITLE}}</h2>
+  <p class="req-meta">
+    <strong>日期:</strong> {{REQ_DATE}} ·
+    <strong>Spec:</strong> <a href="{{REQ_SPEC}}">{{REQ_SPEC}}</a>
+  </p>
+
+  <!-- 本需求特有设计决策 -->
+  <h3>{{REQ_ID}}.1 设计决策</h3>
+  <!-- 如果本需求有 Part I 未覆盖的决策，在此处追加 .decision callout -->
+  <!-- 如果该决策值得跨需求共享，同时追加到 Part I §1 -->
+
+  <!-- 测试记录 -->
+  <h3>{{REQ_ID}}.2 测试记录</h3>
+
+  <h4>TDD 测试情况</h4>
+  <table>
+    <tr><th>模块</th><th>测试文件</th><th>测试数</th><th>状态</th></tr>
+    <!-- 按模块逐行追加 -->
+  </table>
+
+  <h4>全仓库测试</h4>
+  <p><strong>结果:</strong> <code>./test.sh</code> — <通过数>/<总数> 通过</p>
+
+  <h4>覆盖率</h4>
+  <p><strong>覆盖率:</strong> <XX>% — <满足/未满足> 80% 要求</p>
+  <p><strong>跳过测试:</strong> <无 / 说明必要原因></p>
+
+  <!-- 代码审查结果 -->
+  <h3>{{REQ_ID}}.3 代码审查</h3>
+  <table>
+    <tr><th>审查方式</th><th>发现数</th><th>已解决</th><th>状态</th></tr>
+    <tr>
+      <td><!-- 子代理 code review --></td>
+      <td><!-- 发现数 --></td>
+      <td><!-- 已解决数 --></td>
+      <td><!-- 通过 / 有遗留 --></td>
+    </tr>
+  </table>
+
+  <!-- 交付记录 -->
+  <h3>{{REQ_ID}}.4 交付记录</h3>
+  <table>
+    <tr><th>类别</th><th>详情</th></tr>
+    <tr><td>新增文件</td><td><!-- 每文件一行 --></td></tr>
+    <tr><td>修改文件</td><td><!-- 每文件一行 --></td></tr>
+    <tr><td>删除文件</td><td><!-- 每文件一行，无则写 "无" --></td></tr>
+    <tr><td>Git commit</td><td><code>{{COMMIT_HASH}}</code></td></tr>
+    <tr><td>Push 状态</td><td>{{PUSH_STATUS}}</td></tr>
+  </table>
+</section>
+<!-- REQ-TEMPLATE-END: 追加新需求时复制此块，删除本行 -->
+
+<!--
+  ============================================================
+  使用说明
+
+  1. 首次使用:
+     - 全局搜索替换 {{PROJECT_NAME}} / {{BRANCH}} / {{LAST_UPDATED}}
+     - 删除所有 <!-- EXAMPLE-START --> 到 <!-- EXAMPLE-END --> 的示例条目
+     - 删除本使用说明注释块
+     - 将文件另存为 docs/implementation-notes.html
+
+  2. 每完成一个需求:
+     - Part I 有新的共享记录 → 追加到对应分区末尾（<!-- SECTION-END --> 之前）
+     - Part II 追加一个新的 section.req-block（复制 REQ-TEMPLATE 块）
+     - 更新 TOC:
+       · 更新各分区计数（<!-- DECISION-COUNT --> 等标记之间）
+       · 在 REQ-LIST 区域添加需求锚点链接
+     - 更新页眉 {{LAST_UPDATED}}
+
+  3. 未决问题状态流转:
+     open → resolved（已确认/已解决）
+     open → wontfix（确认不做）
+     更新对应 .badge 即可
+
+  4. Backlog 升级:
+     当 Backlog 条目被纳入某个需求时，在条目末尾追加
+     "→ 已纳入需求 N"，并将优先级改为 P0
+  ============================================================
+-->
+
+</body>
+</html>
