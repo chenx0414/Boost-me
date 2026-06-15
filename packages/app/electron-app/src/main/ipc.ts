@@ -1,0 +1,136 @@
+/**
+ * IPC handler registration.
+ *
+ * The renderer never imports anything from the Pi SDK directly; it goes
+ * through contextBridge. This file is the only place that wires the
+ * SessionStore + PiClient to ipcMain channels.
+ *
+ * Tests can call `handleIpc(store, fakeIpcMain)` to assert the right
+ * channels are registered with the right handlers, without booting Electron.
+ */
+
+import { BrowserWindow, ipcMain } from "electron";
+import type { PiClient } from "./pi-client";
+import type { SessionStore } from "./session-store";
+import { IPC, type ApiResult, type ChatMessage, type ChatUpdateEvent, err, ok, type PiStatus, type SessionId, type SessionInfo } from "../shared/api";
+
+/** Minimal subset of `ipcMain` we depend on; lets us inject a mock in tests. */
+export interface IpcMainLike {
+	handle(
+		channel: string,
+		listener: (event: unknown, ...args: any[]) => Promise<unknown> | unknown,
+	): void;
+}
+
+export interface WindowBroadcaster {
+	webContents: { send: (channel: string, payload: unknown) => void };
+}
+
+export interface HandleIpcDeps {
+	store: SessionStore;
+	client: PiClient;
+	ipc: IpcMainLike;
+	getWindow: () => BrowserWindow | null;
+}
+
+export function handleIpc(deps: HandleIpcDeps): void {
+	const { store, client, ipc, getWindow } = deps;
+
+	ipc.handle(IPC.SessionList, async (): Promise<ApiResult<SessionInfo[]>> => {
+		try {
+			const list = await store.list();
+			return ok(list);
+		} catch (e) {
+			return err(messageOf(e));
+		}
+	});
+
+	ipc.handle(IPC.SessionCreate, async (_e, name?: string): Promise<ApiResult<SessionInfo>> => {
+		try {
+			const info = await store.create(name);
+			return ok(info);
+		} catch (e) {
+			return err(messageOf(e));
+		}
+	});
+
+	ipc.handle(IPC.SessionOpen, async (_e, id: SessionId): Promise<ApiResult<SessionInfo>> => {
+		try {
+			const info = await store.setActive(id);
+			return ok(info);
+		} catch (e) {
+			return err(messageOf(e));
+		}
+	});
+
+	ipc.handle(IPC.SessionDelete, async (_e, id: SessionId): Promise<ApiResult<true>> => {
+		try {
+			await store.delete(id);
+			return ok(true);
+		} catch (e) {
+			return err(messageOf(e));
+		}
+	});
+
+	ipc.handle(IPC.SessionRename, async (_e, id: SessionId, name: string): Promise<ApiResult<SessionInfo>> => {
+		try {
+			const info = await store.rename(id, name);
+			return ok(info);
+		} catch (e) {
+			return err(messageOf(e));
+		}
+	});
+
+	ipc.handle(IPC.ChatHistory, async (_e, id: SessionId): Promise<ApiResult<ChatMessage[]>> => {
+		try {
+			const history = await store.history(id);
+			return ok(history);
+		} catch (e) {
+			return err(messageOf(e));
+		}
+	});
+
+	ipc.handle(IPC.ChatSend, async (_e, id: SessionId, content: string): Promise<ApiResult<true>> => {
+		try {
+			await store.send(id, content);
+			return ok(true);
+		} catch (e) {
+			return err(messageOf(e));
+		}
+	});
+
+	ipc.handle(IPC.ChatAbort, async (_e, id: SessionId): Promise<ApiResult<true>> => {
+		try {
+			await store.abort(id);
+			return ok(true);
+		} catch (e) {
+			return err(messageOf(e));
+		}
+	});
+
+	ipc.handle(IPC.Status, async (): Promise<ApiResult<PiStatus>> => {
+		try {
+			// Pull the real status from the client so the Settings view
+			// reflects the actual provider / model / session state.
+			const status: PiStatus = {
+				...client.getStatus(),
+				sessionId: store.getActive(),
+			};
+			return ok(status);
+		} catch (e) {
+			return err(messageOf(e));
+		}
+	});
+}
+
+/** Broadcast a chat update to the focused BrowserWindow (if any). */
+export function broadcastChatUpdate(window: WindowBroadcaster | null, event: ChatUpdateEvent): void {
+	if (!window) return;
+	window.webContents.send(IPC.ChatOnUpdate, event);
+}
+
+function messageOf(e: unknown): string {
+	if (e instanceof Error) return e.message;
+	if (typeof e === "string") return e;
+	return "Unknown error";
+}

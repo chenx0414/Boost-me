@@ -1,0 +1,84 @@
+/**
+ * Shared types for the IPC bridge between Electron main, preload, and renderer.
+ *
+ * These types are duplicated on both sides of the contextBridge boundary.
+ * Keep them dependency-free so they can be imported from main (Node) and
+ * renderer (browser) without pulling in Pi/Electron types.
+ */
+
+/** Identifier for a session - opaque to the renderer. */
+export type SessionId = string;
+
+/** Roles a chat message can take. */
+export type MessageRole = "user" | "assistant" | "system";
+
+/** Tool call referenced from an assistant message. */
+export interface ToolCall {
+	id: string;
+	name: string;
+	arguments: Record<string, unknown>;
+}
+
+/** A single message in a chat. */
+export interface ChatMessage {
+	id: string;
+	role: MessageRole;
+	content: string;
+	toolCalls?: ToolCall[];
+	createdAt: number;
+}
+
+/** Lightweight session metadata, safe to send to the renderer. */
+export interface SessionInfo {
+	id: SessionId;
+	name: string;
+	cwd: string;
+	createdAt: number;
+	modifiedAt: number;
+	messageCount: number;
+	firstMessage: string;
+}
+
+/** Snapshot of provider / model state for the Settings view. */
+export interface PiStatus {
+	provider: string | null;
+	modelId: string | null;
+	thinkingLevel: string | null;
+	sessionId: SessionId | null;
+	sessionFile: string | null;
+	hasCredential: boolean;
+}
+
+/** Result envelope returned from every IPC handler. */
+export type ApiResult<T> =
+	| { ok: true; data: T }
+	| { ok: false; error: string };
+
+export const ok = <T>(data: T): ApiResult<T> => ({ ok: true, data });
+export const err = (error: string): ApiResult<never> => ({ ok: false, error });
+
+/** Channel names. Strings are duplicated in main/ipc.ts and preload/index.ts. */
+export const IPC = {
+	SessionList: "session:list",
+	SessionCreate: "session:create",
+	SessionOpen: "session:open",
+	SessionDelete: "session:delete",
+	SessionRename: "session:rename",
+	ChatHistory: "chat:history",
+	ChatSend: "chat:send",
+	ChatAbort: "chat:abort",
+	ChatOnUpdate: "chat:on-update",
+	Status: "status:get",
+} as const;
+
+export type IpcChannel = (typeof IPC)[keyof typeof IPC];
+
+/** Payload pushed from main to renderer when assistant text streams. */
+export interface ChatUpdateEvent {
+	sessionId: SessionId;
+	messageId: string;
+	delta?: string;
+	finalContent?: string;
+	toolCall?: ToolCall;
+	isStreaming: boolean;
+}

@@ -1,0 +1,142 @@
+// @vitest-environment happy-dom
+import { describe, expect, it, afterEach } from "vitest";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { App } from "../../src/renderer/App";
+import { installFakeApi, type FakeApiOptions } from "./fake-api";
+
+function bootApp(options: FakeApiOptions = {}): void {
+	const api = installFakeApi(options);
+	void api.session.list();
+	render(<App />);
+}
+
+afterEach(() => {
+	document.body.innerHTML = "";
+});
+
+describe("App integration", () => {
+	it("renders the chat view by default with the Boost-me brand", async () => {
+		bootApp();
+		await waitFor(() => expect(screen.getAllByText("Boost-me").length).toBeGreaterThan(0));
+		expect(screen.getByTestId("chat-view")).toBeInTheDocument();
+	});
+
+	it("switches to the settings view when the Settings tab is clicked", async () => {
+		bootApp();
+		await waitFor(() => screen.getByText("Settings"));
+		fireEvent.click(screen.getByText("Settings"));
+		await waitFor(() => expect(screen.getByTestId("settings-view")).toBeInTheDocument());
+	});
+
+	it("switches back to chat when the Chat tab is clicked", async () => {
+		bootApp();
+		await waitFor(() => screen.getByText("Settings"));
+		fireEvent.click(screen.getByText("Settings"));
+		await waitFor(() => screen.getByText("Chat"));
+		fireEvent.click(screen.getByText("Chat"));
+		await waitFor(() => expect(screen.getByTestId("chat-view")).toBeInTheDocument());
+	});
+
+	it("creates a new session when the 'New chat' button is clicked", async () => {
+		bootApp();
+		await waitFor(() => screen.getByText("+ New chat"));
+		fireEvent.click(screen.getByText("+ New chat"));
+		// After creation, the active id should be set; we verify by checking
+		// that the composer is enabled (it requires an active session).
+		await waitFor(() => {
+			const composer = screen.getByTestId("composer") as HTMLTextAreaElement;
+			expect(composer).not.toBeDisabled();
+		});
+	});
+
+	it("sends a message through the chat composer", async () => {
+		bootApp({
+			sessions: [{
+				id: "s1",
+				name: "First",
+				cwd: "/t",
+				createdAt: 0,
+				modifiedAt: 0,
+				messageCount: 0,
+				firstMessage: "",
+			}],
+		});
+		// Wait for App to hydrate and pick the session.
+		await waitFor(() => {
+			const composer = screen.getByTestId("composer") as HTMLTextAreaElement;
+			expect(composer).not.toBeDisabled();
+		});
+		const composer = screen.getByTestId("composer") as HTMLTextAreaElement;
+		fireEvent.change(composer, { target: { value: "hello world" } });
+		fireEvent.click(screen.getByTestId("send-button"));
+		await waitFor(() => {
+			const api = (globalThis as unknown as { window: { api: { _fired: { send: Array<{ id: string; content: string }> } } } }).window.api;
+			expect(api._fired.send).toEqual([{ id: "s1", content: "hello world" }]);
+		});
+	});
+
+	it("surfaces an error pill when an API call fails", async () => {
+		const api = installFakeApi({});
+		// Force list() to return an error envelope.
+		api.session.list = async () => ({ ok: false, error: "Server gone" });
+		render(<App />);
+		await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Server gone"));
+	});
+
+	it("aborts the current session when the Stop button is clicked", async () => {
+		const api = installFakeApi({
+			sessions: [{
+				id: "s1",
+				name: "First",
+				cwd: "/t",
+				createdAt: 0,
+				modifiedAt: 0,
+				messageCount: 0,
+				firstMessage: "",
+			}],
+		});
+		let abortCalled = false;
+		api.chat.abort = async () => {
+			abortCalled = true;
+			api._emit({ sessionId: "s1", messageId: "s1-assistant", isStreaming: false });
+			return { ok: true, data: true as const };
+		};
+		render(<App />);
+		await waitFor(() => screen.getByTestId("composer"));
+		// Mark session as streaming by emitting an event.
+		api._emit({ sessionId: "s1", messageId: "s1-assistant", delta: "thinking", isStreaming: true });
+		await waitFor(() => screen.getByText("Stop"));
+		fireEvent.click(screen.getByText("Stop"));
+		await waitFor(() => expect(abortCalled).toBe(true));
+	});
+
+	it("deletes a session and falls back to another", async () => {
+		const api = installFakeApi({
+			sessions: [
+				{ id: "s1", name: "A", cwd: "/t", createdAt: 0, modifiedAt: 0, messageCount: 0, firstMessage: "" },
+				{ id: "s2", name: "B", cwd: "/t", createdAt: 0, modifiedAt: 1, messageCount: 0, firstMessage: "" },
+			],
+		});
+		render(<App />);
+		await waitFor(() => screen.getByTestId("composer"));
+		// Click delete on the active session.
+		fireEvent.click(screen.getByLabelText("Delete A"));
+		await waitFor(() => expect(api._fired.delete).toEqual(["s1"]));
+	});
+
+	it("renames a session", async () => {
+		const api = installFakeApi({
+			sessions: [
+				{ id: "s1", name: "Old", cwd: "/t", createdAt: 0, modifiedAt: 0, messageCount: 0, firstMessage: "" },
+			],
+		});
+		render(<App />);
+		await waitFor(() => expect(screen.getAllByText("Old").length).toBeGreaterThan(0));
+		// Click the rename icon button.
+		fireEvent.click(screen.getByLabelText("Rename Old"));
+		const input = document.querySelector(".rename-input") as HTMLInputElement;
+		fireEvent.change(input, { target: { value: "Renamed" } });
+		fireEvent.keyDown(input, { key: "Enter" });
+		await waitFor(() => expect(screen.getAllByText("Renamed").length).toBeGreaterThan(0));
+	});
+});

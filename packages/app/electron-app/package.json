@@ -1,0 +1,39 @@
+{
+  "name": "@boost-me/app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Boost-me desktop app shell (Electron + React) embedding the Pi coding-agent runtime.",
+  "main": "dist/main/index.js",
+  "scripts": {
+    "build:main": "tsc -p tsconfig.main.json",
+    "build:preload": "tsc -p tsconfig.preload.json",
+    "build:renderer": "vite build",
+    "build": "npm run check && npm run build:main && npm run build:preload && npm run build:renderer",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "check": "biome check src test",
+    "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.preload.json --noEmit && tsc -p tsconfig.renderer.json --noEmit"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-ai": "*"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "6.6.3",
+    "@testing-library/react": "16.1.0",
+    "@types/node": "22.19.19",
+    "@types/react": "19.0.2",
+    "@types/react-dom": "19.0.2",
+    "@vitejs/plugin-react": "4.3.4",
+    "@vitest/coverage-v8": "2.1.8",
+    "electron": "33.2.1",
+    "happy-dom": "15.11.7",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "typescript": "5.9.3",
+    "vite": "5.4.11",
+    "vitest": "2.1.8"
+  }
+}

@@ -1,0 +1,33 @@
+/**
+ * Ambient type declaration for the renderer's `window.api`.
+ *
+ * The preload exposes `window.api` via contextBridge. Adding the .d.ts here
+ * lets the renderer code reference `window.api` with full type safety.
+ */
+
+import type { ApiResult, ChatMessage, ChatUpdateEvent, PiStatus, SessionId, SessionInfo } from "../shared/api";
+
+export interface BoostApi {
+	session: {
+		list(): Promise<ApiResult<SessionInfo[]>>;
+		create(name?: string): Promise<ApiResult<SessionInfo>>;
+		open(id: SessionId): Promise<ApiResult<SessionInfo>>;
+		delete(id: SessionId): Promise<ApiResult<true>>;
+		rename(id: SessionId, name: string): Promise<ApiResult<SessionInfo>>;
+	};
+	chat: {
+		history(id: SessionId): Promise<ApiResult<ChatMessage[]>>;
+		send(id: SessionId, content: string): Promise<ApiResult<true>>;
+		abort(id: SessionId): Promise<ApiResult<true>>;
+		onUpdate(listener: (event: ChatUpdateEvent) => void): () => void;
+	};
+	status(): Promise<ApiResult<PiStatus>>;
+}
+
+declare global {
+	interface Window {
+		api: BoostApi;
+	}
+}
+
+export {};

@@ -1,0 +1,230 @@
+import { describe, expect, it, vi } from "vitest";
+import { broadcastChatUpdate, handleIpc, type IpcMainLike, type WindowBroadcaster } from "../../src/main/ipc";
+import { IPC } from "../../src/shared/api";
+import type { PiClient } from "../../src/main/pi-client";
+import type { SessionStore } from "../../src/main/session-store";
+
+function makeFakeIpc(): IpcMainLike & { handlers: Map<string, (e: unknown, ...args: unknown[]) => Promise<unknown> | unknown> } {
+	const handlers = new Map<string, (e: unknown, ...args: unknown[]) => Promise<unknown> | unknown>();
+	return {
+		handlers,
+		handle(channel, listener) {
+			handlers.set(channel, listener);
+		},
+	};
+}
+
+function makeFakeClient(overrides: Partial<PiClient> = {}): PiClient {
+	return {
+		listSessions: vi.fn(async () => []),
+		createSession: vi.fn(async () => ({ id: "x", name: "x", cwd: "/t", createdAt: 0, modifiedAt: 0, messageCount: 0, firstMessage: "" } as never)),
+		openSession: vi.fn(async () => ({ id: "x", name: "x", cwd: "/t", createdAt: 0, modifiedAt: 0, messageCount: 0, firstMessage: "" } as never)),
+		deleteSession: vi.fn(async () => undefined),
+		renameSession: vi.fn(async () => undefined),
+		getStatus: vi.fn(() => ({ provider: null, modelId: null, thinkingLevel: null, sessionId: null, sessionFile: null, hasCredential: false })),
+		getHistory: vi.fn(async () => []),
+		prompt: vi.fn(async () => undefined),
+		abort: vi.fn(async () => undefined),
+		onUpdate: vi.fn(() => () => undefined),
+		dispose: vi.fn(async () => undefined),
+		...overrides,
+	} as unknown as PiClient;
+}
+
+function makeFakeStore(overrides: Partial<SessionStore> = {}): SessionStore {
+	return {
+		list: vi.fn(async () => []),
+		create: vi.fn(async (_name?: string) => ({
+			id: "new",
+			name: "x",
+			cwd: "/t",
+			createdAt: 0,
+			modifiedAt: 0,
+			messageCount: 0,
+			firstMessage: "",
+		})),
+		setActive: vi.fn(async (id: string) => ({
+			id,
+			name: "x",
+			cwd: "/t",
+			createdAt: 0,
+			modifiedAt: 0,
+			messageCount: 0,
+			firstMessage: "",
+		})),
+		delete: vi.fn(async () => undefined),
+		rename: vi.fn(async (id: string, name: string) => ({
+			id,
+			name,
+			cwd: "/t",
+			createdAt: 0,
+			modifiedAt: 0,
+			messageCount: 0,
+			firstMessage: "",
+		})),
+		history: vi.fn(async () => []),
+		send: vi.fn(async () => undefined),
+		abort: vi.fn(async () => undefined),
+		getActive: vi.fn(() => null),
+		initialize: vi.fn(async () => ({
+			id: "x",
+			name: "x",
+			cwd: "/t",
+			createdAt: 0,
+			modifiedAt: 0,
+			messageCount: 0,
+			firstMessage: "",
+		})),
+		...overrides,
+	} as unknown as SessionStore;
+}
+
+describe("IPC handlers", () => {
+	it("registers every invoke channel declared in shared/api (except broadcast channels)", () => {
+		const ipc = makeFakeIpc();
+		const store = makeFakeStore();
+		handleIpc({ store, client: makeFakeClient(), ipc, getWindow: () => null });
+		// `chat:on-update` is a broadcast (main -> renderer) channel and is
+		// intentionally not registered as an invoke handler.
+		const broadcastChannels = new Set<string>([IPC.ChatOnUpdate]);
+		const missing: string[] = [];
+		for (const channel of Object.values(IPC)) {
+			if (broadcastChannels.has(channel)) continue;
+			if (!ipc.handlers.has(channel)) missing.push(channel);
+		}
+		expect(missing).toEqual([]);
+	});
+
+	it("session:list delegates to store.list and returns ok envelope", async () => {
+		const ipc = makeFakeIpc();
+		const store = makeFakeStore({
+			list: vi.fn(async () => [{ id: "a", name: "A" } as never]),
+		});
+		handleIpc({ store, client: makeFakeClient(), ipc, getWindow: () => null });
+		const handler = ipc.handlers.get(IPC.SessionList);
+		const result = await handler?.({}, undefined);
+		expect(result).toEqual({ ok: true, data: [{ id: "a", name: "A" }] });
+		expect(store.list).toHaveBeenCalled();
+	});
+
+	it("session:create forwards name and returns ok", async () => {
+		const ipc = makeFakeIpc();
+		const store = makeFakeStore();
+		handleIpc({ store, client: makeFakeClient(), ipc, getWindow: () => null });
+		const handler = ipc.handlers.get(IPC.SessionCreate);
+		const result = await handler?.({}, "My chat");
+		expect(result).toMatchObject({ ok: true, data: { name: "x" } });
+		expect(store.create).toHaveBeenCalledWith("My chat");
+	});
+
+	it("session:delete returns err envelope on throw", async () => {
+		const ipc = makeFakeIpc();
+		const store = makeFakeStore({
+			delete: vi.fn(async () => {
+				throw new Error("kaboom");
+			}),
+		});
+		handleIpc({ store, client: makeFakeClient(), ipc, getWindow: () => null });
+		const handler = ipc.handlers.get(IPC.SessionDelete);
+		const result = await handler?.({}, "abc");
+		expect(result).toEqual({ ok: false, error: "kaboom" });
+	});
+
+	it("chat:send routes id and content to store.send", async () => {
+		const ipc = makeFakeIpc();
+		const store = makeFakeStore();
+		handleIpc({ store, client: makeFakeClient(), ipc, getWindow: () => null });
+		const handler = ipc.handlers.get(IPC.ChatSend);
+		const result = await handler?.({}, "s1", "hello");
+		expect(result).toEqual({ ok: true, data: true });
+		expect(store.send).toHaveBeenCalledWith("s1", "hello");
+	});
+
+	it("status:get returns the active session id and the client's status fields", async () => {
+		const ipc = makeFakeIpc();
+		const store = makeFakeStore({ getActive: vi.fn(() => "s1") });
+		const client = makeFakeClient({
+			getStatus: vi.fn(() => ({ provider: "anthropic", modelId: "claude-opus-4-8", thinkingLevel: "medium", sessionId: null, sessionFile: "/tmp/x", hasCredential: true })),
+		});
+		handleIpc({ store, client, ipc, getWindow: () => null });
+		const handler = ipc.handlers.get(IPC.Status);
+		const result = await handler?.({}, undefined);
+		expect(result).toMatchObject({
+			ok: true,
+			data: { sessionId: "s1", provider: "anthropic", modelId: "claude-opus-4-8", sessionFile: "/tmp/x", hasCredential: true },
+		});
+		expect(client.getStatus).toHaveBeenCalled();
+	});
+
+	it("session:open forwards id and returns the active session info", async () => {
+		const ipc = makeFakeIpc();
+		const store = makeFakeStore();
+		handleIpc({ store, client: makeFakeClient(), ipc, getWindow: () => null });
+		const handler = ipc.handlers.get(IPC.SessionOpen);
+		const result = await handler?.({}, "s42");
+		expect(result).toMatchObject({ ok: true, data: { id: "s42" } });
+		expect(store.setActive).toHaveBeenCalledWith("s42");
+	});
+
+	it("session:rename forwards id and name", async () => {
+		const ipc = makeFakeIpc();
+		const store = makeFakeStore();
+		handleIpc({ store, client: makeFakeClient(), ipc, getWindow: () => null });
+		const handler = ipc.handlers.get(IPC.SessionRename);
+		const result = await handler?.({}, "s1", "Renamed");
+		expect(result).toMatchObject({ ok: true, data: { id: "s1", name: "Renamed" } });
+		expect(store.rename).toHaveBeenCalledWith("s1", "Renamed");
+	});
+
+	it("chat:history returns ok envelope with messages", async () => {
+		const ipc = makeFakeIpc();
+		const store = makeFakeStore({ history: vi.fn(async () => [{ id: "u1", role: "user", content: "x", createdAt: 1 }]) });
+		handleIpc({ store, client: makeFakeClient(), ipc, getWindow: () => null });
+		const handler = ipc.handlers.get(IPC.ChatHistory);
+		const result = await handler?.({}, "s1");
+		expect(result).toMatchObject({ ok: true, data: [{ id: "u1" }] });
+	});
+
+	it("chat:abort forwards id to store.abort", async () => {
+		const ipc = makeFakeIpc();
+		const store = makeFakeStore();
+		handleIpc({ store, client: makeFakeClient(), ipc, getWindow: () => null });
+		const handler = ipc.handlers.get(IPC.ChatAbort);
+		const result = await handler?.({}, "s1");
+		expect(result).toEqual({ ok: true, data: true });
+		expect(store.abort).toHaveBeenCalledWith("s1");
+	});
+
+	it("non-Error throws are surfaced as 'Unknown error'", async () => {
+		const ipc = makeFakeIpc();
+		const store = makeFakeStore({ list: vi.fn(async () => { throw 42 as unknown; }) });
+		handleIpc({ store, client: makeFakeClient(), ipc, getWindow: () => null });
+		const handler = ipc.handlers.get(IPC.SessionList);
+		const result = await handler?.({}, undefined);
+		expect(result).toEqual({ ok: false, error: "Unknown error" });
+	});
+
+	it("string throws are surfaced as themselves", async () => {
+		const ipc = makeFakeIpc();
+		const store = makeFakeStore({ list: vi.fn(async () => { throw "string-error"; }) });
+		handleIpc({ store, client: makeFakeClient(), ipc, getWindow: () => null });
+		const handler = ipc.handlers.get(IPC.SessionList);
+		const result = await handler?.({}, undefined);
+		expect(result).toEqual({ ok: false, error: "string-error" });
+	});
+});
+
+describe("broadcastChatUpdate", () => {
+	it("sends the event to the window webContents", () => {
+		const sent: Array<{ channel: string; payload: unknown }> = [];
+		const win: WindowBroadcaster = { webContents: { send: (c, p) => sent.push({ channel: c, payload: p }) } };
+		broadcastChatUpdate(win, { sessionId: "s1", messageId: "m1", delta: "x", isStreaming: true });
+		expect(sent).toEqual([{ channel: IPC.ChatOnUpdate, payload: { sessionId: "s1", messageId: "m1", delta: "x", isStreaming: true } }]);
+	});
+
+	it("no-op when window is null", () => {
+		// Should not throw.
+		broadcastChatUpdate(null, { sessionId: "s1", messageId: "m1", isStreaming: false });
+		expect(true).toBe(true);
+	});
+});
