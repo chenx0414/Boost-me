@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Boost-me 网关+飞书 MVP - 实现笔记</title>
+<style>
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 24px 20px 80px;
+  line-height: 1.7;
+  color: #24292e;
+  background: #fff;
+}
+h1 { border-bottom: 2px solid #0366d6; padding-bottom: 10px; margin-top: 0; }
+h2 { margin-top: 36px; border-bottom: 1px solid #e1e4e8; padding-bottom: 6px; }
+h3 { margin-top: 24px; }
+a { color: #0366d6; }
+code {
+  background: #f0f0f0;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-size: 0.9em;
+  font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+}
+pre {
+  background: #f6f8fa;
+  padding: 14px 16px;
+  border-radius: 6px;
+  overflow-x: auto;
+  font-size: 0.88em;
+  line-height: 1.5;
+}
+table { border-collapse: collapse; width: 100%; margin: 12px 0; }
+th, td { border: 1px solid #dfe2e5; padding: 8px 12px; text-align: left; vertical-align: top; }
+th { background: #f6f8fa; font-weight: 600; }
+hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
+.decision {
+  background: #f6f8fa;
+  border-left: 4px solid #0366d6;
+  padding: 12px 16px;
+  margin: 12px 0;
+  border-radius: 3px;
+}
+.deviation {
+  background: #fff8e1;
+  border-left: 4px solid #f9a825;
+  padding: 12px 16px;
+  margin: 12px 0;
+  border-radius: 3px;
+}
+.tradeoff {
+  background: #f3e5f5;
+  border-left: 4px solid #8e24aa;
+  padding: 12px 16px;
+  margin: 12px 0;
+  border-radius: 3px;
+}
+.open {
+  background: #fce4ec;
+  border-left: 4px solid #c2185b;
+  padding: 12px 16px;
+  margin: 12px 0;
+  border-radius: 3px;
+}
+.delivery {
+  background: #e8f5e9;
+  border-left: 4px solid #2e7d32;
+  padding: 12px 16px;
+  margin: 12px 0;
+  border-radius: 3px;
+}
+.tag { display: inline-block; background: #e0e0e0; color: #424242; padding: 2px 8px; border-radius: 10px; font-size: 0.8em; margin-left: 6px; }
+.tag-p0 { background: #ffcdd2; color: #b71c1c; }
+.tag-p1 { background: #ffe0b2; color: #e65100; }
+.tag-p2 { background: #c8e6c9; color: #1b5e20; }
+</style>
+</head>
+<body>
+
+<h1>Boost-me 网关+飞书 MVP — 实现笔记</h1>
+
+<p>
+  <strong>分支:</strong> <code>wt/gateway-feishu</code> ·
+  <strong>日期:</strong> 2026-06-15 ·
+  <strong>Spec:</strong> <a href="../spec/2026-06-15-boost-me-rebuild-design.md">2026-06-15-boost-me-rebuild-design.md</a> §4 (gateway-runner) + §1.1/§3 (整体上下文)
+</p>
+
+<hr>
+
+<h2>1. 设计决策</h2>
+
+<div class="decision">
+<strong>1.1 手写 WebSocket + fetch, 不依赖 <code>@larksuiteoapi/node-sdk</code></strong><br>
+  飞书 SDK 不在当前 worktree 的 node_modules, 新增依赖需要网络访问, 而 goal 明确说"不运行 test.sh"且隐含离线环境。
+  Node 22 内置 <code>globalThis.WebSocket</code> (engines.node >=22.19.0) + <code>globalThis.fetch</code> 满足 MVP 需求。
+  飞书 WebSocket 协议是 JSON-over-WS frames, 没有压缩或私有帧类型, 手写 ~200 行可读代码即可覆盖。
+  <em>代价:</em> 后续要支持 region selection / 群聊 / 卡片消息 / 图片消息时, 需要自己扩展。SDK 有这些"开箱即用"。
+</div>
+
+<div class="decision">
+<strong>1.2 ProcessSupervisor 状态机是 4-slot 简化版, cron 槽是 stub</strong><br>
+  Spec §4.2 列出三个进程: rpc-mode, feishu-chat-bot, cron daemon。 当前 repo 的 <code>packages/coding-agent/</code>
+  没有 cron-cli 实现 (老 boost-me 有, 端口过来需要 ~300 行 + croner + better-sqlite3 依赖)。
+  为了不阻塞 MVP, supervisor 仍然按 spec 形状启动 <code>--mode cron</code> 子进程, 但 slot 状态永远保持 <code>"down"</code>,
+  <code>state()</code> 仍返回 cron 字段 (供 desktop-shell 读)。注释里明确标"stub"以避免被误用。
+  <em>代价:</em> 桌面壳的"三个绿灯"指示器对 cron 一直显示黄/红, 不影响功能但影响 UX。
+</div>
+
+<div class="decision">
+<strong>1.3 飞书 chat bot 只保留基础 read+reply 循环, 不实现 boost-me 的 escalation / dispatcher / writer permission</strong><br>
+  老 boost-me 的 <code>feishu-chat-bot.ts</code> (~1100 行) 实现了:
+  <ul>
+    <li>主聊天 (mainChatId) 派发到子会话</li>
+    <li>学生回复包装会话 (student session)</li>
+    <li>dispatcherTimer 周期扫描并发送 markdown</li>
+    <li>writer 权限白名单 (/allowWrite*, /removeWrite*, /allowWriteDir*)</li>
+    <li>ChatStore + EscalationTask 持久化 (better-sqlite3)</li>
+  </ul>
+  MVP 砍掉所有这些, 只保留: <code>connect → on message → session.prompt → extract reply → sendText</code>,
+  加两条 chat ops: <code>/setMain</code> 和 <code>/cancelMain</code> 写入 feishu-config.json。
+  <em>代价:</em> 飞书对话暂时是"单会话一去一回", 没有主聊天路由、没有定时回访; 跟老 boost-me 的体感差距大。
+  <em>替代方案:</em> 后续要还原可参考老 boost-me 的同名文件 (路径 <code>/Users/xzc/Downloads/boost-me/packages/coding-agent/src/modes/feishu-chat-bot.ts</code>)。
+</div>
+
+<div class="decision">
+<strong>1.4 gateway-runner 是独立 npm 包, 不依赖 <code>@earendil-works/pi-coding-agent</code></strong><br>
+  Spec §4.1 明确: "不依赖 @earendil-works/pi-coding-agent(避免循环)。通过 child_process.spawn 调 pi CLI。"
+  这一点我们照做, 包括 <code>killProcessTree</code> 也是自带副本 (~30 行), 不复用 coding-agent 的 utils。
+  <em>代价:</em> utils 重复; 但 gateway-runner 以后要脱离 coding-agent 单独发布或独立升级, 边界干净。
+</div>
+
+<div class="decision">
+<strong>1.5 Fake timers 用 <code>globalThis.setTimeout</code> 而不是 <code>node:timers/promises</code></strong><br>
+  Vitest 的 <code>vi.useFakeTimers()</code> 默认可控 global <code>setTimeout</code>, 但 <code>node:timers/promises</code> 的
+  <code>setTimeout</code> 是另一个模块, 需要额外配置才能被 fake。supervisor 内部用 <code>globalThis.setTimeout</code> 包装的
+  <code>wait(ms)</code> 工具, 这样 <code>vi.advanceTimersByTimeAsync(n)</code> 直接可控。
+  <em>代价:</em> 略偏离 Node 习惯 (用 <code>unref()</code> 避免 timer 阻 process 退出)。
+  MVP 测试不需要 unref, 简化掉了; 真实运行时如果只有 setTimeout 残留在跑, 进程会自然退出 (无 stdin/stdout/handle 持有)。
+</div>
+
+<h2>2. 实现偏差</h2>
+
+<div class="deviation">
+<strong>2.1 Cron daemon 不实现</strong> — spec §4.2 列出, MVP 留 stub (见决策 1.2)。
+  <em>影响:</em> 桌面壳的状态栏对 cron 一直显示 down, 功能上不影响主流程。
+</div>
+
+<div class="deviation">
+<strong>2.2 飞书区域选择未实现</strong> — 硬编码 <code>https://open.feishu.cn</code>。
+  Lark 海外版 (larksuite) 用户用不了。
+  <em>影响:</em> 仅国内 Feishu 部署能连。
+  <em>补救:</em> <code>FeishuSocketOptions.endpoint</code> 已留扩展点, 加一个 env 变量即可。
+</div>
+
+<div class="deviation">
+<strong>2.3 Token 不做主动刷新</strong> — 当前实现只在过期前 (80% lifetime) 才用 cache, 否则重新拉。
+  没有后台定时器在 token 即将过期时主动刷。
+  <em>影响:</em> 长会话 (> 2h) 中, 在恰好过期瞬间发消息会失败一次, 然后下次重试成功。
+  <em>补救:</em> 加个 <code>refreshIn(ms)</code> 定时器, 在 token 失效前 60s 主动拉新。
+</div>
+
+<div class="deviation">
+<strong>2.4 飞书消息不回 ack 帧</strong> — 飞书 socket 协议允许 (但不强制) 客户端回 <code>{type: "ack", message_id: ...}</code> 帧。
+  当前不发送, 服务端会在 3s 后重发同一条消息 (造成 onMessage 重复触发)。
+  <em>影响:</em> 长消息连续来时可能重复处理; 业务侧需要按 messageId 去重 (老 boost-me 也是这么做的)。
+  <em>补救:</em> onMessage handler 第一行就检查 processedMessageIds Set。
+</div>
+
+<h2>3. 权衡取舍</h2>
+
+<div class="tradeoff">
+<strong>3.1 路径选择</strong><br>
+  备选: <em>把 gateway-runner 放在 <code>packages/coding-agent/src/gateway/</code></em>。
+  拒绝原因: 跟 spec §4.1 "独立 npm 包" 直接冲突; 也违反"gateway-runner 是 app-shell 唯一耦合点"的设计意图。
+  选 <code>packages/gateway-runner/</code> 顶层 workspace 位置, 让它可被 app-shell 直接 import 而不经过 coding-agent。
+</div>
+
+<div class="tradeoff">
+<strong>3.2 状态机复杂度</strong><br>
+  备选: 用 RxJS / xstate 实现 supervisor。
+  拒绝原因: spec §4.3 描述的状态只有 4 个字符串 + 一个 errors 数组, 类状态机只有 ~10 个转移;
+  手写 Set<Listener> + immutable state 替换比引入框架轻得多, ~150 行就够。
+  RxJS / xstate 留给后续真有 50+ 状态时再换。
+</div>
+
+<div class="tradeoff">
+<strong>3.3 飞书 onMessage 解析严格度</strong><br>
+  备选: 用 Zod 严格校验每条 inbound 帧。
+  拒绝原因: 飞书事件类型多, MVP 只关心 <code>im.message.receive_v1</code> 一种, 其他直接忽略; Zod 会让代码
+  长度翻倍 (每个字段都要 .optional() + 错误处理) 但覆盖度不会更好。
+  <em>妥协:</em> <code>handleFrame</code> 内部用类型守卫 + 早期 return, 解析失败就当 none-event 忽略。
+</div>
+
+<h2>4. 未决问题</h2>
+
+<div class="open">
+<strong>4.1 [P1] Cron daemon 何时补?</strong>
+  当前 stub, desktop-shell 看到 cron 永远 down。补需要从老 boost-me 端口 cron-cli (~300 行) + croner + better-sqlite3 依赖。
+  <em>阻塞点:</em> 决定要不要给 spec 加注 "MVP 不实现 cron, 桌面壳 UI 暂不显示 cron 槽位"。
+</div>
+
+<div class="open">
+<strong>4.2 [P2] 飞书 token 主动刷新 + ack 帧是否加入 MVP?</strong>
+  2.3 / 2.4 偏差里列的两个缺陷。影响生产环境稳定性。
+  <em>建议:</em> W+1 加上; 单测覆盖已经够, 加实现也快 (各 ~20 行)。
+</div>
+
+<div class="open">
+<strong>4.3 [P2] 飞书 escalation / dispatcher 是否重建?</strong>
+  老 boost-me 那些 writer / student-reply 机制是 boost-me 这个产品的核心交互模式。
+  砍掉后, 飞书就是"单聊"——和微信机器人没区别。
+  <em>建议:</em> 跟产品方确认当前 MVP 是否够用; 若否, 安排 W+2 端口老代码 (含 better-sqlite3 依赖引入)。
+</div>
+
+<div class="open">
+<strong>4.4 [P2] desktop-shell 集成计划</strong>
+  gateway-runner 已就绪, 但 spec §4.5 的 Electron 主进程集成 / §4.4 IPC push 通道
+  都没有对应的 PR (那是 wt/hermes-shell worktree 的活)。
+  当前 implementation-notes 不覆盖 hermes-shell 端的工作。
+</div>
+
+<div class="open">
+<strong>4.5 [P2] piBinary 路径校验</strong>
+  <code>gateway-runner</code> 接受任意字符串作为 <code>--pi-binary</code>, 不会校验路径是否存在或可执行。
+  当前调用方是 trusted desktop-shell, 风险低; 但建议加 <code>fs.accessSync(p, X_OK)</code> 校验。
+  <em>不阻塞 MVP, 列入 backlog。</em>
+</div>
+
+<h2>5. 交付记录</h2>
+
+<div class="delivery">
+<strong>5.1 新增文件 (packages/gateway-runner/):</strong>
+<ul>
+  <li><code>package.json</code> — 独立 npm 包 <code>@earendil-works/pi-gateway-runner</code>, zero runtime deps, <code>engines.node &gt;=22.19.0</code></li>
+  <li><code>tsconfig.build.json</code></li>
+  <li><code>vitest.config.ts</code></li>
+  <li><code>.gitignore</code></li>
+  <li><code>README.md</code></li>
+  <li><code>src/index.ts</code> — 公开 <code>GatewaySupervisor</code> + types re-exports</li>
+  <li><code>src/types.ts</code> — GatewayState / LogLine / SpawnSpec / ChildHandle / WebSocketLike / Unsubscribe</li>
+  <li><code>src/supervisor.ts</code> — ProcessSupervisor 类 (200 行左右)</li>
+  <li><code>src/utils/kill-process-tree.ts</code> — 跨平台 SIGTERM/SIGKILL (~30 行副本)</li>
+  <li><code>src/cli-parse.ts</code> — 命令行解析</li>
+  <li><code>src/cli.ts</code> — bin 入口 (start/stop/status/restart)</li>
+  <li><code>test/fakes.ts</code> — FakeChild / FakeLineStream / makeFakeSpawn</li>
+  <li><code>test/types.test.ts</code> (2 cases)</li>
+  <li><code>test/supervisor.test.ts</code> (14 cases)</li>
+  <li><code>test/kill-process-tree.test.ts</code> (6 cases)</li>
+  <li><code>test/cli-parse.test.ts</code> (15 cases)</li>
+  <li><code>test/cli-run.test.ts</code> (9 cases)</li>
+</ul>
+</div>
+
+<div class="delivery">
+<strong>5.2 新增文件 (packages/coding-agent/):</strong>
+<ul>
+  <li><code>src/feishu-config.ts</code> — 端口自老 boost-me, 47 行</li>
+  <li><code>src/feishu-config.test.ts</code> (9 cases)</li>
+  <li><code>src/modes/feishu-socket.ts</code> — 手写飞书 WebSocket 客户端 (300 行)</li>
+  <li><code>src/modes/feishu-socket.fakes.ts</code> — 测试 fakes</li>
+  <li><code>src/modes/feishu-socket.test.ts</code> (10 cases)</li>
+  <li><code>src/modes/feishu-chat-bot.ts</code> — <code>--mode feishu-chat-bot</code> 入口 (~210 行, MVP 简化版)</li>
+  <li><code>src/modes/feishu-chat-bot.fakes.ts</code> — FakeFeishuSocket + FakeSession</li>
+  <li><code>src/modes/feishu-chat-bot.test.ts</code> (12 cases)</li>
+  <li><code>src/cli/args.test.ts</code> (3 cases)</li>
+</ul>
+</div>
+
+<div class="delivery">
+<strong>5.3 修改文件 (packages/coding-agent/):</strong>
+<ul>
+  <li><code>src/cli/args.ts</code> — <code>Mode</code> union + 解析白名单 + help 文本加 <code>feishu-chat-bot</code></li>
+  <li><code>src/core/project-trust.ts</code> — <code>AppMode</code> union 加 <code>"feishu-chat-bot"</code></li>
+  <li><code>src/core/extensions/types.ts</code> — <code>ExtensionMode</code> union 加 <code>"feishu-chat-bot"</code></li>
+  <li><code>src/main.ts</code> — <code>resolveAppMode</code> 加分支; <code>toPrintOutputMode</code> 排除 <code>feishu-chat-bot</code>;
+    派发分支 <code>appMode === "feishu-chat-bot" → runFeishuChatBotMode(runtime)</code></li>
+  <li><code>src/modes/index.ts</code> — re-export <code>runFeishuChatBotMode</code></li>
+  <li><code>src/config.ts</code> — 新增 <code>getFeishuConfigPath()</code></li>
+</ul>
+</div>
+
+<div class="delivery">
+<strong>5.4 测试结果:</strong>
+<ul>
+  <li><strong>gateway-runner:</strong> 46/46 tests pass · coverage 88.5% (cli-parse 98.7%, supervisor 90.3%, kill-process-tree 100%, types 100%)</li>
+  <li><strong>coding-agent (new files):</strong> 34/34 tests pass · coverage 92% (feishu-config 100%, feishu-socket 89%, feishu-chat-bot 94.7%)</li>
+  <li><strong>tsc --noEmit:</strong> 两个包都干净</li>
+  <li><strong>CLI smoke:</strong> <code>node dist/cli.js status</code> → exit 0 + JSON state to stdout</li>
+</ul>
+</div>
+
+<div class="delivery">
+<strong>5.5 代码审查 (code-reviewer subagent):</strong>
+<ul>
+  <li><strong>CRITICAL:</strong> 0 — 无</li>
+  <li><strong>HIGH:</strong> 3 发现, 全部已修:
+    <ol>
+      <li>飞书 token cache 注释与代码不一致 → 更新注释, 解释"用至过期, 早 revoke 时让上层 REST 错误上浮"</li>
+      <li>feishu-chat-bot 在 <code>connect()</code> 抛错时不调用 <code>socket.disconnect()</code> / <code>runtime.dispose()</code> → 包装 try/catch + exit(1)</li>
+      <li><code>setMainChatId</code> / <code>clearMainChatId</code> 绕过 per-chat 锁, 双写 race → admin 路径也走 lock + try/catch sendText</li>
+    </ol>
+  </li>
+  <li><strong>MEDIUM:</strong> 7 发现, 已修 4 个 (replace <code>any</code>、extract <code>isTextPart</code> type guard、<code>toPrintOutputMode</code> 加 <code>never</code> exhaustiveness、ping interval 防御 <code>ws === null</code>); 留 3 个 backlog (piBinary 校验, <code>as never</code> 测试 cast, restartSlot listener cleanup)</li>
+  <li><strong>LOW:</strong> 6 发现, 留待下次实现</li>
+</ul>
+</div>
+
+<div class="delivery">
+<strong>5.6 没有做:</strong>
+<ul>
+  <li>没运行 <code>test.sh</code> (goal 规则)</li>
+  <li>没修改根 <code>package.json</code> 的 <code>workspaces</code> 数组 (已 glob <code>packages/*</code>)</li>
+  <li>没引入新运行时依赖 (无 <code>@larksuiteoapi/node-sdk</code>, 无 <code>ws</code>, 无 <code>cross-spawn</code>)</li>
+  <li>没写 ESLint / biome 规则 (focus 在 tsc + vitest 干净)</li>
+  <li>没做 Electron / app-shell 集成 (那是 wt/hermes-shell 的活)</li>
+  <li>没做 memory 系统对接</li>
+  <li>subagent code review 已跑 (见 §5.5)</li>
+</ul>
+</div>
+
+<hr>
+
+<p style="color: #586069; font-size: 0.9em;">
+  最后更新: 2026-06-15 · 由 <code>wt/gateway-feishu</code> 分支上的 gateway-feishu 需求实现生成。
+</p>
+
+</body>
+</html>

@@ -511,6 +511,11 @@ export function getCustomThemesDir(): string {
 	return join(getAgentDir(), "themes");
 }
 
+/** Get path to the Feishu bot config (e.g., ~/.pi/agent/feishu.json) */
+export function getFeishuConfigPath(): string {
+	return join(getAgentDir(), "feishu.json");
+}
+
 /** Get path to models.json */
 export function getModelsPath(): string {
 	return join(getAgentDir(), "models.json");
