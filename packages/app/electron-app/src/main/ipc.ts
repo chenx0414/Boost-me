@@ -9,7 +9,6 @@
  * channels are registered with the right handlers, without booting Electron.
  */
 
-import { BrowserWindow, ipcMain } from "electron";
 import type { PiClient } from "./pi-client";
 import type { SessionStore } from "./session-store";
 import { IPC, type ApiResult, type ChatMessage, type ChatUpdateEvent, err, ok, type PiStatus, type SessionId, type SessionInfo } from "../shared/api";
@@ -30,11 +29,10 @@ export interface HandleIpcDeps {
 	store: SessionStore;
 	client: PiClient;
 	ipc: IpcMainLike;
-	getWindow: () => BrowserWindow | null;
 }
 
 export function handleIpc(deps: HandleIpcDeps): void {
-	const { store, client, ipc, getWindow } = deps;
+	const { store, client, ipc } = deps;
 
 	ipc.handle(IPC.SessionList, async (): Promise<ApiResult<SessionInfo[]>> => {
 		try {

@@ -1,15 +1,16 @@
 /**
  * Electron main entry.
  *
- * Boots PiSdkClient, wraps it in SessionStore, registers IPC handlers, and
- * creates the BrowserWindow. The observer wired to PiClient.onUpdate pushes
+ * Boots PiRpcClient (which spawns `pi --mode rpc` in a child process),
+ * wraps it in SessionStore, registers IPC handlers, and creates the
+ * BrowserWindow. The observer wired to PiClient.onUpdate pushes
  * streaming events to the renderer via webContents.send.
  */
 
 import { app, BrowserWindow, ipcMain } from "electron";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PiSdkClient } from "./pi-client";
+import { PiRpcClient } from "./pi-client";
 import { SessionStore } from "./session-store";
 import { broadcastChatUpdate, handleIpc } from "./ipc";
 import { createMainWindow } from "./window";
@@ -22,7 +23,7 @@ async function bootstrap(): Promise<void> {
 	await app.whenReady();
 
 	const cwd = process.env.BOOST_ME_CWD ?? process.cwd();
-	const pi = new PiSdkClient({ cwd });
+	const pi = new PiRpcClient({ cwd });
 	const store = new SessionStore(pi, { cwd, fallbackName: "New chat" });
 
 	mainWindow = createMainWindow({
@@ -36,7 +37,6 @@ async function bootstrap(): Promise<void> {
 		ipc: {
 			handle: (channel, listener) => ipcMain.handle(channel, listener),
 		},
-		getWindow: () => mainWindow,
 	});
 
 	pi.onUpdate((event) => {

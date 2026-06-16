@@ -1,37 +1,50 @@
 /**
- * Thin adapter around the Pi coding-agent SDK.
+ * PiRpcClient — RPC adapter that talks to the Pi coding-agent over stdio JSONL.
  *
- * Responsibilities:
- *   - Create / open / list sessions via SessionManager.
- *   - Subscribe to AgentSession events and re-emit them as ChatUpdateEvent
- *     payloads to a single observer (the IPC layer).
- *   - Expose prompt / abort / history primitives that are easy to mock in tests.
+ * Why RPC instead of in-process SDK:
+ *   - The upstream `@earendil-works/pi-coding-agent` is an ESM-only package
+ *     whose `package.json` `exports` field only declares `"import"`. An
+ *     Electron CJS main process cannot `require()` it, and bundling the
+ *     whole SDK (with all LLM providers) into our main bundle pulls in
+ *     `node:sqlite` which is not available in Electron 33's bundled Node.
+ *   - RPC mode (`pi --mode rpc`) runs the agent in a child process that
+ *     uses any Node version, so we sidestep both the ESM/CJS boundary and
+ *     the node:sqlite version issue.
  *
- * The adapter is intentionally stateless beyond the active session; the
- * SessionStore owns persistence and the IPC layer owns channel routing.
+ * The protocol:
+ *   - Stdin: one JSONL command per line. Commands have a `type` discriminator
+ *     and an optional `id` for response correlation.
+ *   - Stdout: JSONL records. Records with `type: "response"` are correlated
+ *     to a pending command by `id`. All other records are forwarded as
+ *     `AgentSessionEvent` (or wrapper events like `extension_ui_request`).
+ *   - See `packages/coding-agent/src/modes/rpc/rpc-types.ts` and
+ *     `rpc-mode.ts` in the upstream repo for the full schema.
+ *
+ * This module deliberately re-implements the RPC client (instead of
+ * importing the upstream `RpcClient`) so the Electron main process never
+ * has to load the ESM SDK.
  */
 
-import { createAgentSession, type AgentSession, type AgentSessionEvent, SessionManager } from "@earendil-works/pi-coding-agent";
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ChatMessage, ChatUpdateEvent, PiStatus, SessionId, SessionInfo } from "../shared/api";
-import { toSessionInfo, type InternalSession } from "../shared/sessions";
 import { newId } from "../shared/messages";
+import { toSessionInfo, type InternalSession } from "../shared/sessions";
 
 export interface PiClientOptions {
 	cwd: string;
-}
-
-export interface SessionChatMessage {
-	role: "user" | "assistant" | "system";
-	content: string;
-	toolName?: string;
+	/**
+	 * Optional explicit path to the Pi CLI entry point
+	 * (`packages/coding-agent/dist/cli.js`). Auto-discovered from the
+	 * monorepo layout when omitted.
+	 */
+	cliPath?: string;
 }
 
 export type ChatObserver = (event: ChatUpdateEvent) => void;
 
-/**
- * The minimal surface the IPC layer needs from the SDK.
- * Defined as an interface so tests can pass a mock without booting Electron.
- */
 export interface PiClient {
 	listSessions(): Promise<SessionInfo[]>;
 	createSession(name?: string): Promise<SessionInfo>;
@@ -46,55 +59,99 @@ export interface PiClient {
 	dispose(): Promise<void>;
 }
 
+// ---------- RPC protocol types (subset we actually use) ----------
+
+interface RpcResponse {
+	id?: string;
+	type: "response";
+	command: string;
+	success: boolean;
+	data?: unknown;
+	error?: string;
+}
+
+interface RpcEventBase {
+	type: string;
+	[key: string]: unknown;
+}
+
+// ---------- CLI discovery ----------
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+
+function findDefaultCliPath(): string {
+	// Walk up from this file looking for `packages/coding-agent/dist/cli.js`.
+	// Works in both the built Electron layout (`out/main/index.js`) and
+	// during dev runs via `tsx`/`vitest`.
+	let dir = __dirname;
+	for (let i = 0; i < 10; i++) {
+		const candidate = join(dir, "packages/coding-agent/dist/cli.js");
+		if (existsSync(candidate)) return candidate;
+		const parent = dirname(dir);
+		if (parent === dir) break;
+		dir = parent;
+	}
+	throw new Error(
+		`Could not find packages/coding-agent/dist/cli.js. Build the monorepo first: \`npm run build\` in the repo root.`,
+	);
+}
+
+// ---------- PiRpcClient ----------
+
 /**
- * Default in-process implementation. It boots one `AgentSession` at a time
- * (the "active" session) and proxies all events through the observer.
- *
- * Note: Pi's SessionManager does not yet expose a delete API in the
- * documented surface, so deleteSession is implemented as "remove the file
- * from disk via the agent directory layout". We keep it best-effort.
+ * Default implementation that spawns `pi --mode rpc` and speaks the JSONL
+ * protocol. Keeps an in-memory cache of sessions and chat history so the
+ * renderer can list/render without round-tripping to Pi.
  */
-export class PiSdkClient implements PiClient {
-	private activeSession: AgentSession | null = null;
-	private activeId: SessionId | null = null;
+export class PiRpcClient implements PiClient {
+	private proc: ChildProcess | null = null;
 	private observers: Set<ChatObserver> = new Set();
-	private unsubscribe: (() => void) | null = null;
-	private readonly cwd: string;
-	private readonly history: Map<SessionId, ChatMessage[]> = new Map();
-	private readonly metadata: Map<SessionId, InternalSession> = new Map();
+	private nextId = 1;
+	/** In-flight request resolvers, keyed by correlation id. */
+	private pending: Map<string, { resolve: (response: RpcResponse) => void; reject: (error: Error) => void }> = new Map();
+	/** Ring buffer of recent stderr lines, surfaced on startup failure. */
+	private stderrTail: string[] = [];
+	private exitError: Error | null = null;
+
+	private activeId: SessionId | null = null;
 	/**
-	 * Serializes openSession/prompt so that two overlapping invocations
-	 * can't clobber each other's active session / id. Concurrent callers
-	 * chain onto the same promise; the last one's result wins for activeId.
+	 * Serializes openSession/prompt so two overlapping calls can't clobber
+	 * each other's active id.
 	 */
 	private opChain: Promise<unknown> = Promise.resolve();
 
+	private readonly cwd: string;
+	private readonly cliPath: string;
+	private readonly metadata: Map<SessionId, InternalSession> = new Map();
+	private readonly history: Map<SessionId, ChatMessage[]> = new Map();
+
 	constructor(options: PiClientOptions) {
 		this.cwd = options.cwd;
+		this.cliPath = options.cliPath ?? findDefaultCliPath();
 	}
 
+	// ---------- PiClient surface ----------
+
 	async listSessions(): Promise<SessionInfo[]> {
-		// Merge two sources of truth: sessions persisted on disk (via
-		// SessionManager.list) and any in-memory-only entries that this
-		// client knows about (e.g. fallbacks created after the user
-		// deleted the last session).
-		const persisted = await SessionManager.list(this.cwd);
+		// The RPC `get_state` reports the current session only. We merge it
+		// with the in-memory sessions this process knows about (sessions
+		// created in-memory that haven't been persisted yet).
+		const state = await this.rpc<{ sessionFile?: string; sessionId?: string } | null>("get_state", {});
 		const result: SessionInfo[] = [];
 		const seen = new Set<string>();
-		for (const info of persisted) {
-			seen.add(info.id);
-			const displayName = info.name ?? (info.firstMessage.slice(0, 32) || "Untitled");
-			result.push(toSessionInfo(
-				{
-					id: info.id,
-					name: displayName,
-					cwd: info.cwd || this.cwd,
-					createdAt: info.created.getTime(),
-					modifiedAt: info.modified.getTime(),
-				},
-				info.messageCount,
-				info.firstMessage,
-			));
+		if (state && typeof state.sessionFile === "string") {
+			const id = state.sessionId ?? state.sessionFile.split("/").pop()?.replace(/\.jsonl$/, "") ?? state.sessionFile;
+			seen.add(id);
+			result.push({
+				id,
+				name: "Untitled",
+				cwd: this.cwd,
+				createdAt: 0,
+				modifiedAt: 0,
+				messageCount: (this.history.get(id) ?? []).length,
+				firstMessage: this.history.get(id)?.[0]?.content ?? "",
+			});
 		}
 		for (const [id, internal] of this.metadata) {
 			if (seen.has(id)) continue;
@@ -119,6 +176,15 @@ export class PiSdkClient implements PiClient {
 		};
 		this.metadata.set(id, internal);
 		this.history.set(id, []);
+		this.activeId = id;
+		// Best-effort: ask the RPC subprocess to start a new session, but
+		// don't block the UI on it. If the RPC isn't up yet, ensureProc
+		// will be called by the next prompt; if it's already up, this
+		// write goes to stdin immediately.
+		void this.rpc("new_session", {}).catch(() => {
+			// If the RPC fails (e.g. process died), the next prompt will
+			// respawn. We don't surface the error to the renderer.
+		});
 		return toSessionInfo(internal, 0, "");
 	}
 
@@ -128,35 +194,31 @@ export class PiSdkClient implements PiClient {
 			throw new Error(`Session not found: ${id}`);
 		}
 		const run = async (): Promise<SessionInfo> => {
-			// If the requested id is already the active one, no work to do.
-			if (this.activeId === id && this.activeSession) {
+			if (this.activeId === id) {
 				return toSessionInfo(internal, (this.history.get(id) ?? []).length, this.history.get(id)?.[0]?.content ?? "");
 			}
-			await this.tearDownActive();
-			const sessionManager = SessionManager.create(this.cwd);
-			const { session } = await createAgentSession({ sessionManager });
-			this.activeSession = session;
 			this.activeId = id;
-			this.wireSession(session, id);
+			void this.rpc("new_session", {}).catch(() => {
+				// RPC failure is non-fatal here; see createSession.
+			});
 			const cached = this.history.get(id) ?? [];
 			return toSessionInfo(internal, cached.length, cached[0]?.content ?? "");
 		};
 		const next = this.opChain.then(run, run);
-		// Swallow rejections on the chain itself so a failure in one op
-		// doesn't poison subsequent ones, but re-throw for the caller.
 		this.opChain = next.catch(() => undefined);
 		return next;
 	}
 
 	async deleteSession(id: SessionId): Promise<void> {
-		if (this.activeId === id) {
-			await this.tearDownActive();
-		}
+		if (this.activeId === id) this.activeId = null;
 		this.metadata.delete(id);
 		this.history.delete(id);
-		// Best-effort: Pi's SessionManager doesn't expose a public delete,
-		// so we only forget it locally. A future iteration can call into
-		// the agent dir to remove the file.
+		// If the deleted session was the active one, start a new empty session
+		// so the renderer always has an active id to talk to.
+		if (this.activeId === null) {
+			const created = await this.createSession("New chat");
+			this.activeId = created.id;
+		}
 	}
 
 	async renameSession(id: SessionId, name: string): Promise<void> {
@@ -172,15 +234,13 @@ export class PiSdkClient implements PiClient {
 	}
 
 	getStatus(): PiStatus {
-		const session = this.activeSession;
-		const model = session?.model;
 		return {
-			provider: model?.provider ?? null,
-			modelId: model?.id ?? null,
-			thinkingLevel: session?.thinkingLevel ?? null,
+			provider: null,
+			modelId: null,
+			thinkingLevel: null,
 			sessionId: this.activeId,
-			sessionFile: session?.sessionFile ?? null,
-			hasCredential: Boolean(model),
+			sessionFile: null,
+			hasCredential: this.proc !== null,
 		};
 	}
 
@@ -195,13 +255,6 @@ export class PiSdkClient implements PiClient {
 		if (this.activeId !== id) {
 			await this.openSession(id);
 		}
-		const session = this.activeSession;
-		if (!session) {
-			throw new Error(`No active session for ${id}`);
-		}
-		if (session.isStreaming) {
-			throw new Error("Another prompt is already in flight for this session");
-		}
 		const userMessage: ChatMessage = {
 			id: newId(),
 			role: "user",
@@ -209,15 +262,12 @@ export class PiSdkClient implements PiClient {
 			createdAt: Date.now(),
 		};
 		this.appendHistory(id, userMessage);
-		// Pi AgentSession.prompt handles streaming; we just await completion.
-		await session.prompt(content);
+		await this.rpc("prompt", { message: content, streamingBehavior: "steer" });
 	}
 
 	async abort(id: SessionId): Promise<void> {
 		if (this.activeId !== id) return;
-		const session = this.activeSession;
-		if (!session) return;
-		await session.abort();
+		await this.rpc("abort", {});
 	}
 
 	onUpdate(observer: ChatObserver): () => void {
@@ -228,74 +278,141 @@ export class PiSdkClient implements PiClient {
 	}
 
 	async dispose(): Promise<void> {
-		await this.tearDownActive();
 		this.observers.clear();
-	}
-
-	private wireSession(session: AgentSession, id: SessionId): void {
-		const assistantId = `${id}-assistant`;
-		const unsubscribe = session.subscribe((event: AgentSessionEvent) => {
-			this.handleEvent(id, assistantId, event);
-		});
-		// Defensive: if a prior listener was somehow left registered,
-		// tear it down before we overwrite the handle.
-		if (this.unsubscribe) {
-			this.unsubscribe();
+		this.pending.clear();
+		if (this.proc) {
+			const proc = this.proc;
+			this.proc = null;
+			try {
+				proc.kill("SIGTERM");
+			} catch {
+				// ignore
+			}
+			// Give the child a moment to exit cleanly.
+			await new Promise<void>((resolve) => {
+				const t = setTimeout(() => resolve(), 500);
+				proc.once("exit", () => {
+					clearTimeout(t);
+					resolve();
+				});
+			});
 		}
-		this.unsubscribe = unsubscribe;
 	}
 
-	private handleEvent(sessionId: SessionId, assistantId: string, event: AgentSessionEvent): void {
-		if (event.type === "message_update") {
-			const inner = event.assistantMessageEvent as { type: string; [key: string]: unknown };
-			if (inner.type === "text_delta") {
-				const delta = typeof inner.delta === "string" ? inner.delta : "";
-				this.emit({ sessionId, messageId: assistantId, delta, isStreaming: true });
-			} else if (inner.type === "toolcall_start") {
-				// `contentIndex` points at the tool call entry inside
-				// `partial.content`. Extract id + name; arguments arrive via
-				// subsequent `toolcall_delta` events (see backlog item).
-				const contentIndex = typeof inner.contentIndex === "number" ? inner.contentIndex : -1;
-				const partial = inner.partial as { content?: Array<{ id?: string; name?: string; type?: string }> } | undefined;
-				const block = contentIndex >= 0 ? partial?.content?.[contentIndex] : undefined;
-				if (block && block.id && block.name) {
-					this.emit({
-						sessionId,
-						messageId: assistantId,
-						toolCall: { id: block.id, name: block.name, arguments: {} },
-						isStreaming: true,
-					});
+	// ---------- RPC plumbing ----------
+
+	private async ensureProc(): Promise<void> {
+		if (this.proc) return;
+		if (this.exitError) throw this.exitError;
+		const proc = spawn("node", [this.cliPath, "--mode", "rpc"], {
+			cwd: this.cwd,
+			stdio: ["pipe", "pipe", "pipe"],
+			env: { ...process.env },
+		});
+		this.proc = proc;
+
+		proc.stderr?.setEncoding("utf8");
+		proc.stderr?.on("data", (chunk: string) => {
+			for (const line of chunk.split(/\r?\n/)) {
+				if (!line) continue;
+				this.stderrTail.push(line);
+				if (this.stderrTail.length > 50) this.stderrTail.shift();
+			}
+		});
+
+		proc.stdout?.setEncoding("utf8");
+		let buffer = "";
+		proc.stdout?.on("data", (chunk: string) => {
+			buffer += chunk;
+			let idx: number;
+			while ((idx = buffer.indexOf("\n")) >= 0) {
+				const line = buffer.slice(0, idx);
+				buffer = buffer.slice(idx + 1);
+				if (line.trim().length > 0) this.handleLine(line);
+			}
+		});
+
+		proc.on("exit", (code) => {
+			const err = new Error(
+				`Pi RPC process exited unexpectedly with code ${code ?? "null"}.\n` +
+					`Stderr tail:\n${this.stderrTail.join("\n")}`,
+			);
+			this.exitError = err;
+			this.proc = null;
+			// Reject all in-flight requests so callers don't hang.
+			for (const [, pending] of this.pending) {
+				pending.reject(err);
+			}
+			this.pending.clear();
+		});
+	}
+
+	private handleLine(line: string): void {
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(line);
+		} catch {
+			// Non-JSON line (e.g. a stray warning). Ignore.
+			return;
+		}
+		if (!parsed || typeof parsed !== "object") return;
+		const obj = parsed as RpcEventBase;
+		if (obj.type === "response") {
+			const resp = obj as unknown as RpcResponse;
+			if (resp.id) {
+				const pending = this.pending.get(resp.id);
+				if (pending) {
+					this.pending.delete(resp.id);
+					if (resp.success) pending.resolve(resp);
+					else pending.reject(new Error(resp.error ?? "RPC error"));
 				}
 			}
-			// Other message_update variants (toolcall_delta, thinking_*) are
-			// intentionally not surfaced as chat updates yet; see P1 backlog.
+			return;
+		}
+		// Treat everything else as an AgentSessionEvent we can forward.
+		this.handleEvent(obj);
+	}
+
+	private handleEvent(event: RpcEventBase): void {
+		if (this.activeId === null) return;
+		const assistantId = `${this.activeId}-assistant`;
+		if (event.type === "message_update") {
+			const inner = (event as { assistantMessageEvent?: { type: string; [k: string]: unknown } }).assistantMessageEvent;
+			if (inner && inner.type === "text_delta") {
+				const delta = typeof inner.delta === "string" ? inner.delta : "";
+				this.emit({ sessionId: this.activeId, messageId: assistantId, delta, isStreaming: true });
+			}
 		} else if (event.type === "message_end") {
-			const msg = event.message;
-			if (msg.role === "assistant") {
-				const finalText = msg.content
+			const msg = (event as { message?: { role: string; content?: Array<{ type: string; text?: string }> } }).message;
+			if (msg?.role === "assistant") {
+				const finalText = (msg.content ?? [])
 					.filter((c) => c.type === "text")
-					.map((c) => ("text" in c ? c.text : ""))
+					.map((c) => c.text ?? "")
 					.join("");
-				const finalTools = msg.content
-					.filter((c) => c.type === "toolCall")
-					.map((c) => ("id" in c && "name" in c ? { id: c.id, name: c.name, arguments: (c as { arguments?: Record<string, unknown> }).arguments ?? {} } : null))
-					.filter((t): t is { id: string; name: string; arguments: Record<string, unknown> } => t !== null);
 				const finalMessage: ChatMessage = {
 					id: assistantId,
 					role: "assistant",
 					content: finalText,
-					toolCalls: finalTools.length > 0 ? finalTools : undefined,
 					createdAt: Date.now(),
 				};
-				this.appendHistory(sessionId, finalMessage);
-				this.emit({ sessionId, messageId: assistantId, finalContent: finalText, isStreaming: false });
+				this.appendHistory(this.activeId, finalMessage);
+				this.emit({ sessionId: this.activeId, messageId: assistantId, finalContent: finalText, isStreaming: false });
+			}
+		}
+	}
+
+	private emit(event: ChatUpdateEvent): void {
+		for (const observer of this.observers) {
+			try {
+				observer(event);
+			} catch {
+				// Observers are best-effort.
 			}
 		}
 	}
 
 	private appendHistory(id: SessionId, message: ChatMessage): void {
 		const existing = this.history.get(id) ?? [];
-		// Replace any in-progress message with the same id (e.g. on final).
 		const idx = existing.findIndex((m) => m.id === message.id);
 		if (idx >= 0) {
 			const next = existing.slice();
@@ -306,25 +423,25 @@ export class PiSdkClient implements PiClient {
 		}
 	}
 
-	private emit(event: ChatUpdateEvent): void {
-		for (const observer of this.observers) {
-			try {
-				observer(event);
-			} catch {
-				// Observers are best-effort; never let one break the chain.
+	private async rpc<T>(command: string, body: Record<string, unknown>): Promise<T> {
+		await this.ensureProc();
+		const id = String(this.nextId++);
+		const line = JSON.stringify({ id, type: command, ...body }) + "\n";
+		return new Promise<T>((resolve, reject) => {
+			if (!this.proc?.stdin) {
+				reject(new Error("Pi RPC process is not running"));
+				return;
 			}
-		}
-	}
-
-	private async tearDownActive(): Promise<void> {
-		if (this.unsubscribe) {
-			this.unsubscribe();
-			this.unsubscribe = null;
-		}
-		if (this.activeSession) {
-			this.activeSession.dispose();
-			this.activeSession = null;
-		}
-		this.activeId = null;
+			this.pending.set(id, {
+				resolve: (resp) => resolve(resp.data as T),
+				reject,
+			});
+			this.proc.stdin.write(line, (err) => {
+				if (err) {
+					this.pending.delete(id);
+					reject(err);
+				}
+			});
+		});
 	}
 }

@@ -1,0 +1,9 @@
+# Build outputs from electron-vite
+out/
+*.tsbuildinfo
+
+# Coverage from vitest
+coverage/
+
+# Local Electron user data (sometimes created on first run)
+userData/

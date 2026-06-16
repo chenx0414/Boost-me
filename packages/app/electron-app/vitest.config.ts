@@ -4,18 +4,12 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
-const codingAgentSrc = fileURLToPath(
-	new URL("../../coding-agent/src/index.ts", import.meta.url),
-);
-const aiSrc = fileURLToPath(new URL("../../ai/src/index.ts", import.meta.url));
 
 export default defineConfig({
 	plugins: [react()],
 	resolve: {
 		alias: {
 			"@shared": resolve(here, "src/shared"),
-			"@earendil-works/pi-coding-agent": codingAgentSrc,
-			"@earendil-works/pi-ai": aiSrc,
 		},
 	},
 	test: {
