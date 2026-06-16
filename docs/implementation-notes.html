@@ -126,5 +126,28 @@ th{background:#f6f8fa}
 <div class="callout decision">
 <strong>Phase 2 验证：</strong><code>cd packages/memory && npx vitest --run</code> → 52/52 通过（45 round-2 baseline + 7 phase 2 new）。<code>npm run check</code> 全过。
 </div>
+<div class="callout decision">
+<strong>Phase 3 PiHostAdapter + PiLLMRunner（commits <code>8055e58</code> / <code>9e0c98d</code> / <code>ca38f9c</code> / <code>733cd82</code>，2026-06-16）：</strong>
+<ul>
+<li><code>src/pi/host-adapter.ts</code>：<code>PiHostAdapter implements TdaiCore.HostAdapter</code>，4 个方法（getRuntimeContext / getLogger / getLLMRunnerFactory）+ 2 个 skill I/O（readSkill / writeSkill）保留 round-2 路径白名单。</li>
+<li><code>src/pi/fake-llm-runner.ts</code>：<code>FakeLLMRunner</code> + <code>FakeLLMRunnerFactory</code>，返回字符串或 taskId 映射。</li>
+<li><code>src/pi/llm-runner.ts</code>：<code>PiLLMRunner</code> + <code>PiLLMRunnerFactory</code>，OpenAI-compatible HTTP fetch；<code>enableTools=true</code> 走 spec A1 stub。</li>
+</ul>
+</div>
+<div class="callout deviation">
+<strong>Plan deviation: HostAdapter.hostType 必须用 "standalone" 而非 "pi"：</strong>upstream <code>TdaiCore.HostAdapter.hostType</code> 是字面量联合 <code>"openclaw" | "hermes" | "standalone"</code>，不允许 "pi"。Pi 用 "standalone" 作为最接近的合法值；<code>RuntimeContext.platform="pi"</code> 保留 Pi-specific 行为。修改 vendored HostAdapter interface 会违反 DO NOT EDIT 契约，故采用此 escape hatch。
+</div>
+<div class="callout deviation">
+<strong>Plan deviation: PiLLMRunner 用 raw fetch 而非 packages/ai provider facade：</strong>spec §4.2 / A2 推荐 <code>packages/ai</code>。plan 实现选用 raw fetch（与 upstream <code>StandaloneLLMRunner</code> 走 Vercel AI SDK 的 OpenAI-compatible 模式一致）。理由：(1) PiLLMRunner 只需 text completion，不需要 packages/ai 的 provider/model/auth/session 全套抽象；(2) 上游 StandaloneLLMRunner 用同样模式；(3) 测试用 FakeLLMRunner 注入，PiLLMRunner 仅在用户配置真实 LLM endpoint 时被调用。spec A2 的"理想方案"留作 follow-up，可在 Phase 4+ 用 <code>packages/ai</code> 重写。
+</div>
+<div class="callout deviation">
+<strong>Plan deviation: pi-host-adapter-legacy.test.ts 保留至 Phase 8：</strong>round-2 的 <code>test/pi-host-adapter.test.ts</code>（测 <code>DefaultPiHostAdapter</code>）rename 为 <code>pi-host-adapter-legacy.test.ts</code> 保留，作为 round-2 45 测试 baseline 的回归守门。Phase 8 删除 <code>src/core/pi-host-adapter.ts</code> 时同步删除该 legacy test。
+</div>
+<div class="callout deviation">
+<strong>Plan deviation: vitest coverage exclude src/tencent/：</strong>vendored 代码（19k 行）尚未通过 TdaiCoreRuntime 串到 runtime，coverage 强行计入会把整体拉低到 11%。<code>vitest.config.ts</code> 加 <code>exclude: ["src/tencent/**"]</code>。Phase 4 引入 TdaiCoreRuntime 集成测试后，可选择性重新 include 部分 vendored 文件。
+</div>
+<div class="callout decision">
+<strong>Phase 3 验证：</strong><code>cd packages/memory && npx vitest --run</code> → 66/66 通过（45 round-2 + 7 phase 2 + 8 PiHostAdapter + 6 PiLLMRunner）。<code>npm run check</code> 全过。Coverage 90.81% stmts / 82.01% branches / 96.19% funcs / 90.81% lines（threshold 80% 全指标）。
+</div>
 </body>
 </html>
