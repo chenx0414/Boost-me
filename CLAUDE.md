@@ -19,7 +19,8 @@ This repository is a Pi monorepo with a Boost-me memory package. Follow `AGENTS.
 
 ## Memory Package Notes
 
-- `packages/memory` is a Pi package (`pi.extensions`) exposing `memory_search`, `memory_remember`, L0 import/list/get/remove wrappers, L1 wrappers, and L2 graph status.
+- `packages/memory` is a Pi package (`pi.extensions`) exposing `memory_search`, `memory_remember`, L0 import/list/get/remove wrappers, L1 wrappers, and L2 graph status. Tool params are validated via `typebox/value`; handlers return `isError: true` on bad input rather than throwing.
 - Runtime config uses `BOOSTME_MEMORY_*` environment variables and stores local compatibility data under `~/.pi/agent/memory` by default.
-- `BOOSTME_MEMORY_BACKEND=tencent` selects the Tencent-compatible runtime boundary; the local compatibility backend remains active until `@tencentdb-agent-memory/memory-tencentdb` exports host-neutral `TdaiCore` subpaths.
+- `BOOSTME_MEMORY_BACKEND=tencent` selects the Tencent-compatible runtime boundary; the local compatibility backend remains active until `@tencentdb-agent-memory/memory-tencentdb` exports host-neutral `TdaiCore` subpaths. The Tencent runtime overrides `search` / `verify` to surface `strategy: "tencent"` plus a fallback warning.
+- `importFile` is workspace-bounded (rejects paths outside `context.workspaceDir`) and capped at 1 MiB; the local store throws `MemoryStoreCorruptedError` on a corrupt JSON file instead of silently overwriting it.
 
