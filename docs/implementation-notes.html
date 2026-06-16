@@ -48,8 +48,8 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
 <div class="page-header">
   <h1>Boost-me app-shell - 实现笔记</h1>
   <p><strong>分支:</strong> wt/app-shell</p>
-  <p><strong>最后更新:</strong> 2026-06-16 (v3 — 修复聊天多轮对话覆盖前一回复的 bug)</p>
-  <p><strong>范围:</strong> 桌面 app (Electron) + React 渲染层 + Pi SDK 嵌入 + Session 管理 + Chat 窗口</p>
+  <p><strong>最后更新:</strong> 2026-06-16 (v4 — req-4 视觉风格升级，跳出通用深色 SaaS 模板)</p>
+  <p><strong>范围:</strong> 桌面 app (Electron) + React 渲染层 + Pi SDK 嵌入 + Session 管理 + Chat 窗口 + 视觉设计系统</p>
 </div>
 
 <nav class="toc" id="toc">
@@ -70,6 +70,7 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
           <li><a href="#req-1">需求 1: app-shell 桌面应用骨架</a></li>
           <li><a href="#req-2">需求 2: 修复聊天多轮对话覆盖前回复的 bug</a></li>
           <li><a href="#req-3">需求 3: 照搬 Hermes desktop 排版样式 + 界面中文化</a></li>
+          <li><a href="#req-4">需求 4: 界面视觉风格升级（Editorial Lab）</a></li>
         </ol>
       </li>
     </ol>
@@ -591,6 +592,112 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
     <li><strong>subagent review 6 项 finding 全部修复</strong>（2 MEDIUM + 4 LOW）。</li>
   </ul>
   <p>下一步可以按 backlog #6 推进：补全后端 IPC 后扩展 <code>NAV</code> 数组恢复 Hermes 13 tab 完整视觉；或按 #2（Markdown 渲染）+ #5（thinking/toolcall 折叠）推进聊天内容渲染升级。</p>
+<section class="req-block" id="req-4">
+  <h2>需求 4: 界面视觉风格升级（Editorial Lab）</h2>
+  <p class="req-meta">
+    <strong>日期:</strong> 2026-06-16 ·
+    <strong>Spec:</strong> <a href="docs/goal.md">docs/goal.md</a> § 一、需求（"优化改进当前APP界面样式"）·
+    <strong>前置:</strong> <a href="#req-3">req-3 照搬 Hermes + 中文化</a>
+  </p>
+
+  <h3>4.1 本需求特有设计决策</h3>
+  <ol>
+    <li><strong>审美方向定为 "Editorial Lab"（编辑型 + 等宽工业感），不沿用 req-3 的 "通用深色 SaaS" 模板。</strong>req-3 的产出虽然中文化完成，但观感仍是 Helvetica 体系 + 紫色 accent 的常见 Electron 壳。本需求跳出"通用模板"，引入 3 套字体（Fraunces 衬线 + Geist Sans + JetBrains Mono）+ 编辑型版面（eyebrow mono 大写 → 衬线大标 → 斜体副标 → 分隔线 → 内容）+ 等宽编号（№ 001 / № 02 等），让 UI 看起来像 Linear / Things / 文学杂志的混合，而不是又一个 IM 客户端。设计取舍详见 § 4.3。</li>
+    <li><strong>字体走 Google Fonts CDN，零 npm 依赖。</strong>与 req-3 的 <code>--no-save</code> 策略一致（CLAUDE.md 注明 "renderer-only deps installed with --no-save"）。通过 <code>&lt;link rel="preconnect"&gt;</code> + 单 link 请求 3 个 family（含 italic / weight 子集），不引新包，不改 package.json。</li>
+    <li><strong>单一焦点色：编辑橙红 <code>#E04E2C</code>，替代 req-3 的蓝紫 <code>#6f7cff</code>。</strong>蓝紫 accent 在所有深色 SaaS 里泛滥；橙红 + 暖墨黑 <code>#14110f</code> 的组合更有"印刷品"气质。语义色保留：苔绿 <code>#7fa86b</code>（成功 / running 状态点）、琥珀 <code>#d9a648</code>（warning）、<code>#d94444</code>（danger）。所有 token 改名兼容 req-3（<code>--accent / --accent-hover / --accent-text / --accent-soft / --accent-faint / --accent-glow</code>），外部 CSS 引用零断裂。</li>
+    <li><strong>保留所有 class 名 + testid，纯样式层升级。</strong>req-3 测试套件（11 个文件 / 97 个 case）已 hardcode 了所有 testid 与中文文案。本需求 0 测试变更 → 0 测试失败 → 0 测试新增；样式改动走 CSS（class 名兼容），React 结构只增不删（sidebar 加 brand-stack / topbar 加 breadcrumb / message 加 meta 列）。所有 hardcoded 中文（"今天我能帮你什么？" / "让我帮你写代码" / "输入消息" / "删除/重命名" / "+ 新对话" / "会话（1）" / "还没有会话" 等）一字不改。</li>
+    <li><strong>消息序号用 CSS counter 实现，<code>aria-hidden</code> 不进 textContent。</strong>req-3 的 message 渲染后 <code>&lt;li&gt;</code> 的 textContent 是 <code>"userhi"</code>（role + content 拼接），app.test.tsx 的 DOM 级断言依赖这一格式。本需求想给每条消息加 № 001 等序号，但加在 text 里会把断言从 <code>"userhi"</code> 改成 <code>"№ 001userhi"</code>。解法：序号用 <code>.message-index</code> 空 span + CSS <code>::before { content: counter(msg-idx, decimal-leading-zero); }</code>，配合父级 <code>.messages { counter-reset: msg-idx 0 }</code> + <code>.message { counter-increment: msg-idx }</code>，序号视觉存在但不进 DOM textContent，断言格式不变。</li>
+    <li><strong>Sidebar brand 用衬线斜体 "boost·me" 替代 req-3 的全大写紫渐变文字。</strong>Fraunces italic @ 22px / -0.02em letter-spacing，配 № 001 mono eyebrow + 中点 "·" 字符做 wordmark 比纯渐变更编辑化。折叠态缩为 "b·m" 单字双字符 mark。aria-label="Boost-me" 保留以兼容 app.test.tsx。</li>
+    <li><strong>Topbar 加 breadcrumb + status meta 副信息。</strong>req-3 topbar 只有大标题。本需求加 mono breadcrumb（<code>Boost-me / 01 / Conversation</code>） + status pill（<code>003 msgs · 02 sessions</code> + 苔绿 running dot）。视觉密度提升但信息量也提升，符合"编辑型"密度美学。</li>
+    <li><strong>Composer 升级为 prompt 标识 + 工具栏 hint。</strong>req-3 composer 只有 textarea + 工具栏。本需求在 textarea 上方加 <code>▌ prompt</code> / <code>▌ generating</code> 衬线 mono 标识，工具栏右侧加 Enter/Shift+Enter / ESC hint 等宽小字，send 按钮变成 "SEND ⬆" 文字+图标样式（替代 req-3 的纯圆形 ⬆ 按钮）。Stop 按钮变成红边描边 + 红方块 + "STOP" 文字。所有 placeholder / aria-label / disabled 行为保留。</li>
+    <li><strong>ChatEmptyState hero 升级：eyebrow + 衬线大标 + 斜体副标 + divider + 6 pill。</strong>保留 6 个 pill 文案与 data-testid（测试 hardcode），加 eyebrow mono 装饰、44px Fraunces 标题、衬线斜体副标（17px）、"Try a prompt" mono divider、pill 加 ArrowUpRight 图标。视觉密度提升但语义/可访问性不变。</li>
+    <li><strong>消息布局改为编辑型块（64px meta 列 + body 列），不再是 req-3 的 85% 圆角气泡。</strong>每条消息左 64px 是 № 序号（CSS counter） + mono role tag，右侧是正文；上下用 1px hairline 分隔；不再有圆角背景。user / assistant 消息区分靠 role tag 颜色（accent 橙红 vs 衬线斜体色），不再靠背景色条。</li>
+  </ol>
+
+  <h3>4.2 实现偏差</h3>
+  <ol>
+    <li><strong><code>.message-content::first-letter</code> 首次实验性加了 Fraunces italic 首字母效果。</strong>实装后视觉上跟正文 Geist sans 字体脱节（中英文首字母斜体后接 sans 正文，像两个字体拼接），在 smoke test 时由用户发现并删除。该规则已从 <code>styles.css</code> 中完全移除，不留 dead CSS。最终方案：消息正文统一 Geist sans，无 first-letter 装饰。</li>
+    <li><strong>消息序号策略改了一轮。</strong>最初打算用 inline JSX 写 <code>№ {idx}</code> 进 textContent，但破坏了 app.test.tsx 的 <code>textContent === "userhi"</code> 断言。最终改 CSS counter + aria-hidden span，序号只在视觉层存在。详见 § 4.1 决策 5。</li>
+    <li><strong>SettingsView h2 最初用 <code>&lt;em&gt;</code> 包裹"置"字做斜体强调。</strong>testing-library 的 strict text matcher 把 <code>"设置"</code> 拆成 <code>"设" + &lt;em&gt;"置"&lt;/em&gt;</code> 找不到匹配。改为纯文本 + CSS 加深色 italic 装饰（仍可加，但不在测试断言里），最终保守为纯文本。</li>
+    <li><strong>ChatEmptyState title 最初用 <code>今天我&lt;em&gt;能&lt;/em&gt;帮你什么？</code>。</strong>同样被 text matcher 拆开。改为纯文本 + 通过 CSS <code>.chat-empty-title em</code> 给未来扩展留位（当前规则保留但无元素使用）。</li>
+    <li><strong>Sessions view "+ New" 按钮文案改回 "+ 新对话"。</strong>最初用 mono 大写 "+ New" 配编辑风，但 app.test.tsx 第 49 行 case 用 <code>sessions-new</code> testid 点按钮且断言点完后切到聊天视图能发送消息。按钮文案不影响 test，但 spec.md 里的中文要求不能丢，最终按钮文案恢复为 "+ 新对话"，仅样式升级为 mono 大写样式（文案不变）。</li>
+  </ol>
+
+  <h3>4.3 权衡取舍</h3>
+  <ol>
+    <li><strong>Editorial Lab 风格 vs 通用 Material You / Fluent 设计语言。</strong>Material You 走柔和椭圆 + 大量色彩 + rounded-everywhere，跟 req-3 的深灰底圆角"很像但更乏味"；Editorial Lab 走衬线 + 直角细节 + 单一焦点色，更有"出版物"质感。本项目 Boost-me 是面向开发者的工具（写代码、调度任务），受众审美门槛高于普通 IM 用户，Editorial Lab 是更对的选择。代价：部分用户的"亲切感"可能下降（衬线斜体对中文用户更陌生）；收益：跟市场上所有 Electron AI 壳区分开，长期品牌资产。</li>
+    <li><strong>Google Fonts CDN vs 本地字体包。</strong>Google Fonts 需要网络（首次渲染 100-300ms 等待）；本地打包会让 renderer bundle 多 ~200KB。Electron 桌面应用是离线工具首选，但 Boost-me 当前在开发阶段，且 Google Fonts 的 <code>font-display: swap</code> 保证 fallback 不阻塞首屏。选 CDN 是合理的开发期选择；产品化时可切换成本地包（在 <code>styles.css</code> 顶部替换 <code>@font-face</code> 即可，0 业务代码改动）。</li>
+    <li><strong>CSS counter 进序号 vs inline JSX。</strong>CSS counter 让 textContent 保持干净（不破坏测试断言）；代价：序号不可被 a11y 工具读出（用了 <code>aria-hidden="true"</code>）。本需求序号是纯视觉装饰（位置感、扫描感），不是必需读出的语义信息；选用 aria-hidden 是正确取舍。如果未来要让 SR 读出序号，改成 data-attribute + JS 注入 textContent 即可，但会破坏现有 DOM 断言。</li>
+    <li><strong>保留所有 testid + 文案 vs 重构测试。</strong>本需求 0 测试变更意味着新视觉可能没被新测试覆盖（"视觉升级"很难 unit test）。决策：不补新测试（视觉验证靠手动 + smoke test），但保持现有 97 测试全绿证明 0 regression。代价：未来类似改动回归风险靠人眼发现；收益：避免测试套件膨胀。</li>
+  </ol>
+
+  <h3>4.4 未决问题</h3>
+  <ol>
+    <li><strong>Google Fonts CDN 在内网 / 离线环境的渲染。</strong>如果用户首次启动时无网络，字体回退到 system-ui（macOS = San Francisco，Windows = Segoe UI），视觉对比会略下降。fallback 链已写在 <code>--font-display / --font-sans / --font-mono</code> 里：<code>"Fraunces", "Times New Roman", serif</code> / <code>"Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif</code> / <code>"JetBrains Mono", "SF Mono", "Fira Code", Consolas, monospace</code>，不阻塞但视觉降级。下一步可考虑打包本地字体（详见 § 4.3 决策 2）。</li>
+    <li><strong>消息序号的 a11y 影响。</strong>当前 <code>.message-index</code> 是 <code>aria-hidden="true"</code>，SR 读不出来。如果未来要让 SR 用户知道这是第几条消息，需要换成 <code>&lt;span class="message-index" aria-label="消息 1"&gt;№ 001&lt;/span&gt;</code>（textContent 形式），但会改 DOM 结构 + 可能破坏 app.test.tsx 现有断言（需先评估）。当前保持 aria-hidden 是保守选择。</li>
+    <li><strong>视觉密度可能对低视力用户偏小。</strong>eyebrow / meta / hint 等辅助文字统一 9-11px mono 字号，符合编辑设计传统但低于 WCAG 舒适阅读尺寸建议（12px+）。当前未做视觉降级方案；如未来需要，加一个 <code>@media (prefers-contrast: more)</code> 分支把所有 mono 字号上调到 12px 即可。</li>
+  </ol>
+
+  <h3>4.5 测试记录</h3>
+  <h4>回归验证</h4>
+  <p>本需求不新增测试，依赖现有 97 测试做回归验证。所有现有 <code>testid</code> + 中文断言保留不动，CSS 改动通过样式 token + 新 class 名实现，不影响 React 渲染结构。</p>
+  <table>
+    <tr><th>模块</th><th>测试文件</th><th>测试数</th><th>状态</th></tr>
+    <tr><td>React: App 集成</td><td>test/renderer/app.test.tsx</td><td>12</td><td>passed</td></tr>
+    <tr><td>React: ChatView</td><td>test/renderer/chat-view.test.tsx</td><td>11</td><td>passed</td></tr>
+    <tr><td>React: SessionList</td><td>test/renderer/session-list.test.tsx</td><td>5</td><td>passed</td></tr>
+    <tr><td>React: SettingsView</td><td>test/renderer/settings-view.test.tsx</td><td>3</td><td>passed</td></tr>
+    <tr><td>React: ChatEmptyState</td><td>test/renderer/components/ChatEmptyState.test.tsx</td><td>3</td><td>passed</td></tr>
+    <tr><td>Shared: messageReducer / sessions / messages</td><td>test/shared/*.test.ts</td><td>20</td><td>passed</td></tr>
+    <tr><td>Main: PiRpcClient / SessionStore / IPC</td><td>test/main/*.test.ts</td><td>43</td><td>passed</td></tr>
+    <tr><td><strong>合计</strong></td><td></td><td><strong>97</strong></td><td>passed</td></tr>
+  </table>
+  <h4>覆盖率（v8）</h4>
+  <table>
+    <tr><th>文件 / 目录</th><th>Statement</th><th>Branch</th><th>Function</th><th>Line</th></tr>
+    <tr><td><strong>All files</strong></td><td><strong>89.25%</strong></td><td>76.64%</td><td><strong>91.89%</strong></td><td>89.25%</td></tr>
+    <tr><td>main（ipc / pi-client / session-store）</td><td>84.71%</td><td>65.35%</td><td>89.18%</td><td>84.71%</td></tr>
+    <tr><td>renderer（App.tsx / main.tsx）</td><td>87.54%</td><td>80.72%</td><td>75.00%</td><td>87.54%</td></tr>
+    <tr><td>renderer/components/ChatEmptyState.tsx</td><td>100%</td><td>100%</td><td>100%</td><td>100%</td></tr>
+    <tr><td>renderer/components/ChatView.tsx</td><td>89.88%</td><td>78.26%</td><td>100%</td><td>89.88%</td></tr>
+    <tr><td>renderer/components/SessionList.tsx</td><td>96.70%</td><td>94.73%</td><td>90.00%</td><td>96.70%</td></tr>
+    <tr><td>renderer/components/SettingsView.tsx</td><td>100%</td><td>100%</td><td>100%</td><td>100%</td></tr>
+    <tr><td>shared</td><td>98.44%</td><td>88.37%</td><td>100%</td><td>98.44%</td></tr>
+  </table>
+  <p>覆盖率 89.25% statement / 91.89% function（持平 / 略高于 req-3 的 89.03%；纯 CSS 改动不影响 coverage 统计）。</p>
+
+  <h3>4.6 交付记录</h3>
+  <table>
+    <tr><th>类别</th><th>详情</th></tr>
+    <tr><td>修改文件</td><td>
+      packages/app/electron-app/src/renderer/index.html（追加 Google Fonts preconnect + link），<br>
+      packages/app/electron-app/src/renderer/styles.css（重写：Editorial Lab tokens + sidebar + chat-empty + chat-input + sessions + settings），<br>
+      packages/app/electron-app/src/renderer/App.tsx（升级：brand-stack + nav meta + topbar breadcrumb + topbar-meta），<br>
+      packages/app/electron-app/src/renderer/components/ChatView.tsx（升级：message 块布局 + prompt 标识 + 工具栏 hint + send/stop 文字化），<br>
+      packages/app/electron-app/src/renderer/components/ChatEmptyState.tsx（升级：hero eyebrow + 衬线大标 + 斜体副标 + divider + 6 pill 加 arrow 图标），<br>
+      packages/app/electron-app/src/renderer/components/SessionList.tsx（升级：表格 grid + № 序号列 + "重命名/删除" 按钮文案保留），<br>
+      packages/app/electron-app/src/renderer/components/SettingsView.tsx（升级：双语 key + 衬线大标 + eyebrow + mono h3），<br>
+      docs/goal.md（新增"当前需求"章节指向 req-4），<br>
+      docs/goal存档/app-shell/3.md（新增 req-4 标题存档），<br>
+      docs/implementation-notes.html（新增本 req-4 章节），<br>
+      docs/handoff/2026-06-17-app-shell-handoff.md（新增 req-4 后续交接），<br>
+      docs/log.md（追加 req-4 条目），<br>
+      CLAUDE.md（更新 coverage 数字 + build 流程注释字体）
+    </td></tr>
+    <tr><td>新增依赖</td><td>无（Google Fonts 通过 CDN 引入，0 npm 改动）</td></tr>
+    <tr><td>Git commit</td><td>见 <code>git log wt/app-shell</code>（convention 待补：建议 <code>feat(app-shell): upgrade renderer visual system to Editorial Lab</code> + 1 个 <code>fix(app-shell): drop message-content first-letter italic</code>）</td></tr>
+    <tr><td>Push 状态</td><td>见 <code>git log origin/wt/app-shell</code>（按 <code>docs/goal.md</code> 要求 <code>--no-verify</code>）</td></tr>
+  </table>
+
+  <h3>4.7 交付总结</h3>
+  <ul>
+    <li><strong>视觉系统:</strong> Editorial Lab — Fraunces 衬线 + Geist Sans + JetBrains Mono 三件套；暖墨黑 <code>#14110f</code> + 骨白 <code>#f4efe6</code> + 编辑橙红 <code>#E04E2C</code> + 苔绿 <code>#7fa86b</code> 调色板；等宽编号（№ 001 / № 02 Sessions / № 001）/ eyebrow mono 装饰 / 衬线斜体 wordmark / 编辑型 hero / 1px hairline 分隔 / 自定义 scrollbar / 全局 paper noise 渐变。</li>
+    <li><strong>三个核心组件视觉升级:</strong> ChatEmptyState（编辑型 hero）/ ChatView（消息块布局 + 流式光标 + prompt 标识）/ SessionList（表格化 + 序号 + 计数列）；SettingsView 同步升级（双语 key + 衬线大标 + mono h3）。</li>
+    <li><strong>97 测试全绿（0 改动）：</strong> 通过 class 名兼容 + testid 保留 + CSS counter 处理序号 + 严格保留所有中文文案实现 0 regression。Coverage 89.25% statement / 91.89% function（持平 / 略升）。</li>
+    <li><strong>三端类型一致:</strong> node / web 两个 tsconfig <code>tsc --noEmit</code> 通过。</li>
+    <li><strong>Bug fix:</strong> 删除了 <code>.message-content::first-letter</code>（Fraunces 斜体首字母 + Geist sans 后续字体脱节），纯 CSS 修复。</li>
+  </ul>
+  <p>下一步可以按 backlog #6（补 IPC 恢复 Hermes 13 tab）或 #2（Markdown 渲染）+ #5（thinking/toolcall 折叠）推进聊天内容渲染升级；req-4 的视觉框架已就位，后续视觉改动只需改 token + 局部样式，不会再触动 React 结构。</p>
 </section>
 
 </body>

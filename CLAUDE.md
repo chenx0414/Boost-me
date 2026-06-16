@@ -133,7 +133,7 @@ cd packages/app/electron-app
 npm run build                    # electron-vite build all three targets
 npm run typecheck                # tsc --noEmit on node + web
 npx vitest --run                 # 97 tests
-npx vitest --run --coverage      # + v8 coverage report (89.03% statement)
+npx vitest --run --coverage      # + v8 coverage report (89.25% statement)
 npx vitest --run test/main/pi-client.test.ts   # one suite
 ```
 
@@ -207,3 +207,18 @@ the RPC subprocess.
 - `packages/coding-agent/docs/sdk.md` — Pi SDK reference
 - `packages/coding-agent/docs/rpc.md` — RPC protocol reference (what `pi --mode rpc` speaks)
 - `packages/coding-agent/examples/sdk/` — 13 worked SDK examples (start at `01-minimal.ts`)
+
+## Renderer visual system
+
+The renderer uses three Google Fonts loaded via `<link>` in
+`packages/app/electron-app/src/renderer/index.html` (no npm dep):
+
+- **Fraunces** (serif, italic axis) — display / titles / hero / brand
+- **Geist** — body / UI / nav
+- **JetBrains Mono** — ids, timestamps, status, counters (`№ 001` etc.)
+
+When tweaking visuals, edit the tokens in `styles.css` (`:root` block) —
+`--bg-*` / `--text-*` / `--accent*` / `--font-*` / `--radius-*` — rather
+than touching component files. The message index (`№ 001` etc.) is a CSS
+counter, not inline text: editing the message JSX will not change the
+visible index.

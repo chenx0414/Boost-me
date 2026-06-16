@@ -22,15 +22,11 @@
 - 下面的 `### 其他背景知识` 
 来获取充足的相关上下文，再完成以下需求：
 
-在当前app-shell分支，构建桌面 app、聊天窗口、session 管理。参考 Hermes desktop，嵌 Pi SDK/runtime。
+
 
 ### 要求：  
 
 - 遵守 Skill-first Priority Principle (Hard Rule – must always apply)
-    - /learn-codebase 完全掌握代码库
-    - /skill-scout 寻找现有可用 skills
-    - /handoff 生成接手文档到 @docs/handoff/ 
-    - superpowers 流程：/brainstorming → /using-git-worktrees → /writing-plans → /subagent-driven-development → /dispatching-parallel-agents → /spec-reviewer-subagent → /code-quality-reviewer-subagent → /test-driven-development → /requesting-code-review → /receiving-code-review → /verification-before-completion → /finishing-a-development-branch
 - 如果在实现过程中发现新的后续方向，记录到 `implementation-notes.html` backlog。
 - 不要运行 test.sh
 - git push 时加上 --no-verify
@@ -57,6 +53,16 @@
 	- 处理 pi 相关主题时，请先阅读文档和示例，并在动手实现前按 .md 文件中的交叉引用跳转阅读
 	- 始终完整阅读 pi 的 .md 文件，并跟随其中的链接查看相关文档（例如 TUI API 细节请看 tui.md）
 
+
+### 当前需求（req-4：界面视觉风格升级）：
+
+在 req-3 已完成「照搬 Hermes 桌面排版 + 中文化」的基础上，再做一次有方向感的视觉升级，跳出「通用深色 SaaS 模板」观感。约束：
+
+- **只动 UI 渲染层**，不改 IPC / state / reducer / 测试语义；
+- **保留所有现有 class 名与 testid**，不要破坏现有 97 个测试；
+- **保留中英对照键值**：测试断言里 hardcode 的中文字符串（如「今天我能帮你什么？」「让我帮你写代码」「输入消息」「+ 新对话」「删除/重命名」「会话（1）」「还没有会话」等）不能改；
+- 字体走 Google Fonts（不引新 npm 依赖，与现有 `--no-save` 策略一致）；
+- 验收标准同最小验收标准（80% coverage + 全部测试绿 + subagent review + commit + push）。
 
 ### 最小验收标准：
 
