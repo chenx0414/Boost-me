@@ -11,13 +11,14 @@ type ViewKey = "chat" | "sessions" | "settings";
 interface NavItem {
 	view: ViewKey;
 	label: string;
+	eyebrow: string;
 	Icon: typeof MessageSquare;
 }
 
 const NAV: NavItem[] = [
-	{ view: "chat", label: "聊天", Icon: MessageSquare },
-	{ view: "sessions", label: "会话", Icon: ListTree },
-	{ view: "settings", label: "设置", Icon: SettingsIcon },
+	{ view: "chat", label: "聊天", eyebrow: "01 / Converse", Icon: MessageSquare },
+	{ view: "sessions", label: "会话", eyebrow: "02 / Sessions", Icon: ListTree },
+	{ view: "settings", label: "设置", eyebrow: "03 / Settings", Icon: SettingsIcon },
 ];
 
 const SIDEBAR_COLLAPSED_KEY = "boost-me.sidebar.collapsed";
@@ -194,15 +195,28 @@ export function App(): JSX.Element {
 		});
 	}, []);
 
-	const topbarTitle = useMemo<{ title: string }>(() => {
+	const topbarTitle = useMemo<{ title: string; eyebrow: string }>(() => {
 		if (view === "chat") {
-			return { title: activeSession?.name ?? "新对话" };
+			return {
+				title: activeSession?.name ?? "新对话",
+				eyebrow: "Conversation",
+			};
 		}
 		if (view === "sessions") {
-			return { title: "会话" };
+			return { title: "所有会话", eyebrow: "Sessions" };
 		}
-		return { title: "设置" };
+		return { title: "设置", eyebrow: "Settings" };
 	}, [view, activeSession]);
+
+	const activeIndex = useMemo(() => {
+		const idx = NAV.findIndex((n) => n.view === view);
+		return idx === -1 ? "00" : String(idx + 1).padStart(2, "0");
+	}, [view]);
+
+	const totalMessages = useMemo(
+		() => sessions.reduce((sum, s) => sum + s.messageCount, 0),
+		[sessions],
+	);
 
 	return (
 		<div className="app-shell">
@@ -211,7 +225,18 @@ export function App(): JSX.Element {
 				data-testid="sidebar"
 			>
 				<div className="sidebar-brand">
-					<span className="sidebar-logo" aria-label="Boost-me">BOOST-ME</span>
+					{!sidebarCollapsed ? (
+						<div className="sidebar-brand-stack">
+							<span className="sidebar-mark">№ 001</span>
+							<span className="sidebar-logo" aria-label="Boost-me">
+								boost<span className="accent">·</span>me
+							</span>
+						</div>
+					) : (
+						<span className="sidebar-logo" aria-label="Boost-me" style={{ fontSize: 16 }}>
+							b<span className="accent">·</span>m
+						</span>
+					)}
 					<button
 						type="button"
 						className="sidebar-collapse-toggle"
@@ -220,13 +245,17 @@ export function App(): JSX.Element {
 						title={sidebarCollapsed ? "展开侧边栏" : "折叠侧边栏"}
 						data-testid="sidebar-collapse-toggle"
 					>
-						{sidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+						{sidebarCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
 					</button>
 				</div>
 
 				<nav className="sidebar-nav" aria-label="主导航">
+					{!sidebarCollapsed ? <span className="sidebar-nav-section">Workspace</span> : null}
 					{NAV.map(({ view: v, label, Icon }) => {
 						const active = view === v;
+						const meta = v === "chat" ? String(chat.messages.length).padStart(2, "0")
+							: v === "sessions" ? String(sessions.length).padStart(2, "0")
+							: "—";
 						return (
 							<button
 								key={v}
@@ -238,8 +267,9 @@ export function App(): JSX.Element {
 								aria-current={active ? "page" : undefined}
 								data-testid={`nav-${v}`}
 							>
-								<Icon size={16} aria-hidden="true" />
+								<Icon size={15} aria-hidden="true" />
 								<span className="sidebar-nav-label">{label}</span>
+								<span className="sidebar-nav-meta">{meta}</span>
 							</button>
 						);
 					})}
@@ -248,18 +278,35 @@ export function App(): JSX.Element {
 				<div className="sidebar-footer">
 					<div className="sidebar-user" title="Boost-me Agent">
 						<span className="sidebar-user-mark" aria-hidden="true">B</span>
-						<span className="sidebar-user-label">Boost-me Agent</span>
+						{!sidebarCollapsed ? (
+							<div className="sidebar-user-stack">
+								<span className="sidebar-user-label">Boost-me</span>
+								<span className="sidebar-user-sub">{status?.modelId ?? "agent"}</span>
+							</div>
+						) : null}
 					</div>
 				</div>
 			</aside>
 
 			<main className="main">
 				<nav className="topbar" aria-label="视图标题">
+					<span className="topbar-breadcrumb">
+						<span>Boost-me</span>
+						<span className="sep">/</span>
+						<span>{activeIndex}</span>
+						<span className="sep">/</span>
+						<span>{topbarTitle.eyebrow}</span>
+					</span>
 					<span className="topbar-title">{topbarTitle.title}</span>
 					<div className="topbar-spacer" />
 					{error ? (
 						<span className="error-pill" role="alert">{error}</span>
-					) : null}
+					) : (
+						<span className="topbar-meta">
+							<span className="dot" aria-hidden="true" />
+							<span>{totalMessages.toString().padStart(3, "0")} msgs · {sessions.length.toString().padStart(2, "0")} sessions</span>
+						</span>
+					)}
 				</nav>
 				{view === "chat" ? (
 					<ChatView
@@ -271,15 +318,19 @@ export function App(): JSX.Element {
 					/>
 				) : view === "sessions" ? (
 					<section className="sessions" data-testid="sessions-view">
+						<div className="sessions-eyebrow">02 — Sessions · A running index</div>
 						<div className="sessions-header">
-							<h2>所有会话（{sessions.length}）</h2>
+							<h2>
+								所有<em>会话</em>
+								<span className="count">/ {sessions.length.toString().padStart(2, "0")} total</span>
+							</h2>
 							<button
 								type="button"
 								className="sessions-new"
 								onClick={() => void handleCreate()}
 								data-testid="sessions-new"
 							>
-								+ 新对话
+								+ New
 							</button>
 						</div>
 						<SessionList

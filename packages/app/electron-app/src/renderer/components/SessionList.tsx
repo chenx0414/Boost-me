@@ -32,14 +32,14 @@ export function SessionList(props: SessionListProps): JSX.Element {
 		return (
 			<div className="session-list empty" data-testid="session-list-empty">
 				<p>还没有会话</p>
-				<p className="hint">点击右上角"+ 新对话"开始</p>
+				<span className="hint">Click + New to start a conversation</span>
 			</div>
 		);
 	}
 
 	return (
 		<ul className="session-list" data-testid="session-list">
-			{sessions.map((s) => {
+			{sessions.map((s, idx) => {
 				const isActive = s.id === activeId;
 				const isEditing = editingId === s.id;
 				return (
@@ -48,6 +48,9 @@ export function SessionList(props: SessionListProps): JSX.Element {
 						className={isActive ? "session-item active" : "session-item"}
 						data-testid="session-item"
 					>
+						<span className="session-item-index">
+							{String(idx + 1).padStart(3, "0")}
+						</span>
 						{isEditing ? (
 							<input
 								type="text"
@@ -77,6 +80,13 @@ export function SessionList(props: SessionListProps): JSX.Element {
 									{s.messageCount} 条消息
 								</span>
 							</button>
+						)}
+						{!isEditing ? (
+							<span className="session-item-index">
+								{s.messageCount.toString().padStart(3, "0")} m
+							</span>
+						) : (
+							<span />
 						)}
 						<div className="session-actions">
 							<button

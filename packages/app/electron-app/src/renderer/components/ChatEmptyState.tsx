@@ -1,5 +1,5 @@
 import { memo, type JSX } from "react";
-import { Search, Bell, Mail, Code, Clock, ChartLine } from "lucide-react";
+import { Search, Bell, Mail, Code, Clock, ChartLine, ArrowUpRight } from "lucide-react";
 
 interface Suggestion {
 	id: string;
@@ -26,11 +26,18 @@ export const ChatEmptyState = memo(function ChatEmptyState({
 }: ChatEmptyStateProps): JSX.Element {
 	return (
 		<div className="chat-empty" data-testid="chat-empty">
-			<div className="chat-empty-icon" aria-hidden="true">
-				<span className="chat-empty-mark">B</span>
+			<div className="chat-empty-eyebrow">
+				<span>A blank page is also an idea</span>
 			</div>
-			<div className="chat-empty-text">今天我能帮你什么？</div>
-			<div className="chat-empty-hint">让我帮你写代码、回答问题、搜索网络、做更多事情</div>
+			<h1 className="chat-empty-title">
+				今天我能帮你什么？
+			</h1>
+			<p className="chat-empty-sub">
+				让我帮你写代码、回答问题、搜索网络、做更多事情
+			</p>
+
+			<div className="chat-empty-divider">Try a prompt</div>
+
 			<div className="chat-empty-suggestions">
 				{SUGGESTIONS.map(({ id, label, prompt, Icon }) => (
 					<button
@@ -40,8 +47,9 @@ export const ChatEmptyState = memo(function ChatEmptyState({
 						onClick={() => onSelectSuggestion(prompt)}
 						data-testid={`chat-suggestion-${id}`}
 					>
-						<Icon size={16} aria-hidden="true" />
+						<Icon size={14} aria-hidden="true" />
 						<span>{label}</span>
+						<ArrowUpRight size={12} className="arrow" aria-hidden="true" />
 					</button>
 				))}
 			</div>
