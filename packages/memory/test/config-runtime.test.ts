@@ -107,7 +107,7 @@ describe("memory config and runtime helpers", () => {
 		expect(mapSessionToMemoryKey(manager, dataDir)).toBe(mapSessionToMemoryKey(idOnlyManager, dataDir));
 	});
 
-	it("creates the Tencent-compatible runtime when configured", () => {
+	it("creates a LocalMemoryRuntime even when backend=tencent (spec A5: shim removed)", () => {
 		const config = loadMemoryConfig({
 			BOOSTME_MEMORY_BACKEND: "tencent",
 			BOOSTME_MEMORY_DIR: dataDir,
@@ -120,7 +120,11 @@ describe("memory config and runtime helpers", () => {
 			dataDir,
 		});
 
-		expect(runtime.constructor.name).toBe("TencentCompatibleMemoryRuntime");
+		// Spec A5: the Tencent-compatible shim was removed. Both 'local' and
+		// 'tencent' backends go through LocalMemoryRuntime now; the TdaiCore
+		// integration lives in TdaiCoreRuntime (Phase 4) and is invoked
+		// independently by the Pi extension.
+		expect(runtime.constructor.name).toBe("LocalMemoryRuntime");
 	});
 
 	it("reports corrupted store files instead of silently dropping records", async () => {

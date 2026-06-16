@@ -162,7 +162,7 @@ describe("LocalMemoryRuntime", () => {
 		expect(recall.prependContext).toContain("amber is the project codename");
 	});
 
-	it("TencentCompatibleMemoryRuntime reports strategy and backend as tencent", async () => {
+	it("backend=tencent no longer wraps the runtime (spec A5: shim removed)", async () => {
 		const config = loadMemoryConfig({
 			BOOSTME_MEMORY_BACKEND: "tencent",
 			BOOSTME_MEMORY_DIR: dataDir,
@@ -178,10 +178,12 @@ describe("LocalMemoryRuntime", () => {
 		await runtime.remember("any atom");
 
 		const verify = await runtime.verify();
-		expect(verify.backend).toBe("tencent");
-		expect(verify.warnings.join(" ")).toMatch(/fallback|compatibility/i);
+		// The shim's 'tencent' backend string is gone; both backends now
+		// report 'local' from the LocalMemoryRuntime. TdaiCoreRuntime (added
+		// in Phase 4) is the only path that surfaces backend='tencent'.
+		expect(verify.backend).toBe("local");
 
 		const result = await runtime.search({ query: "atom" });
-		expect(result.strategy).toBe("tencent");
+		expect(result.strategy).toBe("local");
 	});
 });
