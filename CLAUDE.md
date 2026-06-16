@@ -73,6 +73,17 @@ branch, never on `main`.
   Pi-issued id on the first `get_state` response. Never hard-code a session
   id in code paths that talk to Pi — always look it up in `metadata`.
 
+### 7. Per-turn assistant message id
+
+- The renderer reducer keys chat bubbles by `ChatUpdateEvent.messageId`.
+  That id MUST be unique per assistant turn — using a deterministic
+  per-session id (e.g. `${activeId}-assistant`) makes the second turn's
+  `finalContent` overwrite the first turn's bubble. `PiRpcClient` tracks
+  `currentAssistantMessageId` (set on `turn_start`, cleared on
+  `message_end` / `turn_end`, reset on `openSession` / `deleteSession`).
+  Don't reintroduce the deterministic fallback as the default — keep it
+  as a last-resort when no turn boundary has been seen yet.
+
 ## Key Patterns
 
 - **Build pipeline**: `electron-vite` (mirrors Hermes desktop). Three
@@ -111,8 +122,8 @@ Run `pi /login` once to populate.
 cd packages/app/electron-app
 npm run build                    # electron-vite build all three targets
 npm run typecheck                # tsc --noEmit on node + web
-npx vitest --run                 # 83 tests
-npx vitest --run --coverage      # + v8 coverage report
+npx vitest --run                 # 88 tests
+npx vitest --run --coverage      # + v8 coverage report (87.89% statement)
 npx vitest --run test/main/pi-client.test.ts   # one suite
 ```
 
