@@ -17,32 +17,46 @@ afterEach(() => {
 describe("App integration", () => {
 	it("renders the chat view by default with the Boost-me brand", async () => {
 		bootApp();
-		await waitFor(() => expect(screen.getAllByText("Boost-me").length).toBeGreaterThan(0));
+		await waitFor(() => expect(screen.getByLabelText("Boost-me")).toBeInTheDocument());
 		expect(screen.getByTestId("chat-view")).toBeInTheDocument();
+		expect(screen.getByTestId("sidebar")).toBeInTheDocument();
+		expect(screen.getByLabelText("聊天")).toBeInTheDocument();
 	});
 
-	it("switches to the settings view when the Settings tab is clicked", async () => {
+	it("switches to the settings view when the 设置 nav is clicked", async () => {
 		bootApp();
-		await waitFor(() => screen.getByText("Settings"));
-		fireEvent.click(screen.getByText("Settings"));
+		await waitFor(() => screen.getByLabelText("设置"));
+		fireEvent.click(screen.getByLabelText("设置"));
 		await waitFor(() => expect(screen.getByTestId("settings-view")).toBeInTheDocument());
 	});
 
-	it("switches back to chat when the Chat tab is clicked", async () => {
+	it("switches to the sessions view when the 会话 nav is clicked", async () => {
 		bootApp();
-		await waitFor(() => screen.getByText("Settings"));
-		fireEvent.click(screen.getByText("Settings"));
-		await waitFor(() => screen.getByText("Chat"));
-		fireEvent.click(screen.getByText("Chat"));
+		await waitFor(() => screen.getByLabelText("会话"));
+		fireEvent.click(screen.getByLabelText("会话"));
+		await waitFor(() => expect(screen.getByTestId("sessions-view")).toBeInTheDocument());
+	});
+
+	it("switches back to chat when the 聊天 nav is clicked", async () => {
+		bootApp();
+		await waitFor(() => screen.getByLabelText("设置"));
+		fireEvent.click(screen.getByLabelText("设置"));
+		await waitFor(() => screen.getByLabelText("聊天"));
+		fireEvent.click(screen.getByLabelText("聊天"));
 		await waitFor(() => expect(screen.getByTestId("chat-view")).toBeInTheDocument());
 	});
 
-	it("creates a new session when the 'New chat' button is clicked", async () => {
+	it("creates a new session when '+ 新对话' is clicked in the sessions view", async () => {
 		bootApp();
-		await waitFor(() => screen.getByText("+ New chat"));
-		fireEvent.click(screen.getByText("+ New chat"));
-		// After creation, the active id should be set; we verify by checking
-		// that the composer is enabled (it requires an active session).
+		await waitFor(() => screen.getByLabelText("会话"));
+		fireEvent.click(screen.getByLabelText("会话"));
+		await waitFor(() => screen.getByTestId("sessions-view"));
+		await waitFor(() => screen.getByTestId("sessions-new"));
+		fireEvent.click(screen.getByTestId("sessions-new"));
+		// After creation, switch back to the chat view and check that the
+		// composer is enabled (it requires an active session).
+		await waitFor(() => screen.getByLabelText("聊天"));
+		fireEvent.click(screen.getByLabelText("聊天"));
 		await waitFor(() => {
 			const composer = screen.getByTestId("composer") as HTMLTextAreaElement;
 			expect(composer).not.toBeDisabled();
@@ -83,7 +97,7 @@ describe("App integration", () => {
 		await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Server gone"));
 	});
 
-	it("aborts the current session when the Stop button is clicked", async () => {
+	it("aborts the current session when the 停止 button is clicked", async () => {
 		const api = installFakeApi({
 			sessions: [{
 				id: "s1",
@@ -105,9 +119,23 @@ describe("App integration", () => {
 		await waitFor(() => screen.getByTestId("composer"));
 		// Mark session as streaming by emitting an event.
 		api._emit({ sessionId: "s1", messageId: "s1-assistant", delta: "thinking", isStreaming: true });
-		await waitFor(() => screen.getByText("Stop"));
-		fireEvent.click(screen.getByText("Stop"));
+		await waitFor(() => screen.getByTestId("stop-button"));
+		fireEvent.click(screen.getByTestId("stop-button"));
 		await waitFor(() => expect(abortCalled).toBe(true));
+	});
+
+	it("toggles the sidebar collapsed state and persists it", async () => {
+		bootApp();
+		await waitFor(() => screen.getByTestId("sidebar"));
+		const toggle = await screen.findByTestId("sidebar-collapse-toggle");
+		const sidebar = screen.getByTestId("sidebar");
+		expect(sidebar).not.toHaveClass("collapsed");
+		fireEvent.click(toggle);
+		await waitFor(() => expect(screen.getByTestId("sidebar")).toHaveClass("collapsed"));
+		expect(localStorage.getItem("boost-me.sidebar.collapsed")).toBe("true");
+		fireEvent.click(toggle);
+		await waitFor(() => expect(screen.getByTestId("sidebar")).not.toHaveClass("collapsed"));
+		expect(localStorage.getItem("boost-me.sidebar.collapsed")).toBe("false");
 	});
 
 	it("deletes a session and falls back to another", async () => {
@@ -119,8 +147,12 @@ describe("App integration", () => {
 		});
 		render(<App />);
 		await waitFor(() => screen.getByTestId("composer"));
+		// Switch to the sessions view to access the delete button (chat view
+		// composer is unrelated — sessions render in the Sessions tab).
+		fireEvent.click(screen.getByLabelText("会话"));
+		await waitFor(() => screen.getByTestId("sessions-view"));
 		// Click delete on the active session.
-		fireEvent.click(screen.getByLabelText("Delete A"));
+		fireEvent.click(screen.getByLabelText("删除 A"));
 		await waitFor(() => expect(api._fired.delete).toEqual(["s1"]));
 	});
 
@@ -132,8 +164,11 @@ describe("App integration", () => {
 		});
 		render(<App />);
 		await waitFor(() => expect(screen.getAllByText("Old").length).toBeGreaterThan(0));
-		// Click the rename icon button.
-		fireEvent.click(screen.getByLabelText("Rename Old"));
+		// Switch to the sessions view to access the rename button.
+		fireEvent.click(screen.getByLabelText("会话"));
+		await waitFor(() => screen.getByTestId("sessions-view"));
+		// Click the rename button.
+		fireEvent.click(screen.getByLabelText("重命名 Old"));
 		const input = document.querySelector(".rename-input") as HTMLInputElement;
 		fireEvent.change(input, { target: { value: "Renamed" } });
 		fireEvent.keyDown(input, { key: "Enter" });

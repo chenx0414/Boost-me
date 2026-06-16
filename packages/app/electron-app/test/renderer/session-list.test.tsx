@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import { SessionList } from "../../src/renderer/components/SessionList";
@@ -25,7 +26,7 @@ describe("SessionList", () => {
 				onRename={() => {}}
 			/>,
 		);
-		expect(screen.getByText(/No sessions yet/i)).toBeInTheDocument();
+		expect(screen.getByText("还没有会话")).toBeInTheDocument();
 	});
 
 	it("renders one item per session and marks the active one", () => {
@@ -78,7 +79,7 @@ describe("SessionList", () => {
 				onRename={() => {}}
 			/>,
 		);
-		fireEvent.click(screen.getByLabelText("Delete Alpha"));
+		fireEvent.click(screen.getByLabelText("删除 Alpha"));
 		expect(deleted).toBe("s1");
 	});
 

@@ -1,6 +1,8 @@
+// @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
-import { ChatView } from "../../src/renderer/components/ChatView";
+import { render, screen, fireEvent, createEvent, act } from "@testing-library/react";
+import { ChatView, type ChatViewHandle } from "../../src/renderer/components/ChatView";
+import { createRef } from "react";
 import type { ChatMessage, SessionInfo } from "../../src/shared/api";
 
 const session: SessionInfo = {
@@ -19,9 +21,35 @@ const messages: ChatMessage[] = [
 ];
 
 describe("ChatView", () => {
-	it("renders the empty state when no messages", () => {
+	it("renders the empty state hero (中文) when no messages", () => {
 		render(<ChatView messages={[]} isStreaming={false} session={session} onSend={() => {}} onAbort={() => {}} />);
-		expect(screen.getByText(/Start a conversation/i)).toBeInTheDocument();
+		expect(screen.getByTestId("chat-empty")).toBeInTheDocument();
+		expect(screen.getByText("今天我能帮你什么？")).toBeInTheDocument();
+	});
+
+	it("renders 6 suggestion pills in the empty state", () => {
+		render(<ChatView messages={[]} isStreaming={false} session={session} onSend={() => {}} onAbort={() => {}} />);
+		const labels = ["搜索网络", "设置提醒", "总结邮件", "写脚本", "定时任务", "分析数据"];
+		for (const label of labels) {
+			expect(screen.getByText(label)).toBeInTheDocument();
+		}
+	});
+
+	it("writes the suggestion prompt into the composer when a pill is clicked", () => {
+		render(<ChatView messages={[]} isStreaming={false} session={session} onSend={() => {}} onAbort={() => {}} />);
+		fireEvent.click(screen.getByTestId("chat-suggestion-search"));
+		const composer = screen.getByTestId("composer") as HTMLTextAreaElement;
+		expect(composer.value).toMatch(/搜索/);
+	});
+
+	it("supports setText via the imperative handle", () => {
+		const ref = createRef<ChatViewHandle>();
+		render(<ChatView ref={ref} messages={[]} isStreaming={false} session={session} onSend={() => {}} onAbort={() => {}} />);
+		act(() => {
+			ref.current?.setText("hello from handle");
+		});
+		const composer = screen.getByTestId("composer") as HTMLTextAreaElement;
+		expect(composer.value).toBe("hello from handle");
 	});
 
 	it("renders user and assistant messages", () => {
@@ -85,17 +113,28 @@ describe("ChatView", () => {
 		);
 		const composer = screen.getByTestId("composer") as HTMLTextAreaElement;
 		fireEvent.change(composer, { target: { value: "line" } });
-		fireEvent.keyDown(composer, { key: "Enter", shiftKey: true });
+		// Use createEvent to attach shiftKey: true to the keyboard event
+		// (fireEvent.keyDown's second arg spreads to the event, but
+		// shiftKey has special handling on KeyboardEvent).
+		const ev = createEvent.keyDown(composer, { key: "Enter", shiftKey: true });
+		fireEvent(composer, ev);
 		expect(sent).toBeNull();
 	});
 
-	it("disables the composer while streaming", () => {
+	it("disables the composer while streaming and shows the stop button", () => {
 		render(<ChatView messages={[]} isStreaming={true} session={session} onSend={() => {}} onAbort={() => {}} />);
 		const composer = screen.getByTestId("composer") as HTMLTextAreaElement;
 		expect(composer).toBeDisabled();
+		expect(screen.getByTestId("stop-button")).toBeInTheDocument();
+		expect(screen.queryByTestId("send-button")).toBeNull();
 	});
 
-	it("does not double-send within a single batch", () => {
+	it("does not double-send when the user clicks the send button twice", () => {
+		// The first click sets draft="" via setState; by the time the second
+		// click fires React has re-rendered, the button is disabled by the
+		// `canSend` derived state, and fireEvent.click on a disabled button
+		// is a no-op. So the assertion is meaningful even without any extra
+		// ref-based debounce.
 		let calls = 0;
 		render(
 			<ChatView
@@ -114,5 +153,16 @@ describe("ChatView", () => {
 		fireEvent.click(screen.getByTestId("send-button"));
 		fireEvent.click(screen.getByTestId("send-button"));
 		expect(calls).toBe(1);
+	});
+
+	it("uses 中文 placeholder when idle and 正在生成… when streaming", () => {
+		const { rerender } = render(
+			<ChatView messages={[]} isStreaming={false} session={session} onSend={() => {}} onAbort={() => {}} />,
+		);
+		const composer = screen.getByTestId("composer") as HTMLTextAreaElement;
+		expect(composer.placeholder).toMatch(/输入消息/);
+
+		rerender(<ChatView messages={[]} isStreaming={true} session={session} onSend={() => {}} onAbort={() => {}} />);
+		expect(composer.placeholder).toMatch(/正在生成/);
 	});
 });

@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { SettingsView } from "../../src/renderer/components/SettingsView";
@@ -31,21 +32,21 @@ describe("SettingsView", () => {
 		expect(screen.getByText("claude-opus-4-8")).toBeInTheDocument();
 		expect(screen.getByText("medium")).toBeInTheDocument();
 		expect(screen.getByText("s1")).toBeInTheDocument();
-		expect(screen.getByText("yes")).toBeInTheDocument();
+		expect(screen.getByText("是")).toBeInTheDocument();
 	});
 
 	it("falls back to placeholder strings when status is null", () => {
 		render(<SettingsView status={null} sessions={[]} />);
-		expect(screen.getByText("(not connected)")).toBeInTheDocument();
-		expect(screen.getByText("(not selected)")).toBeInTheDocument();
-		expect(screen.getByText("(none)")).toBeInTheDocument();
-		expect(screen.getByText("no")).toBeInTheDocument();
-		expect(screen.getByText("Sessions (0)")).toBeInTheDocument();
+		expect(screen.getByText("（未连接）")).toBeInTheDocument();
+		expect(screen.getByText("（未选择）")).toBeInTheDocument();
+		expect(screen.getByText("（无）")).toBeInTheDocument();
+		expect(screen.getByText("否")).toBeInTheDocument();
+		expect(screen.getByText("会话（0）")).toBeInTheDocument();
 	});
 
 	it("lists session count", () => {
 		render(<SettingsView status={status} sessions={sessions} />);
-		expect(screen.getByText("Sessions (1)")).toBeInTheDocument();
+		expect(screen.getByText("会话（1）")).toBeInTheDocument();
 		expect(screen.getByText(/First/)).toBeInTheDocument();
 	});
 });
