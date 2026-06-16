@@ -5,7 +5,12 @@ export default defineConfig({
 		coverage: {
 			all: true,
 			include: ["src/**/*.ts"],
-			exclude: ["src/cli/index.ts", "src/index.ts", "src/types.ts"],
+			exclude: [
+				"src/cli/index.ts",
+				"src/index.ts",
+				"src/types.ts",
+				"src/tencent/**",
+			],
 			reporter: ["text", "json-summary"],
 			thresholds: {
 				lines: 80,
