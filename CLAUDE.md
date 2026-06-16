@@ -1,56 +1,25 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code when working with code in this repository.
+This repository is a Pi monorepo with a Boost-me memory package. Follow `AGENTS.md` for authoritative development rules.
 
-## Project Overview
+## Package Map
 
-[Brief description of your project - what it does, tech stack]
+- `packages/ai`: provider/model facade.
+- `packages/agent`: core agent runtime.
+- `packages/coding-agent`: CLI, sessions, extensions, packages, TUI integration.
+- `packages/memory`: Boost-me native L0-L3 memory package and Pi extension.
+- `packages/tui`: terminal UI primitives.
 
-## Critical Rules
+## Commands
 
-### 1. Code Organization
+- Install/update dependencies with `npm install --ignore-scripts`.
+- After code changes, run `npm run check`.
+- Do not run `npm run build`, `npm test`, or `./test.sh` unless the user asks.
+- For package-scoped tests, run the specific package command or a specific Vitest file from that package.
 
-- Many small files over few large files
-- High cohesion, low coupling
-- 200-400 lines typical, 800 max per file
-- Organize by feature/domain, not by type
+## Memory Package Notes
 
-### 2. Code Style
-
-- No emojis in code, comments, or documentation
-- Immutability always - never mutate objects or arrays
-- No console.log in production code
-- Proper error handling with try/catch
-- Input validation with Zod or similar
-
-### 3. Testing
-
-- TDD: Write tests first
-- 80% minimum coverage
-- Unit tests for utilities
-- Integration tests for APIs
-- E2E tests for critical flows
-
-### 4. Security
-
-- No hardcoded secrets
-- Environment variables for sensitive data
-- Validate all user inputs
-- Parameterized queries only
-- CSRF protection enabled
-
-## File Structure
-
-```
-
-```
-
-## Key Patterns
-
-
-## Environment Variables
-
-
-## Testing Strategy
-
+- `packages/memory` is a Pi package (`pi.extensions`) exposing `memory_search`, `memory_remember`, L0 import/list/get/remove wrappers, L1 wrappers, and L2 graph status.
+- Runtime config uses `BOOSTME_MEMORY_*` environment variables and stores local compatibility data under `~/.pi/agent/memory` by default.
+- `BOOSTME_MEMORY_BACKEND=tencent` selects the Tencent-compatible runtime boundary; the local compatibility backend remains active until `@tencentdb-agent-memory/memory-tencentdb` exports host-neutral `TdaiCore` subpaths.
 

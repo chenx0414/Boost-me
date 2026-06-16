@@ -1,6 +1,6 @@
 # goal
 
-你需要完成「## 一、需求」中列出的每一个需求,并遵守「## 一、需求」中的要求。
+你需要完成「## 一、需求」中的需求,并遵守「## 一、需求」中的要求。
 
 在完成当前需求的全部最小验收标准之前，不要主动停止、不要只给方案、不要停留在规划阶段。  
 如果遇到信息不足、实现阻塞、外部服务不可用、权限不足、成本限制或环境限制，应：
@@ -13,8 +13,16 @@
 
 ## 一、需求：
 
-先阅读 @docs/goal存档/ 下的过往 goal 、 @docs/implementation-notes.html 、 @docs/d-reports/ 、 @docs/handoff/ 的交接文档和 @docs/spec/ 下的设计文档 来掌握当前项目历史信息，然后完成以下需求：
+先阅读：
+- @docs/goal存档/ 下的过往 goal
+- @docs/implementation-notes.html
+- @docs/d-reports/
+- @docs/handoff/ 的交接文档
+- @docs/spec/ 下的设计文档
+- 下面的 `### 其他背景知识` 
+来获取充足的相关上下文，再完成以下需求：
 
+在当前 memory-runtime 分支，把 TencentDB-Agent-Memory 包成 Boost-me 原生记忆层，嵌入 Pi runtime
 
 ### 要求：  
 
@@ -24,9 +32,30 @@
     - /handoff 生成接手文档到 @docs/handoff/ 
     - superpowers 流程：/brainstorming → /using-git-worktrees → /writing-plans → /subagent-driven-development → /dispatching-parallel-agents → /spec-reviewer-subagent → /code-quality-reviewer-subagent → /test-driven-development → /requesting-code-review → /receiving-code-review → /verification-before-completion → /finishing-a-development-branch
 - 如果在实现过程中发现新的后续方向，记录到 `implementation-notes.html` backlog。
+- 不要运行 test.sh
+- git push 时加上 --no-verify
 
 ### 其他背景知识：
 
+1. TencentDB-Agent-Memory 源码位于 `/Users/macmini/workspace/Boost-me依赖/TencentDB-Agent-Memory-main` 
+2. Pi 相关文档：
+	- 主文档：packages/coding-agent/README.md
+	- 附加文档：/packages/coding-agent/docs/
+	- 示例：/packages/coding-agent/examples/（扩展、自定义工具、SDK）
+	- 读取 pi 文档或示例时，请在「附加文档」下解析 docs/...、在「示例」下解析 examples/...，而不是相对当前工作目录
+	- 询问以下主题时，对应路径为：
+		- 扩展（docs/extensions.md，examples/extensions/）
+		- 主题（docs/themes.md）
+		- 技能（docs/skills.md）
+		- 提示词模板（docs/prompt-templates.md）
+		- TUI 组件（docs/tui.md）
+		- 键位绑定（docs/keybindings.md）
+		- SDK 集成（docs/sdk.md）
+		- 自定义 provider（docs/custom-provider.md）
+		- 添加模型（docs/models.md）
+		- pi 包（docs/packages.md）
+	- 处理 pi 相关主题时，请先阅读文档和示例，并在动手实现前按 .md 文件中的交叉引用跳转阅读
+	- 始终完整阅读 pi 的 .md 文件，并跟随其中的链接查看相关文档（例如 TUI API 细节请看 tui.md）
 
 
 ### 最小验收标准：
@@ -34,10 +63,9 @@
 当前需求只有同时满足以下标准，才视为完成：
 
 1. 整体测试覆盖率达到或超过 80%；
-2. 所有测试均通过，不存在跳过的测试，除非在 `implementation-notes.html` 中说明必要原因，并且不影响交付质量；
-3. 所有代码均经过子代理 review，且 review 中发现的问题已全部解决；
-4. `implementation-notes.html` 已记录实现过程中的设计决策、偏差、权衡、未决问题和风险；
-5. 已完成 Git commit，保持工作区干净，如远程仓库可用，已完成 Git push。
+2. 所有代码均经过 subagent review，且 review 中发现的问题已全部解决；
+3. `implementation-notes.html` 已记录实现过程中的设计决策、偏差、权衡、未决问题和风险；
+4. 已完成 Git commit，保持工作区干净，如远程仓库可用，已完成 Git push。
 
 ---
 

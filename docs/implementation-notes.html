@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Boost-me Memory Runtime - 实现笔记</title>
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;max-width:960px;margin:0 auto;padding:24px 20px 80px;line-height:1.7;color:#24292e}
+h1{border-bottom:2px solid #0366d6;padding-bottom:10px}
+h2{margin-top:32px;border-bottom:1px solid #e1e4e8;padding-bottom:6px}
+code{background:#f0f0f0;padding:2px 6px;border-radius:3px}
+table{border-collapse:collapse;width:100%;margin:12px 0}
+th,td{border:1px solid #dfe2e5;padding:8px 12px;text-align:left;vertical-align:top}
+th{background:#f6f8fa}
+.callout{padding:10px 14px;margin:12px 0;border-radius:4px;border-left:4px solid}
+.decision{background:#d1ecf1;border-left-color:#17a2b8}
+.deviation{background:#fff3e6;border-left-color:#fd7e14}
+.issue{background:#fff8e1;border-left-color:#ffc107}
+.backlog-item{background:#f3eef9;border-left-color:#6f42c1}
+.delivery{background:#e6f9ed;border-left-color:#28a745}
+</style>
+</head>
+<body>
+<h1>Boost-me Memory Runtime - 实现笔记</h1>
+<p><strong>日期：</strong>2026-06-16</p>
+<p><strong>范围：</strong>在当前 <code>memory-runtime</code> 分支新增 Boost-me 原生记忆层，并接入 Pi extension runtime。</p>
+
+<h2>1. 设计决策</h2>
+<div class="callout decision">
+<strong>新增独立包：</strong><code>packages/memory</code> 作为 <code>@earendil-works/pi-memory</code> workspace package，声明 <code>pi.extensions</code>，让 Pi package loader 可直接加载记忆扩展。
+</div>
+<div class="callout decision">
+<strong>Pi runtime 嵌入点：</strong>使用 <code>before_agent_start</code> 注入 L0-L3 记忆说明与召回上下文，使用 <code>agent_end</code> 捕获完整回合写入 L0，使用 <code>session_shutdown</code> 释放 runtime。
+</div>
+<div class="callout decision">
+<strong>TencentDB 边界：</strong>固定依赖 <code>@tencentdb-agent-memory/memory-tencentdb@0.3.6</code>，并在 <code>TencentCompatibleMemoryRuntime</code> 保留 TdaiCore 兼容边界。
+</div>
+
+<h2>2. 实现偏差</h2>
+<div class="callout deviation">
+<strong>未直接调用已发布包内 TdaiCore：</strong>外部源码确认 0.3.6 的 package exports 只暴露 OpenClaw plugin entrypoint，host-neutral <code>TdaiCore</code>/<code>HostAdapter</code> 仅为源码级 API。当前实现采用本地 L0-L3 compatibility backend，避免依赖未导出的内部路径。
+</div>
+<div class="callout deviation">
+<strong>工具语义仍是本地兼容实现：</strong>外部 <code>memory_*</code> 工具面已扩展到 22 个，但底层仍通过 compatibility runtime 读写本地 L0-L3 store；真实 TencentDB/TdaiCore 替换等待上游导出。
+</div>
+<div class="callout deviation">
+<strong>未运行 <code>./test.sh</code>：</strong><code>docs/goal.md</code> 明确要求不要运行 test.sh。本次只运行 <code>npm --prefix packages/memory test</code> 与 <code>npm run check</code>。
+</div>
+
+<h2>3. 权衡取舍</h2>
+<table>
+<thead><tr><th>方案</th><th>结果</th><th>原因</th></tr></thead>
+<tbody>
+<tr><td>直接 import TencentDB 源码路径</td><td>未采用</td><td>会绕过 npm exports 与声明文件，发布后不可维护。</td></tr>
+<tr><td>复制 TencentDB 源码进 monorepo</td><td>未采用</td><td>引入大量外部代码和依赖面，超出当前最小可验收范围。</td></tr>
+<tr><td>本地兼容 backend + Tencent 依赖边界</td><td>采用</td><td>能先完成 Pi runtime 嵌入、工具形状和测试覆盖，同时保留后续替换点。</td></tr>
+</tbody>
+</table>
+
+<h2>4. 未决问题与风险</h2>
+<div class="callout issue">
+<strong>上游导出风险：</strong>需要 TencentDB-Agent-Memory 发布 host-neutral subpath exports 和 d.ts 后，才能把 compatibility runtime 替换成真实 <code>TdaiCore</code> 调用。
+</div>
+<div class="callout issue">
+<strong>生成文件格式化：</strong><code>npm run check</code> 通过 Biome 格式化了 <code>packages/ai/src/image-models.generated.ts</code>。这是检查命令产生的格式化变更，不属于记忆实现逻辑。
+</div>
+<div class="callout backlog-item">
+<strong>Backlog：</strong>session-extract skill 改写、真实 TencentDB 集成烟雾测试、L3 Persona 与 USER/SOUL 双向同步、把 <code>runLLM</code> placeholder 替换为 Pi model registry 调用。
+</div>
+
+<h2>5. 交付记录</h2>
+<div class="callout delivery">
+<strong>主要修改：</strong><code>packages/memory</code> 新增 package、runtime、Pi extension、22 个工具定义、20 个 CLI 子命令、测试、README、CHANGELOG；更新 root README/CLAUDE/AGENTS/package build；新增 handoff 与 subagent review report。
+</div>
+<div class="callout delivery">
+<strong>验证：</strong><code>npm --prefix packages/memory test</code> 通过，15 tests，coverage lines/statements 88.36%、branches 83.95%、functions 90.78%；<code>npm --prefix packages/memory run build</code> 通过；<code>npm run check</code> 通过。
+</div>
+<div class="callout delivery">
+<strong>Git 状态：</strong>commit <code>feat(memory): add Boost-me native memory layer</code> 已完成；执行 <code>git push --no-verify origin wt/memory-runtime</code> 时远端 SSH 返回 <code>Permission denied (publickey)</code>；随后执行 HTTPS 直推 <code>GIT_TERMINAL_PROMPT=0 git push --no-verify https://github.com/chenx0414/Boost-me.git HEAD:wt/memory-runtime</code> 返回无法读取 GitHub 用户名；再用 <code>GIT_SSH_COMMAND='ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes'</code> 显式指定本机 key 推送仍返回 <code>Permission denied (publickey)</code>。push 未完成，需本机 GitHub SSH key 或 HTTPS token 凭据恢复后重试。
+</div>
+</body>
+</html>
