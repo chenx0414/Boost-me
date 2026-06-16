@@ -36,8 +36,8 @@ branch, never on `main`.
 - Proper error handling with try/catch
 - Input validation with Zod or similar
 - **Erasable TypeScript only** (no `enum`, no `namespace`, no parameter
-  properties) — `tsconfig.base.json` inherits from
-  `@electron-toolkit/tsconfig/tsconfig.json` which sets
+  properties) — `tsconfig.node.json` (the node config) extends
+  `@electron-toolkit/tsconfig/tsconfig.node.json` which sets
   `isolatedModules: true`. The vite build is what strips type syntax.
 
 ### 3. Testing
