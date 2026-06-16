@@ -19,7 +19,10 @@ export class FakeLLMRunner implements LLMRunner {
 		if (typeof this.response === "string") {
 			return this.response;
 		}
-		return this.response[params.taskId] ?? this.response["default"] ?? "";
+		const perTask = this.response[params.taskId];
+		if (perTask !== undefined) return perTask;
+		const fallback = this.response.default;
+		return fallback ?? "";
 	}
 }
 
