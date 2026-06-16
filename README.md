@@ -53,7 +53,7 @@ I regularly publish my own `pi-mono` work sessions here:
 | **[@earendil-works/pi-agent-core](packages/agent)** | Agent runtime with tool calling and state management |
 | **[@earendil-works/pi-coding-agent](packages/coding-agent)** | Interactive coding agent CLI |
 | **[@earendil-works/pi-tui](packages/tui)** | Terminal UI library with differential rendering |
-| **[@boost-me/app](packages/app/electron-app)** | Boost-me desktop app shell (Electron + React) — embeds the Pi runtime via the SDK |
+| **[@boost-me/app](packages/app/electron-app)** | Boost-me desktop app shell (Electron + React) — drives the Pi runtime via an RPC subprocess |
 
 For Slack/chat automation and workflows see [earendil-works/pi-chat](https://github.com/earendil-works/pi-chat).
 

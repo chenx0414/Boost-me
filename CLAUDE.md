@@ -35,13 +35,17 @@ branch, never on `main`.
 - No `console.log` in production code
 - Proper error handling with try/catch
 - Input validation with Zod or similar
+- **Erasable TypeScript only** (no `enum`, no `namespace`, no parameter
+  properties) — `tsconfig.base.json` inherits from
+  `@electron-toolkit/tsconfig/tsconfig.json` which sets
+  `isolatedModules: true`. The vite build is what strips type syntax.
 
 ### 3. Testing
 
 - TDD: Write tests first
 - 80% minimum coverage (verified with `vitest --coverage`)
 - Unit tests for utilities
-- Integration tests for IPC handlers
+- Integration tests for IPC handlers (use a fake `IpcMainLike`)
 - Component tests with `@testing-library/react` + happy-dom (renderer) or node (main)
 
 ### 4. Security
@@ -58,17 +62,35 @@ branch, never on `main`.
 
 ### 5. Concurrent operations
 
-- Any code that mutates `PiSdkClient.activeId` / `activeSession` must go
-  through the `opChain` promise (see `src/main/pi-client.ts`). Skipping it
-  reintroduces a race the subagent review caught and fixed.
+- Any code that mutates `PiRpcClient.activeId` must go through the `opChain`
+  promise (see `src/main/pi-client.ts`). Skipping it reintroduces a race the
+  subagent review caught and fixed.
+
+### 6. Pi sessionId reconciliation
+
+- Pi assigns its own sessionId (UUID) on first `new_session` / `prompt`. The
+  client initially uses a local 8-hex id, then promotes the canonical
+  Pi-issued id on the first `get_state` response. Never hard-code a session
+  id in code paths that talk to Pi — always look it up in `metadata`.
 
 ## Key Patterns
 
+- **Build pipeline**: `electron-vite` (mirrors Hermes desktop). Three
+  `tsconfig.*.json` files (root / node / web) replace the previous
+  per-target ones. Vite emits to `out/` (not `dist/`). `externalizeDeps`
+  is the default — main and preload keep their deps external.
+- **Pi via RPC subprocess**: `PiRpcClient` in `src/main/pi-client.ts` spawns
+  `packages/coding-agent/dist/cli.js --mode rpc` as a child process and
+  speaks the JSONL protocol directly. The Electron main process **does not
+  import `@earendil-works/pi-coding-agent`** — that package is ESM-only
+  with an `exports` field that only declares `"import"`, which a CJS
+  Electron main process cannot `require()`. The RPC subprocess uses
+  whatever Node the user has on PATH.
 - **IPC envelope**: every handler returns `ApiResult<T> = {ok: true, data} | {ok: false, error}`.
   The renderer never sees raw throws. See `src/shared/api.ts`.
-- **opChain serialization**: `PiSdkClient.openSession` chains all opens through a
+- **opChain serialization**: `PiRpcClient.openSession` chains all opens through a
   single `opChain` promise to prevent concurrent calls from clobbering each
-  other's `activeId` / `activeSession`.
+  other's `activeId`.
 - **Chat reducer**: pure `chatReducer` in `src/shared/message-reducer.ts` is the
   single source of truth for the renderer's chat state.
 
@@ -76,30 +98,46 @@ branch, never on `main`.
 
 | Var | Purpose | Default |
 |-----|---------|---------|
-| `BOOST_ME_CWD` | CWD passed to Pi SDK for session storage | `process.cwd()` |
+| `BOOST_ME_CWD` | CWD passed to Pi RPC subprocess for session storage | `process.cwd()` |
+| `ANTHROPIC_API_KEY` | (optional) read by Pi's own auth layer | none |
 
 Pi manages its own auth via `~/.pi/agent/auth.json`; see
 `packages/coding-agent/docs/sdk.md` and `examples/sdk/09-api-keys-and-oauth.ts`.
+Run `pi /login` once to populate.
 
-## Testing Strategy
+## Build & Test
 
 ```bash
 cd packages/app/electron-app
-npx vitest --run                      # 87 tests
-npx vitest --run --coverage           # + v8 coverage report
+npm run build                    # electron-vite build all three targets
+npm run typecheck                # tsc --noEmit on node + web
+npx vitest --run                 # 83 tests
+npx vitest --run --coverage      # + v8 coverage report
 npx vitest --run test/main/pi-client.test.ts   # one suite
-
-# Type-check (three independent tsconfigs)
-npx tsc -p tsconfig.main.json --noEmit
-npx tsc -p tsconfig.preload.json --noEmit
-npx tsc -p tsconfig.renderer.json --noEmit
 ```
+
+**Run the app locally**:
+
+```bash
+# First time only — build Pi:
+cd /Users/xzc/Downloads/pi-main/.worktrees/wt-app-shell
+npm run build
+
+# Launch the Electron window:
+cd packages/app/electron-app
+node_modules/.bin/electron .
+```
+
+The window should pop on macOS. If you change source, rerun `npm run build`
+and relaunch (no HMR wired yet — that's a P2 backlog).
 
 - Renderer tests **must** use the `// @vitest-environment happy-dom` pragma.
 - Tests that need a fake `window.api` should **mutate** the existing
   `globalThis.window` in place (`window.api = …`), never replace the whole
   object — replacing breaks happy-dom's `document` reference and `waitFor`
   fails with "container is undefined".
+- Tests for spawn-based code use a fake `ChildProcess` constructed in the
+  test file (see `test/main/pi-client.test.ts` for the pattern).
 
 ## Dependencies
 
@@ -112,6 +150,10 @@ npm install --ignore-scripts --no-save <deps> --prefix packages/app/electron-app
 Do not run root `npm install` from a worktree (see `AGENTS.md` "Multiple pi
 sessions" rule).
 
+**Never** add a direct dependency on `@earendil-works/pi-coding-agent` or
+`@earendil-works/pi-ai` to the app's `package.json`. Pi is reached only via
+the RPC subprocess.
+
 ## Deep-dive docs
 
 - [`docs/goal.md`](docs/goal.md) — current development goal + acceptance criteria
@@ -120,4 +162,5 @@ sessions" rule).
 - [`docs/spec/`](docs/spec/) — design specs
 - [`docs/goal存档/`](docs/goal存档/) — completed / archived goals
 - `packages/coding-agent/docs/sdk.md` — Pi SDK reference
+- `packages/coding-agent/docs/rpc.md` — RPC protocol reference (what `pi --mode rpc` speaks)
 - `packages/coding-agent/examples/sdk/` — 13 worked SDK examples (start at `01-minimal.ts`)
