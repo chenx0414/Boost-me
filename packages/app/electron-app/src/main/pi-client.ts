@@ -30,7 +30,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ChatMessage, ChatUpdateEvent, PiStatus, SessionId, SessionInfo } from "../shared/api";
-import { newId } from "../shared/messages";
+import { newId, assistantIdFor } from "../shared/messages";
 import { toSessionInfo, type InternalSession } from "../shared/sessions";
 
 export interface PiClientOptions {
@@ -120,6 +120,14 @@ export class PiRpcClient implements PiClient {
 	 * each other's active id.
 	 */
 	private opChain: Promise<unknown> = Promise.resolve();
+	/**
+	 * Per-turn assistant message id. Set when a new turn begins (turn_start
+	 * or message_start with role=assistant) and cleared when the turn ends
+	 * (message_end or turn_end). Every ChatUpdateEvent for the in-flight
+	 * turn carries this id so the renderer's reducer puts each turn in its
+	 * own bubble instead of merging all turns into one.
+	 */
+	private currentAssistantMessageId: string | null = null;
 
 	private readonly cwd: string;
 	private readonly cliPath: string;
@@ -221,6 +229,10 @@ export class PiRpcClient implements PiClient {
 				return toSessionInfo(internal, (this.history.get(id) ?? []).length, this.history.get(id)?.[0]?.content ?? "");
 			}
 			this.activeId = id;
+			// Clear any in-flight assistant message id from the previous
+			// session — otherwise a delayed text_delta or message_end for
+			// the previous session could land in this one.
+			this.currentAssistantMessageId = null;
 			void this.rpc("new_session", {}).catch(() => {
 				// RPC failure is non-fatal here; see createSession.
 			});
@@ -233,7 +245,12 @@ export class PiRpcClient implements PiClient {
 	}
 
 	async deleteSession(id: SessionId): Promise<void> {
-		if (this.activeId === id) this.activeId = null;
+		if (this.activeId === id) {
+			this.activeId = null;
+			// Drop any in-flight id tied to the deleted session so it
+			// can't bleed into the fallback session below.
+			this.currentAssistantMessageId = null;
+		}
 		this.metadata.delete(id);
 		this.history.delete(id);
 		// If the deleted session was the active one, start a new empty session
@@ -398,12 +415,36 @@ export class PiRpcClient implements PiClient {
 
 	private handleEvent(event: RpcEventBase): void {
 		if (this.activeId === null) return;
-		const assistantId = `${this.activeId}-assistant`;
+		// Each new turn gets a fresh message id so the renderer renders one
+		// bubble per turn. Pi's current RPC events don't include a stable
+		// per-message id on `message_start`, so we mint one on `turn_start`
+		// and only adopt `message.id` if Pi ever supplies one (forward
+		// compat — preferring it would survive across multiple streaming
+		// events for the same assistant message).
+		if (event.type === "turn_start") {
+			this.currentAssistantMessageId = newId();
+		} else if (event.type === "message_start") {
+			const msg = (event as { message?: { id?: string; role?: string } }).message;
+			if (msg?.role === "assistant" && typeof msg.id === "string" && msg.id.length > 0) {
+				this.currentAssistantMessageId = msg.id;
+			}
+		} else if (event.type === "turn_end") {
+			this.currentAssistantMessageId = null;
+		}
+
+		const assistantId = this.currentAssistantMessageId ?? (this.activeId ? assistantIdFor(this.activeId) : "");
 		if (event.type === "message_update") {
 			const inner = (event as { assistantMessageEvent?: { type: string; [k: string]: unknown } }).assistantMessageEvent;
 			if (inner && inner.type === "text_delta") {
+				// Defensive: if Pi streamed text_delta without a preceding
+				// turn_start / message_start, mint a fresh id so the
+				// bubble stays scoped to this turn (a later turn_end or
+				// message_end can then clear it).
+				if (this.currentAssistantMessageId === null) {
+					this.currentAssistantMessageId = newId();
+				}
 				const delta = typeof inner.delta === "string" ? inner.delta : "";
-				this.emit({ sessionId: this.activeId, messageId: assistantId, delta, isStreaming: true });
+				this.emit({ sessionId: this.activeId, messageId: this.currentAssistantMessageId, delta, isStreaming: true });
 			}
 		} else if (event.type === "message_end") {
 			const msg = (event as { message?: { role: string; content?: Array<{ type: string; text?: string }> } }).message;
@@ -420,6 +461,9 @@ export class PiRpcClient implements PiClient {
 				};
 				this.appendHistory(this.activeId, finalMessage);
 				this.emit({ sessionId: this.activeId, messageId: assistantId, finalContent: finalText, isStreaming: false });
+				// The turn's assistant message is over; clear the id so the
+				// next message_start / turn_start mints a fresh one.
+				this.currentAssistantMessageId = null;
 			}
 		}
 	}

@@ -139,4 +139,53 @@ describe("App integration", () => {
 		fireEvent.keyDown(input, { key: "Enter" });
 		await waitFor(() => expect(screen.getAllByText("Renamed").length).toBeGreaterThan(0));
 	});
+
+	it("renders two separate assistant bubbles for two consecutive turns", async () => {
+		const api = installFakeApi({
+			sessions: [{
+				id: "s1",
+				name: "Two turns",
+				cwd: "/t",
+				createdAt: 0,
+				modifiedAt: 0,
+				messageCount: 0,
+				firstMessage: "",
+			}],
+		});
+		render(<App />);
+		await waitFor(() => screen.getByTestId("composer"));
+		const composer = screen.getByTestId("composer") as HTMLTextAreaElement;
+
+		// Turn 1: user "hi" -> assistant "first reply"
+		fireEvent.change(composer, { target: { value: "hi" } });
+		fireEvent.click(screen.getByTestId("send-button"));
+		await waitFor(() => expect(api._fired.send.length).toBe(1));
+		api._emit({ sessionId: "s1", messageId: "turn-1", delta: "first reply", isStreaming: true });
+		api._emit({ sessionId: "s1", messageId: "turn-1", finalContent: "first reply", isStreaming: false });
+		await waitFor(() => expect(screen.getByText("first reply")).toBeInTheDocument());
+
+		// Turn 2: user "how are u" -> assistant "second reply" with a
+		// DIFFERENT messageId (this is what the pi-client fix guarantees).
+		fireEvent.change(composer, { target: { value: "how are u" } });
+		fireEvent.click(screen.getByTestId("send-button"));
+		await waitFor(() => expect(api._fired.send.length).toBe(2));
+		api._emit({ sessionId: "s1", messageId: "turn-2", delta: "second reply", isStreaming: true });
+		api._emit({ sessionId: "s1", messageId: "turn-2", finalContent: "second reply", isStreaming: false });
+		await waitFor(() => expect(screen.getByText("second reply")).toBeInTheDocument());
+
+		// Both bubbles must be present in the DOM, each in its own <li>.
+		const bubbles = screen.getAllByTestId("message");
+		expect(bubbles).toHaveLength(4);
+		expect(bubbles.map((b) => b.textContent)).toEqual([
+			"userhi",
+			"assistantfirst reply",
+			"userhow are u",
+			"assistantsecond reply",
+		]);
+		// The two assistant bubbles should be distinct DOM nodes (keyed by
+		// message id).
+		const assistantBubbles = bubbles.filter((b) => b.classList.contains("message-assistant"));
+		expect(assistantBubbles).toHaveLength(2);
+		expect(assistantBubbles[0]).not.toBe(assistantBubbles[1]);
+	});
 });

@@ -164,6 +164,80 @@ describe("PiRpcClient", () => {
 		await pending;
 	});
 
+	it("emits a fresh assistant messageId per turn so reducer bubbles don't merge", async () => {
+		const fake = setupFake();
+		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
+		await client.createSession("a");
+		const received: Array<{ messageId: string; delta?: string; finalContent?: string; isStreaming: boolean }> = [];
+		client.onUpdate((e) => received.push(e));
+		await new Promise((r) => setTimeout(r, 0));
+
+		// First turn: turn_start, text_delta x2, message_end with full text.
+		fake.pushStdout(JSON.stringify({ type: "turn_start" }));
+		fake.pushStdout(
+			JSON.stringify({
+				type: "message_update",
+				assistantMessageEvent: { type: "text_delta", delta: "first" },
+			}),
+		);
+		fake.pushStdout(
+			JSON.stringify({
+				type: "message_update",
+				assistantMessageEvent: { type: "text_delta", delta: " turn" },
+			}),
+		);
+		fake.pushStdout(
+			JSON.stringify({
+				type: "message_end",
+				message: { role: "assistant", content: [{ type: "text", text: "first turn" }] },
+			}),
+		);
+		fake.pushStdout(JSON.stringify({ type: "turn_end" }));
+
+		// Second turn: turn_start, text_delta, message_end with different text.
+		fake.pushStdout(JSON.stringify({ type: "turn_start" }));
+		fake.pushStdout(
+			JSON.stringify({
+				type: "message_update",
+				assistantMessageEvent: { type: "text_delta", delta: "second" },
+			}),
+		);
+		fake.pushStdout(
+			JSON.stringify({
+				type: "message_end",
+				message: { role: "assistant", content: [{ type: "text", text: "second turn" }] },
+			}),
+		);
+		fake.pushStdout(JSON.stringify({ type: "turn_end" }));
+
+		await new Promise((r) => setTimeout(r, 0));
+
+		// Group the deltas + finalContent by messageId.
+		const byId = new Map<string, { deltas: string[]; final?: string }>();
+		for (const e of received) {
+			const entry = byId.get(e.messageId) ?? { deltas: [] as string[] };
+			if (e.delta) entry.deltas.push(e.delta);
+			if (e.finalContent !== undefined) entry.final = e.finalContent;
+			byId.set(e.messageId, entry);
+		}
+
+		// Exactly two distinct assistant messageIds should have been emitted.
+		const ids = [...byId.keys()].filter((k) => k.length > 0);
+		expect(ids).toHaveLength(2);
+
+		// Each id should carry its own deltas + final, never mixed.
+		const sorted = ids.map((id) => ({ id, ...byId.get(id)! }));
+		const first = sorted.find((s) => s.deltas.join("") === "first turn");
+		const second = sorted.find((s) => s.deltas.join("") === "second");
+		expect(first).toBeDefined();
+		expect(second).toBeDefined();
+		expect(first?.final).toBe("first turn");
+		expect(second?.final).toBe("second turn");
+		// The two turns must use different ids so the reducer creates
+		// separate bubbles.
+		expect(first!.id).not.toBe(second!.id);
+	});
+
 	it("records user messages in history before sending the prompt", async () => {
 		const fake = setupFake();
 		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
@@ -304,5 +378,81 @@ describe("PiRpcClient", () => {
 		// "Session not found: 019ece42-..." because the id wasn't in
 		// metadata.
 		await expect(client.openSession(piId)).resolves.toMatchObject({ id: piId });
+	});
+
+	it("resets the in-flight assistant message id when switching sessions", async () => {
+		// Regression: a delayed message_end for the previous session
+		// could otherwise land in the new session under a stale id.
+		const fake = setupFake();
+		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
+		const a = await client.createSession("A");
+		const b = await client.createSession("B");
+		const received: Array<{ messageId: string; sessionId: string }> = [];
+		client.onUpdate((e) => received.push({ messageId: e.messageId, sessionId: e.sessionId }));
+		await new Promise((r) => setTimeout(r, 0));
+
+		// Turn on session B (currently active): seeds a fresh id.
+		fake.pushStdout(JSON.stringify({ type: "turn_start" }));
+		fake.pushStdout(
+			JSON.stringify({
+				type: "message_update",
+				assistantMessageEvent: { type: "text_delta", delta: "b-text" },
+			}),
+		);
+		await new Promise((r) => setTimeout(r, 0));
+		const bTurnId = received.find((e) => e.messageId.length === 8)?.messageId;
+		expect(bTurnId).toBeDefined();
+
+		// Switch to session A (already in metadata); the in-flight id
+		// must be reset so no further B events land on the new session.
+		await client.openSession(a.id);
+		// Now switch back to B and stream a fresh turn — the new id
+		// must be different from the first one.
+		fake.pushStdout(JSON.stringify({ type: "turn_start" }));
+		fake.pushStdout(
+			JSON.stringify({
+				type: "message_update",
+				assistantMessageEvent: { type: "text_delta", delta: "b-text-2" },
+			}),
+		);
+		await new Promise((r) => setTimeout(r, 0));
+		const bTurnId2 = received.filter((e) => e.messageId.length === 8).map((e) => e.messageId).pop();
+		expect(bTurnId2).toBeDefined();
+		expect(bTurnId2).not.toBe(bTurnId);
+	});
+
+	it("uses Pi's message.id from message_start when present (forward compat)", async () => {
+		// Pi's current events don't ship a stable per-message id, but the
+		// client should adopt one if a future version does — it would
+		// survive across multiple streaming events for the same message.
+		const fake = setupFake();
+		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
+		await client.createSession("a");
+		const received: Array<{ messageId: string }> = [];
+		client.onUpdate((e) => received.push({ messageId: e.messageId }));
+		await new Promise((r) => setTimeout(r, 0));
+
+		const piMessageId = "019effff-0000-7000-8000-000000000001";
+		fake.pushStdout(
+			JSON.stringify({
+				type: "message_start",
+				message: { role: "assistant", id: piMessageId },
+			}),
+		);
+		fake.pushStdout(
+			JSON.stringify({
+				type: "message_update",
+				assistantMessageEvent: { type: "text_delta", delta: "hello" },
+			}),
+		);
+		fake.pushStdout(
+			JSON.stringify({
+				type: "message_end",
+				message: { role: "assistant", content: [{ type: "text", text: "hello" }] },
+			}),
+		);
+		await new Promise((r) => setTimeout(r, 0));
+		// All three events (delta + finalContent) should carry Pi's id.
+		expect(received.map((e) => e.messageId)).toEqual([piMessageId, piMessageId]);
 	});
 });

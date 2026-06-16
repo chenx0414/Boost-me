@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-	assistantIdFor,
 	chatReducer,
 	initialChatState,
 	isChatRole,
 	type ChatAction,
 } from "../../src/shared/message-reducer";
+import { assistantIdFor } from "../../src/shared/messages";
 import type { ChatMessage, ChatUpdateEvent } from "../../src/shared/api";
 
 function sendUpdate(overrides: Partial<ChatUpdateEvent> = {}): ChatUpdateEvent {
@@ -91,6 +91,37 @@ describe("chatReducer", () => {
 			event: { sessionId: "s", messageId: "unknown", delta: "x", isStreaming: true },
 		});
 		expect(after.messages).toHaveLength(1);
+	});
+
+	it("accumulates two consecutive turns into two separate assistant bubbles", () => {
+		// Turn 1: user "hi" -> assistant "hello"
+		let state = chatReducer(initialChatState, { type: "send", content: "hi" });
+		state = chatReducer(state, { type: "update", event: sendUpdate({ messageId: "t1-a", delta: "hello" }) });
+		state = chatReducer(state, {
+			type: "update",
+			event: sendUpdate({ messageId: "t1-a", finalContent: "hello", isStreaming: false }),
+		});
+
+		// Turn 2: user "how are u" -> assistant "great"
+		state = chatReducer(state, { type: "send", content: "how are u" });
+		state = chatReducer(state, { type: "update", event: sendUpdate({ messageId: "t2-a", delta: "great" }) });
+		state = chatReducer(state, {
+			type: "update",
+			event: sendUpdate({ messageId: "t2-a", finalContent: "great", isStreaming: false }),
+		});
+
+		// 4 bubbles, in order, with the right content.
+		expect(state.messages).toHaveLength(4);
+		expect(state.messages.map((m) => m.role)).toEqual(["user", "assistant", "user", "assistant"]);
+		expect(state.messages.map((m) => m.content)).toEqual(["hi", "hello", "how are u", "great"]);
+		expect(state.messages.map((m) => m.id)).toEqual([
+			state.messages[0]!.id,
+			"t1-a",
+			state.messages[2]!.id,
+			"t2-a",
+		]);
+		expect(state.isStreaming).toBe(false);
+		expect(state.streamingMessageId).toBeNull();
 	});
 });
 

@@ -108,11 +108,6 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
 	}
 }
 
-/** Helper used by tests to derive a stable assistant id for a session. */
-export function assistantIdFor(sessionId: string): string {
-	return `${sessionId}-assistant`;
-}
-
 /** True if the role is "user" or "assistant" - used for input validation. */
 export function isChatRole(role: string): role is MessageRole {
 	return role === "user" || role === "assistant" || role === "system";
