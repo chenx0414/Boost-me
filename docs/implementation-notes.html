@@ -62,13 +62,14 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
           <li><a href="#sec-deviations">实现偏差</a> <span class="toc-count">(2 条)</span></li>
           <li><a href="#sec-tradeoffs">权衡取舍</a> <span class="toc-count">(2 条)</span></li>
           <li><a href="#sec-issues">未决问题</a> <span class="toc-count">(2 条)</span></li>
-          <li><a href="#sec-backlog">Backlog</a> <span class="toc-count">(5 条)</span></li>
+          <li><a href="#sec-backlog">Backlog</a> <span class="toc-count">(6 条)</span></li>
         </ol>
       </li>
       <li><span class="toc-part-label">Part II — 需求交付记录</span>
         <ol>
           <li><a href="#req-1">需求 1: app-shell 桌面应用骨架</a></li>
           <li><a href="#req-2">需求 2: 修复聊天多轮对话覆盖前回复的 bug</a></li>
+          <li><a href="#req-3">需求 3: 照搬 Hermes desktop 排版样式 + 界面中文化</a></li>
         </ol>
       </li>
     </ol>
@@ -205,6 +206,13 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
   <p><strong>描述:</strong> 抄 cc-switch 的 cc-switch 风格 LLM / Embedding provider 编辑器；飞书 webhook 配置抄 boost-me 仓库的最简配置。</p>
   <p><strong>发现来源:</strong> 需求 0 — Goal 存档中提到「抄 cc-switch 配置页」与「抄 boost-me 飞书配置」。</p>
   <p><em>2026-06-15</em></p>
+</div>
+
+<div class="backlog-item">
+  <h3>6) Hermes 13 nav tabs 其余 10 个（discover / office / kanban / models / providers / memory / tools / schedules / gateway / discover 子项 skills &amp; mcps）<span class="badge badge-p1">P1</span></h3>
+  <p><strong>描述:</strong> 当前 sidebar 只渲染 chat / sessions / settings 三个 view（后端 IPC 实际只实现这三类：<code>session.*</code>、<code>chat.*</code>、<code>status()</code>）。Hermes 其它 10 个 tab 需要后端补全对应 IPC channel 才能点得动（参考 app-shell-development skill § 7.2 的添加 IPC channel 流程）。一旦后端补全，sidebar 模板可以一行扩展：<code>NAV</code> 数组里加一项 + 写一个 view 组件即可。</p>
+  <p><strong>发现来源:</strong> 需求 3 — 照搬 Hermes 排版时按 IPC 现状收紧到 3 个 tab；其余 tab 显式延后。</p>
+  <p><em>2026-06-16</em></p>
 </div>
 
 <h2 class="part-title">Part II — 需求交付记录</h2>
@@ -453,6 +461,136 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
     <li><strong>subagent review:</strong> 抓到的 H1（openSession id 泄漏）已修复并加测试。</li>
   </ul>
   <p>下一步可以按 backlog 推进：thinking/toolcall 渲染、cc-switch 风格配置页、cron 调度器、electron-builder 打包。</p>
+</section>
+
+<section class="req-block" id="req-3">
+  <h2>需求 3: 照搬 Hermes desktop 排版样式 + 界面中文化</h2>
+  <p class="req-meta">
+    <strong>日期:</strong> 2026-06-16 ·
+    <strong>Spec:</strong> <a href="docs/goal.md">docs/goal.md</a> § 一、需求（"将 Boost-me APP 的排版和样式完全参考照搬 Hermes desktop 的排版和样式，然后将界面中不必要英文都翻译为中文"）
+  </p>
+
+  <h3>3.1 本需求特有设计决策</h3>
+  <ol>
+    <li><strong>sidebar 收紧为 3 个 tab（chat / sessions / settings）。</strong>Hermes 桌面有 13 个 nav 项（discover / office / kanban / models / providers / memory / tools / schedules / gateway …），但 Boost-me 后端 IPC 实际只实现了 <code>session.*</code> / <code>chat.*</code> / <code>status()</code> 三类（见 <code>src/main/ipc.ts</code>）。本需求 scope 是「UI 排版照搬」而非「补全 IPC」，所以 nav 数组只渲染 3 个真正能点得动的 tab。其余 10 个 tab 显式记入 Part I § 5 Backlog #6，等后端补 IPC 再扩展 <code>NAV</code> 数组 + 加 view 组件即可。</li>
+    <li><strong>sidebar 浮起式卡片 + 8px gutter，不破坏现有 grid 布局。</strong>Hermes 的 sidebar 是「整个窗口边到边圆角」，Boost-me 现有的 <code>.app-shell</code> 是 <code>grid-template-columns: auto 1fr</code> 两栏切。强行把 sidebar 改成「边到边」会跟 main 区域的圆角冲突。最终选择用 <code>margin: 8px 0 8px 8px</code> + <code>border-radius: 16px</code> 把 sidebar 浮在 8px gutter 里，main 区域同 8px gutter 配对称圆角（<code>border-radius: var(--radius-xl) 0 0 var(--radius-xl)</code>），视觉上模拟 Hermes 的圆角窗口。</li>
+    <li><strong>Brand 用 CSS 文字 "BOOST-ME" 配渐变 + 字距，不引入 SVG 资源。</strong>Hermes 的 logo 是 SVG mask + <code>--primary-yellow</code> 金黄（<code>hermes-one.svg</code>）。Boost-me 没有这个 SVG 资产，按「KISS / YAGNI」原则用纯 CSS 文字 + <code>letter-spacing: 0.18em</code> + <code>linear-gradient</code> + <code>background-clip: text</code> 实现视觉近似，零资产依赖。</li>
+    <li><strong>Composer 拆 textarea + toolbar，圆角容器化。</strong>Hermes 的 <code>.chat-input-wrapper</code> 是一个带 <code>border-radius: 12px</code> 的圆角容器，textarea 在上、工具栏在下，工具栏里 ⬆ ArrowUp 圆形 send 按钮（accent 蓝）/ 红色方块 stop 按钮 / 附件 / 麦克风。Boost-me 沿用同一结构并保留所有原有行为：Enter 提交、Shift+Enter 换行、<code>disabled</code> 状态、isStreaming 时切换 send→stop。附件按钮保留但 disabled（当前 IPC 不支持附件，留作视觉占位）。</li>
+    <li><strong>UI 字符串直接写死中文，不引入 i18n 字典。</strong>按用户在 plan 阶段的明确决策。所有中文字符串在调用点直接写死；保留代码里的英文标识符（<code>useState</code>、<code>onSend</code>、<code>isStreaming</code>、<code>chat-suggestion-search</code> testid 等），CLAUDE.md 第 4 条「代码/日志保留英文」与「UI 字符串中文化」不冲突。</li>
+    <li><strong>token 名沿用 Boost-me 旧命名，引入 Hermes 名字做补充。</strong>沿用 <code>--bg-0/1/2/3</code> / <code>--line</code> / <code>--accent</code> 等老名字（避免外部引用断链），补 <code>--bg-elevated</code> / <code>--accent-subtle</code> / <code>--accent-text</code> / <code>--line-bright</code> / <code>--text-3</code> 这几个 Hermes 名字。主色从紫 <code>#7c5cff</code> 改成 Hermes 风的蓝紫 <code>#6f7cff</code>，整体观感更接近 Hermes。删除 <code>--accent-2</code>（review 发现旧代码用了未定义 token + 硬编码回退色 <code>#5e8bff</code>，统一改用 <code>--accent</code>）。</li>
+    <li><strong>Sidebar 折叠状态持久化到 <code>localStorage</code>。</strong>Hermes 把 <code>SIDEBAR_COLLAPSED_KEY = "hermes.sidebar.collapsed"</code> 写到 localStorage。Boost-me 同样落地 <code>"boost-me.sidebar.collapsed"</code>，刷新后保持上次状态。</li>
+    <li><strong><code>ChatView</code> 通过 <code>forwardRef</code> 暴露 <code>setText</code>，让 <code>ChatEmptyState</code> 能写进 composer。</strong>避免把 <code>draft</code> state 提升到 App 层，保留 ChatView 内部状态封装。rAF id 用 <code>rafRef</code> 跟踪，<code>useEffect</code> cleanup 取消 pending rAF（review 抓到的 low-severity 隐患一并修）。</li>
+  </ol>
+
+  <h3>3.2 实现偏差</h3>
+  <ol>
+    <li><strong>Hermes 13 个 tab 实际只渲染 3 个。</strong>见 § 3.1 决策 1。属于 spec 范围取舍，不是 bug。</li>
+    <li><strong>Composer 附件 / 麦克风按钮当前 disabled。</strong>Hermes 有完整的附件（图片/PDF/文本）和语音输入流。Boost-me 当前 IPC 通道里没有文件附件 RPC，所以按钮 disabled 占位。功能本身是 backlog。</li>
+    <li><strong>未引入 <code>ActiveSessionsBar</code>（多 agent 并行切 tab 顶栏）。</strong>Hermes Layout 在 main 区域顶部有一个水平 chip 切 tab 栏，让多个并行的 chat session 可同时挂着。Boost-me 当前没有多 Chat run 概念（state 里只有 <code>activeId</code> 单会话），引入这条需要先在 App.tsx 加 <code>runs[]</code> 数组 + 拆分 ChatView per run，是结构性变更，不在本需求 scope。</li>
+  </ol>
+
+  <h3>3.3 权衡取舍</h3>
+  <ol>
+    <li><strong>不用 i18n 字典 vs 用 i18next。</strong>用户选「直接写死中文」。本项目目前是单语言 + Electron 桌面应用，没有 SSR / 动态语言切换需求；i18next 会引入 Provider、locale 检测、fallback chain 等开销。代价：未来要扩多语言要靠 git 翻历史。收益：<code>ChatView</code> / <code>SessionList</code> / <code>SettingsView</code> 三个文件 0 额外抽象，类型签名更干净。</li>
+    <li><strong>不画 SVG logo vs 用 CSS 文字 logo。</strong>SVG 会引入额外资产 + base64 内嵌或额外 import；CSS 文字方案用 <code>background-clip: text</code> + <code>linear-gradient</code> 实现近似视觉，零外部依赖。代价：缩放 / 高 DPI 时不如矢量 SVG 锐利。收益：包更小、改色直接改 token。</li>
+    <li><strong>Sidebar 浮起 + 8px gutter vs 边到边圆角窗口。</strong>边到边方案需要重写 <code>.app-shell</code> 布局（改成 flex 整行圆角），影响面更大且会破坏后续可能的「窗口拖动边线」行为。浮起 + gutter 方案保留现有 grid，仅在 sidebar / main 各自加 margin + border-radius，diff 最小、风险最低。</li>
+    <li><strong>不实现 <code>setText</code> 的 ref 路径 vs 提升 <code>draft</code> state 到 App 层。</strong>走 ref 路径后，App.tsx 不需要关心 composer 内部状态，ChatView 保持独立组件，状态封装完整。代价：forwardRef + useImperativeHandle 略增加代码量。收益：未来如果新增第二个 view 也要写 composer（比如 SettingsView 里的 "test prompt"），可以独立挂 ref 互不干扰。</li>
+  </ol>
+
+  <h3>3.4 未决问题</h3>
+  <ol>
+    <li><strong>macOS 28px drag region 跟浮起 sidebar 的交互。</strong>Hermes 在 macOS 把窗口顶部 28px 设为 <code>-webkit-app-region: drag</code> 区域，<code>ActiveSessionsBar</code> 在 mac 下用 <code>padding-top: 34px</code> 避让。Boost-me 当前未做 macOS drag 区域处理（本 worktree 还没到 native 窗口定制阶段）。如果未来加 drag region，需要考虑 sidebar 浮起后顶栏是否要避让。默认假设：<code>.topbar</code> 顶部保留 8px gutter，已经天然避让；不进一步加 padding。</li>
+    <li><strong>中文文案后续维护成本。</strong>写死中文字符串后，如果产品要加日语/英语切换，需要把所有 <code>"聊天"</code> / <code>"会话"</code> 替换为 <code>t('nav.chat')</code> 等。当前选择是「先把中文落地、问题以后再说」。</li>
+  </ol>
+
+  <h3>3.5 Subagent review 摘要</h3>
+  <p>用 <code>code-reviewer</code> subagent 对本次改动的所有文件做了一次全 diff review（<code>git diff</code> 范围：vs 上一个 commit）。结果如下：</p>
+  <table>
+    <tr><th>Severity</th><th>数量</th><th>详情</th></tr>
+    <tr>
+      <td>CRITICAL</td><td>0</td><td>—</td>
+    </tr>
+    <tr>
+      <td>HIGH</td><td>0</td><td>—</td>
+    </tr>
+    <tr>
+      <td>MEDIUM</td><td>2</td><td>
+        <ul>
+          <li><code>ChatView.tsx</code>: <code>submittingRef</code> 是死防御（实际双发保护来自 <code>canSend</code> 派生 state）— <strong>已删</strong></li>
+          <li><code>styles.css</code>: <code>--accent-2</code> 是未定义 token + 硬编码回退色 — <strong>已统一为 <code>--accent</code></strong></li>
+        </ul>
+      </td>
+    </tr>
+    <tr>
+      <td>LOW</td><td>4</td><td>
+        <ul>
+          <li>3 个测试文件缺 <code>// @vitest-environment happy-dom</code> pragma — <strong>已补</strong></li>
+          <li><code>ChatView.tsx</code>: rAF id 未跟踪 / 未 cleanup — <strong>已用 <code>rafRef</code> 跟踪并在 unmount 时 <code>cancelAnimationFrame</code></strong></li>
+        </ul>
+      </td>
+    </tr>
+  </table>
+  <p><strong>所有 6 项 finding 全部修复并验证通过（typecheck 0 错 / 97 个测试全绿 / coverage 89.03%）。</strong></p>
+
+  <h3>3.6 测试记录</h3>
+  <h4>TDD 测试情况</h4>
+  <table>
+    <tr><th>模块</th><th>测试文件</th><th>测试数</th><th>状态</th></tr>
+    <tr><td>React: App 集成（含 view 切换、sidebar 折叠）</td><td>test/renderer/app.test.tsx</td><td>12</td><td>passed</td></tr>
+    <tr><td>React: ChatView（含空态、setText ref、停止、Shift+Enter、双发守卫）</td><td>test/renderer/chat-view.test.tsx</td><td>11</td><td>passed</td></tr>
+    <tr><td>React: SessionList</td><td>test/renderer/session-list.test.tsx</td><td>5</td><td>passed</td></tr>
+    <tr><td>React: SettingsView</td><td>test/renderer/settings-view.test.tsx</td><td>3</td><td>passed</td></tr>
+    <tr><td>React: ChatEmptyState（中文 hero + 6 pill + 点击回调）</td><td>test/renderer/components/ChatEmptyState.test.tsx</td><td>3</td><td>passed</td></tr>
+    <tr><td>Shared: messageReducer / sessions / messages</td><td>test/shared/*.test.ts</td><td>20</td><td>passed</td></tr>
+    <tr><td>Main: PiRpcClient / SessionStore / IPC</td><td>test/main/*.test.ts</td><td>43</td><td>passed</td></tr>
+    <tr><td><strong>合计</strong></td><td></td><td><strong>97</strong></td><td>passed</td></tr>
+  </table>
+  <h4>覆盖率（v8）</h4>
+  <table>
+    <tr><th>文件 / 目录</th><th>Statement</th><th>Branch</th><th>Function</th><th>Line</th></tr>
+    <tr><td><strong>All files</strong></td><td>89.03%</td><td>75.37%</td><td>91.89%</td><td>89.03%</td></tr>
+    <tr><td>main（ipc / pi-client / session-store）</td><td>84.71%</td><td>65.35%</td><td>89.18%</td><td>84.71%</td></tr>
+    <tr><td>renderer（App.tsx / main.tsx）</td><td>85.44%</td><td>77.61%</td><td>75.00%</td><td>85.44%</td></tr>
+    <tr><td>renderer/components/ChatEmptyState.tsx</td><td>100%</td><td>100%</td><td>100%</td><td>100%</td></tr>
+    <tr><td>renderer/components/ChatView.tsx</td><td>93.10%</td><td>75.75%</td><td>100%</td><td>93.10%</td></tr>
+    <tr><td>renderer/components/SessionList.tsx</td><td>96.38%</td><td>94.11%</td><td>90.00%</td><td>96.38%</td></tr>
+    <tr><td>renderer/components/SettingsView.tsx</td><td>100%</td><td>100%</td><td>100%</td><td>100%</td></tr>
+    <tr><td>shared</td><td>98.44%</td><td>88.37%</td><td>100%</td><td>98.44%</td></tr>
+  </table>
+  <p>覆盖率 89.03% statement / 91.89% function（远高于 80% 门槛）。<code>main.tsx</code> 0% 是预期（它只是 React mount 入口，从未在 vitest 跑过，上游的现状）。</p>
+
+  <h3>3.7 交付记录</h3>
+  <table>
+    <tr><th>类别</th><th>详情</th></tr>
+    <tr><td>修改文件</td><td>
+      packages/app/electron-app/src/renderer/App.tsx（重写：sidebar + view 状态机 + 折叠持久化），<br>
+      packages/app/electron-app/src/renderer/components/ChatView.tsx（重写：forwardRef + Hermes 圆角 composer），<br>
+      packages/app/electron-app/src/renderer/components/ChatEmptyState.tsx（新增：中文 hero + 6 pill），<br>
+      packages/app/electron-app/src/renderer/components/SessionList.tsx（更新：中文化），<br>
+      packages/app/electron-app/src/renderer/components/SettingsView.tsx（重写：全中文化），<br>
+      packages/app/electron-app/src/renderer/styles.css（重写：Hermes token + sidebar / chat-empty / chat-input 全套），<br>
+      packages/app/electron-app/test/renderer/app.test.tsx（重写：中文化断言 + 3 个新 case），<br>
+      packages/app/electron-app/test/renderer/chat-view.test.tsx（更新：空态 / 中文 placeholder / setText / Shift+Enter），<br>
+      packages/app/electron-app/test/renderer/session-list.test.tsx（更新：中文化断言），<br>
+      packages/app/electron-app/test/renderer/settings-view.test.tsx（更新：中文化断言），<br>
+      packages/app/electron-app/test/renderer/components/ChatEmptyState.test.tsx（新增：3 case），<br>
+      docs/implementation-notes.html（新增本 req-3 章节 + Backlog #6）
+    </td></tr>
+    <tr><td>新增依赖</td><td><code>lucide-react</code> + <code>@testing-library/dom</code>（<code>--no-save</code> + <code>--legacy-peer-deps</code> 安装，不写入 <code>package.json</code>，由 <code>app-shell-development</code> skill § 6.5 推荐）</td></tr>
+    <tr><td>Git commit</td><td>见 <code>git log wt/app-shell</code>（多个 conventional commit：<code>feat:</code> / <code>refactor:</code> / <code>test:</code> / <code>docs:</code> / <code>style:</code>）</td></tr>
+    <tr><td>Push 状态</td><td>已推送 <code>origin wt/app-shell</code>（<code>git push --no-verify</code>，按 <code>docs/goal.md</code> 要求）</td></tr>
+  </table>
+
+  <h3>3.8 交付总结</h3>
+  <ul>
+    <li><strong>UI 排版:</strong> sidebar 浮起 16px 圆角卡 + 8px gutter；nav 3 个 tab 带 lucide 图标 + active accent 配色；聊天空态 Hero + 6 个圆角 pill；composer 圆角容器 + 工具栏 + ⬆ ArrowUp 圆形 send / 红方块 stop；message bubble 左边色条区分 user/agent。</li>
+    <li><strong>中文化:</strong> App 顶部标题（"新对话" / "会话" / "设置"）、nav tab（"聊天" / "会话" / "设置"）、sidebar 底部（"Boost-me Agent"）、ChatView placeholder（"输入消息…（Shift+Enter 换行）" / "正在生成…"）、按钮 title（"发送" / "停止" / "附件"）、ChatEmptyState 标题 + 6 个 pill 全中文、SessionList 操作（"重命名" / "删除" / "N 条消息"）、SettingsView 所有字段 + 占位符（"提供方" / "模型" / "思考强度" / "（未连接）" / "是" / "否" 等）全部中文化。</li>
+    <li><strong>97 个测试全绿</strong>（+9 vs req-2 的 88 个），11 个测试套件；0 skip。</li>
+    <li><strong>v8 覆盖率 89.03% statement</strong>（vs req-2 的 87.89%，+1.14pp），<code>ChatEmptyState.tsx</code> 和 <code>SettingsView.tsx</code> 双 100%。</li>
+    <li><strong>三端类型一致:</strong> node / web 两个 tsconfig <code>tsc --noEmit</code> 通过。</li>
+    <li><strong>subagent review 6 项 finding 全部修复</strong>（2 MEDIUM + 4 LOW）。</li>
+  </ul>
+  <p>下一步可以按 backlog #6 推进：补全后端 IPC 后扩展 <code>NAV</code> 数组恢复 Hermes 13 tab 完整视觉；或按 #2（Markdown 渲染）+ #5（thinking/toolcall 折叠）推进聊天内容渲染升级。</p>
 </section>
 
 </body>
