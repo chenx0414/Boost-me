@@ -2,33 +2,24 @@
 
 Boost-me native memory package for Pi, backed by the host-neutral `TdaiCore` vendored from `@tencentdb-agent-memory/memory-tencentdb@0.3.6`.
 
-> **Status (2026-06-16)**: The vendored TdaiCore + Pi-side adapter glue (`PiHostAdapter`, `PiLLMRunner`, `FakeLLMRunner`, `toTdaiConfig`) is in place. The previous round-2 local JSONL backend (`LocalMemoryRuntime`, `LocalMemoryStore`, `TencentCompatibleMemoryRuntime`) is still wired in `extension/register.ts` and `cli/index.ts`; the TdaiCore-backed rewrite is Phase 4+ per `docs/spec/2026-06-16-boost-me-memory-tdai-vendor-plan.md`. The current 22-tool / 20-CLI surface is round-2; the spec target is 17 tools / 20 CLI aligned to TdaiCore real APIs.
+> **Status (2026-06-16, post-Phase 8)**: The vendored TdaiCore + Pi-side adapter glue + TdaiCoreRuntime + dual-runtime Pi extension + 5 `memory_tdai_*` tools + `tdai-verify` CLI subcommand are in place. The round-2 v1 surface (22 tools, 20 CLI subcommands, `LocalMemoryRuntime`) remains active in parallel with the TdaiCore integration; full 22 -> 17 tool cutover and v1 deletion are deferred to a follow-up release per `docs/spec/2026-06-16-boost-me-memory-tdai-vendor-plan.md`.
 
 ## Architecture
 
 ```
 src/
-├── tencent/         # Vendored TdaiCore + standalone adapter + pipeline utils
-│   ├── core/         (tdai-core, types, store, hooks, record, scene, persona, ...)
-│   ├── adapters/standalone/
-│   ├── utils/        (pipeline-factory, checkpoint, manifest, ...)
-│   ├── openclaw-stub.ts
-│   └── config.ts
-├── pi/              # Pi-side adapter glue (new in Phase 3)
+├── tencent/         # Vendored TdaiCore (Phase 1, ~19k lines, ignored by biome/tsgo)
+├── pi/              # Pi-side adapter glue (Phase 3)
 │   ├── host-adapter.ts    # PiHostAdapter implements TdaiCore.HostAdapter
 │   ├── llm-runner.ts      # PiLLMRunner + PiLLMRunnerFactory (raw fetch)
 │   └── fake-llm-runner.ts # FakeLLMRunner + Factory (test-only)
-├── core/            # Round-2 legacy (to be deleted in Phase 8)
-│   ├── local-store.ts
-│   ├── local-runtime.ts
-│   ├── pi-host-adapter.ts  (legacy DefaultPiHostAdapter)
-│   ├── session-mapper.ts
-│   ├── runtime-factory.ts
-│   └── tencent-runtime.ts
-├── extension/register.ts   # Round-2 Pi extension
-├── tools/definitions.ts    # Round-2 22-tool surface
-├── cli/index.ts            # Round-2 20-CLI surface
-├── config.ts               # BoostMemoryConfig + toTdaiConfig() (new in Phase 2)
+├── runtime/         # TdaiCoreRuntime (Phase 4 unified entry point)
+├── tools/
+│   ├── definitions.ts      # v1 22-tool surface (round-2; source of truth until Phase 8 cleanup)
+│   └── tdai-definitions.ts # 5 memory_tdai_* tools (Phase 6 additive)
+├── extension/register.ts   # Phase 5 dual-runtime bridge (v1 + TdaiCore)
+├── cli/index.ts            # v1 20-subcommand surface + tdai-verify (Phase 7)
+├── config.ts               # BoostMemoryConfig + toTdaiConfig() (Phase 2)
 ├── types.ts
 └── index.ts
 ```

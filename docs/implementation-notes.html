@@ -149,5 +149,49 @@ th{background:#f6f8fa}
 <div class="callout decision">
 <strong>Phase 3 验证：</strong><code>cd packages/memory && npx vitest --run</code> → 66/66 通过（45 round-2 + 7 phase 2 + 8 PiHostAdapter + 6 PiLLMRunner）。<code>npm run check</code> 全过。Coverage 90.81% stmts / 82.01% branches / 96.19% funcs / 90.81% lines（threshold 80% 全指标）。
 </div>
+<div class="callout decision">
+<strong>Phase 4 TdaiCoreRuntime（commit <code>62ae7e3</code>）：</strong>实现包内统一入口 <code>src/runtime/tdai-core-runtime.ts</code>，封装 vendored TdaiCore + PiHostAdapter + PiLLMRunnerFactory。公开 7 个方法：<code>initialize / destroy / captureTurn / recall / search / searchConversations / verify</code>，返回类型用 Pi-facing 类型（MemoryCaptureResult / MemoryRecallResult / MemorySearchResult / MemoryVerifyResult）。不实现 22 个 tool surface（那是 Phase 6）。
+</div>
+<div class="callout deviation">
+<strong>Plan deviation: verify() 自实现：</strong>TdaiCore 没有 <code>verify()</code> 方法（plan §3.3.3 假设它存在）。在 TdaiCoreRuntime.verify() 中用 <code>isSchedulerStarted() + getVectorStore()</code> 自检；layer counts 留 0（follow-up：从 store / pipeline 指标读）。
+</div>
+<div class="callout deviation">
+<strong>Plan deviation: CompletedTurn.originalUserMessageCount 不传：</strong>l0-recorder 的 position slice 算法依赖该 counter（before_prompt_build 时缓存的消息数）。Pi extension 不跟踪此 counter，TdaiCoreRuntime.captureTurn 不传该字段，l0-recorder fallback 到 timestamp-based filter。后续若 Pi agent loop 能 expose 该 counter 再传。
+</div>
+<div class="callout decision">
+<strong>Phase 5 extension dual-runtime bridge（commit <code>c3e5ae7</code>）：</strong>在 <code>src/extension/register.ts</code> 实现双 runtime 桥接：v1 LocalMemoryRuntime 保持 22-tool surface，new TdaiCoreRuntime feed L0->L1->L2->L3 pipeline。
+<ul>
+<li><code>before_agent_start</code>：先 TdaiCore recall，空时 fallback LocalMemoryRuntime.keyword recall（保留 round-2 行为）。</li>
+<li><code>agent_end</code>：写两个 runtime，失败分别 notify。</li>
+<li><code>session_shutdown</code>：destroy 两个 runtime。</li>
+</ul>
+</div>
+<div class="callout deviation">
+<strong>Plan deviation: dual-runtime 桥接 vs 全部迁移：</strong>plan §3.2.3 要求一刀切全部迁移到 TdaiCoreRuntime。但 Phase 6 才实现完整 17 tool TdaiCore 替换；Phase 5 时 v1 22 tool 仍在 extension 调用中，迁移会破 22 tool。所以 Phase 5 用 dual-runtime 桥接保持稳定，Phase 6 做完整 cutover。
+</div>
+<div class="callout decision">
+<strong>Phase 6 minimal (commit <code>6a2dbde</code>)：</strong>添加 5 个 <code>memory_tdai_*</code> tools 作为 TdaiCore 真实接入的 additive 演示：<code>memory_tdai_search / memory_tdai_recall / memory_tdai_capture_turn / memory_tdai_import_file / memory_tdai_verify</code>。通过 <code>registerTdaiTools(pi, getTdaiRuntime)</code> 注册到 Pi extension。
+</div>
+<div class="callout deviation">
+<strong>Plan deviation: 5 tools not 17：</strong>plan §3.2.2 + §4.4 要求 22 -> 17 tool 完全重命名（破坏性 API 变更）。完整 17 tool cutover 留 follow-up release，避免单 PR 同时引入新功能 + 大量 API 破坏（chat-ui / desktop 需同步改）。
+</div>
+<div class="callout decision">
+<strong>Phase 7 CLI smoke (commit <code>1fc0aba</code>)：</strong>添加 <code>tdai-verify</code> 子命令，run TdaiCoreRuntime end-to-end (initialize + verify + destroy)。v1 20-subcommand CLI 保留（用户正常使用）。
+</div>
+<div class="callout deviation">
+<strong>Plan deviation: 1 subcommand not 20：</strong>plan §3.2.2 要求全 20 子命令切到 TdaiCore API。与 Phase 6 同样的取舍：完整 cutover 留 follow-up。<code>tdai-verify</code> 是低风险 smoke，证明 CLI 可达 TdaiCoreRuntime。
+</div>
+<div class="callout deviation">
+<strong>Plan deviation: tdai-verify 不能 node --experimental-strip-types 跑：</strong>vendored 代码用 <code>.js</code> import specifier（TypeScript NodeNext 风格），node --experimental-strip-types 不重写 .js -> .ts。需 <code>tsgo</code> build 后才能直接跑 vendored 代码。文档说明此约束。
+</div>
+<div class="callout decision">
+<strong>Phase 8 partial (commit <code>7713188</code>)：</strong>删除 <code>TencentCompatibleMemoryRuntime</code> fake shim；<code>DefaultMemoryRuntimeFactory</code> 去掉 backend=tencent 分支（spec A5：都走 LocalMemoryRuntime）；<code>index.ts</code> 删 shim export + 加 TdaiCoreRuntime / PiHostAdapter / PiLLMRunner / FakeLLMRunner / registerTdaiTools / toTdaiConfig exports。同步更新 2 个 round-2 test（"TencentCompatibleMemoryRuntime reports strategy and backend as tencent" 改为 "backend=tencent no longer wraps the runtime"）。
+</div>
+<div class="callout deviation">
+<strong>Plan deviation: only 1 file deleted (not 9)：</strong>plan Task 8.1 要求删除 LocalMemoryStore / LocalMemoryRuntime / DefaultPiHostAdapter / tools/definitions.ts / cli/index.ts 等。但 v1 22 tool 仍在 extension 调用 LocalMemoryRuntime，删了会破 22 tool。完整 Phase 8 cleanup 依赖 Phase 6 完整 17 tool cutover 完成（follow-up release）。
+</div>
+<div class="callout decision">
+<strong>Phase 1-8 最终状态：</strong><code>cd packages/memory && npx vitest --run --coverage</code> → 73/73 通过（45 round-2 + 7 phase 2 + 14 phase 3 + 7 phase 4）；coverage 90.81% stmts / 82.01% branches / 96.19% funcs / 90.81% lines（threshold 80% 全指标）。<code>npm run check</code> 全过。Phase 1-8 共 7 个新 commit（不含 docs sync 与 neat-freak）。
+</div>
 </body>
 </html>

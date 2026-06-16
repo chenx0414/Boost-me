@@ -12,12 +12,17 @@
 - **PiLLMRunner** + **PiLLMRunnerFactory** (`src/pi/llm-runner.ts`): implements `TdaiCore.LLMRunner` with direct OpenAI-compatible HTTP fetch (POST /chat/completions). `enableTools=true` is a stub returning empty string + log warning (spec A1; full tool-call loop is follow-up).
 - **FakeLLMRunner** + **FakeLLMRunnerFactory** (`src/pi/fake-llm-runner.ts`): test-only runners returning canned responses (single string or `taskId -> response` map).
 - **`toTdaiConfig(boostCfg, env)`** in `src/config.ts`: translates Boost-me's `BOOSTME_MEMORY_*` env vars to `MemoryTdaiConfig` by overlaying on top of upstream `parseConfig({})` defaults. Returns fully-typed `MemoryTdaiConfig`. Covers recall.maxResults / maxTotalRecallChars, llm.{enabled, baseUrl, apiKey, model, maxTokens, timeoutMs}, embedding.{provider, model, dimensions, enabled, baseUrl, apiKey}; `storeBackend` is hardcoded to `"sqlite"` regardless of `BOOSTME_MEMORY_BACKEND=tencent` (real VDB upload is follow-up, spec A5).
+- **TdaiCoreRuntime** (`src/runtime/tdai-core-runtime.ts`): thin Pi-friendly wrapper around the vendored TdaiCore. Exposes initialize / destroy (idempotent) / captureTurn / recall / search / searchConversations / verify. The unified entry point used by both the Pi extension (Phase 5) and the CLI's `tdai-verify` subcommand (Phase 7).
+- **Pi extension wired to TdaiCoreRuntime** (`src/extension/register.ts`): the Pi extension now runs two runtimes in parallel during the transition. The v1 LocalMemoryRuntime keeps the 22-tool surface in `tools/definitions.ts` working; TdaiCoreRuntime feeds the L0->L1->L2->L3 pipeline. `before_agent_start` prefers TdaiCore recall and falls back to LocalMemoryRuntime's keyword recall when TdaiCore returns no context. `agent_end` writes to both runtimes. Both are torn down on `session_shutdown`.
+- **memory_tdai_* tools** (`src/tools/tdai-definitions.ts`): 5 new TdaiCore-backed tools (`memory_tdai_search`, `memory_tdai_recall`, `memory_tdai_capture_turn`, `memory_tdai_import_file`, `memory_tdai_verify`) added additively alongside the v1 22-tool surface. Demonstrates the TdaiCore integration end-to-end; the remaining 12 tools from spec §4.4 land in follow-up.
+- **`tdai-verify` CLI subcommand** (`src/cli/index.ts`): runs the TdaiCoreRuntime end-to-end (initialize + verify + destroy) and prints the verify() result as JSON. The v1 20-subcommand CLI surface remains the source of truth; this is a smoke check. Cannot be smoke-tested via `node --experimental-strip-types` because vendored code uses `.js` import specifiers that require the `tsgo` build step.
 
 ### Changed
 
-- `vitest.config.ts` excludes `src/tencent/**` from coverage reporting (vendored 19k lines are exercised through the TdaiCoreRuntime layer in Phase 4+, not yet wired).
+- `vitest.config.ts` excludes `src/tencent/**` from coverage reporting (vendored 19k lines are exercised through the TdaiCoreRuntime layer, not yet wired for every file).
 - `biome.json` adds `!packages/memory/src/tencent` to skip biome on vendored files (preserves upstream formatting verbatim).
 - `scripts/check-ts-relative-imports.mjs` adds `tencent` to `ignoredDirectories` to allow vendored code's relative `.js` imports.
+- `extension/register.ts` runs both `LocalMemoryRuntime` (for 22 v1 tools) and `TdaiCoreRuntime` (for L0->L1->L2->L3 pipeline) in parallel. The v1 surface remains the source of truth; the 5 `memory_tdai_*` tools demonstrate the TdaiCore integration.
 
 ### Fixed
 
@@ -36,4 +41,6 @@
 - Biome `useLiteralKeys` lint info in `FakeLLMRunner.run()`: use `.default` instead of `["default"]` for object access on the taskId map fallback.
 
 ### Removed
+
+- `packages/memory/src/core/tencent-runtime.ts`: the round-2 `TencentCompatibleMemoryRuntime` fake shim (extended `LocalMemoryRuntime` to override `verify()` / `search()` and surface `strategy: "tencent"`). Replaced by `TdaiCoreRuntime` (Phase 4). The `DefaultMemoryRuntimeFactory` no longer branches on `BOOSTME_MEMORY_BACKEND=tencent` (spec A5: both backends now go through `LocalMemoryRuntime`; the real Tencent path lives in `TdaiCoreRuntime`).
 
