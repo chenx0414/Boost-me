@@ -1,8 +1,13 @@
+import { loadMemoryConfig, toTdaiConfig } from "../config.ts";
 import { getMemorySystemSection } from "../core/local-runtime.ts";
 import { DefaultPiHostAdapter, type PiMemoryContext } from "../core/pi-host-adapter.ts";
 import { DefaultMemoryRuntimeFactory } from "../core/runtime-factory.ts";
+import { FakeLLMRunnerFactory } from "../pi/fake-llm-runner.ts";
+import { PiHostAdapter } from "../pi/host-adapter.ts";
+import { TdaiCoreRuntime } from "../runtime/tdai-core-runtime.ts";
+import type { Logger } from "../tencent/core/types.ts";
 import { type PiToolRegistry, registerMemoryTools } from "../tools/definitions.ts";
-import type { MemoryRuntime } from "../types.ts";
+import type { MemoryCaptureTurn, MemoryRecallResult, MemoryRuntime, MemoryRuntimeContext } from "../types.ts";
 
 interface BeforeAgentStartEvent {
 	prompt: string;
@@ -66,6 +71,9 @@ export default function registerBoostMemory(pi: PiExtensionApi): void {
 	let runtime: MemoryRuntime | undefined;
 	let runtimeSessionKey: string | undefined;
 	let runtimeInitPromise: Promise<MemoryRuntime> | undefined;
+	let tdaiRuntime: TdaiCoreRuntime | undefined;
+	let tdaiRuntimeSessionKey: string | undefined;
+	let tdaiRuntimeInitPromise: Promise<TdaiCoreRuntime> | undefined;
 	let lastPrompt: CapturedPrompt | undefined;
 
 	const getRuntime = async (ctx?: PiCommandContext): Promise<MemoryRuntime> => {
@@ -98,6 +106,29 @@ export default function registerBoostMemory(pi: PiExtensionApi): void {
 		return runtimeInitPromise;
 	};
 
+	const getTdaiRuntime = async (ctx: PiCommandContext): Promise<TdaiCoreRuntime> => {
+		const context = host.getRuntimeContext(ctx);
+		if (tdaiRuntime && tdaiRuntimeSessionKey === context.sessionKey) {
+			return tdaiRuntime;
+		}
+		if (tdaiRuntimeInitPromise) {
+			return tdaiRuntimeInitPromise;
+		}
+		tdaiRuntimeInitPromise = (async () => {
+			try {
+				await tdaiRuntime?.destroy();
+				const next = createTdaiCoreRuntime(context);
+				tdaiRuntime = next;
+				tdaiRuntimeSessionKey = context.sessionKey;
+				await next.initialize();
+				return next;
+			} finally {
+				tdaiRuntimeInitPromise = undefined;
+			}
+		})();
+		return tdaiRuntimeInitPromise;
+	};
+
 	registerMemoryTools(pi, () => getRuntime());
 
 	pi.registerCommand("memory", {
@@ -113,7 +144,9 @@ export default function registerBoostMemory(pi: PiExtensionApi): void {
 	});
 
 	pi.on("before_agent_start", async (event, ctx) => {
-		const activeRuntime = await getRuntime(ctx);
+		// Initialize the v1 LocalMemoryRuntime (for 22 tools) eagerly so that
+		// the subsequent agent_end can rely on `runtime` being set.
+		await getRuntime(ctx);
 		const context = host.getRuntimeContext(ctx);
 		lastPrompt = {
 			text: event.prompt,
@@ -121,7 +154,29 @@ export default function registerBoostMemory(pi: PiExtensionApi): void {
 			sessionKey: context.sessionKey,
 			sessionId: context.sessionId,
 		};
-		const recall = await activeRuntime.recallForPrompt(event.prompt, context);
+		// Recall strategy:
+		// 1. Try TdaiCoreRuntime first (L1/L2/L3 pipeline; empty until L1
+		//    extraction kicks in).
+		// 2. If TdaiCore returns no prependContext, fall back to the v1
+		//    LocalMemoryRuntime's keyword-based recall so the agent still
+		//    gets useful context from freshly imported files.
+		// 3. The system-context block (memory layers / symbolic short-term /
+		//    five stages) is always included regardless of recall result.
+		let recall: MemoryRecallResult = {};
+		try {
+			const tdai = await getTdaiRuntime(ctx);
+			recall = await tdai.recall({ userText: event.prompt, sessionKey: context.sessionKey });
+		} catch {
+			// TdaiCore unavailable; rely on LocalMemoryRuntime below.
+		}
+		if (!recall.prependContext && !recall.appendSystemContext) {
+			try {
+				const activeRuntime = await getRuntime(ctx);
+				recall = await activeRuntime.recallForPrompt(event.prompt, context);
+			} catch {
+				// Both runtimes failed; keep empty recall.
+			}
+		}
 		const systemContext = [event.systemPrompt, getMemorySystemSection(), recall.appendSystemContext]
 			.filter(Boolean)
 			.join("\n\n");
@@ -144,25 +199,55 @@ export default function registerBoostMemory(pi: PiExtensionApi): void {
 		}
 		try {
 			const assistantText = extractAssistantText(event.messages);
-			await runtime.captureTurn({
+			const turn: MemoryCaptureTurn = {
 				userText: prompt.text,
 				assistantText,
 				messages: event.messages,
 				sessionKey: prompt.sessionKey,
 				sessionId: prompt.sessionId,
 				startedAt: prompt.startedAt,
-			});
+			};
+			// Capture to BOTH runtimes: LocalMemoryRuntime keeps the v1
+			// 22-tool surface populated; TdaiCoreRuntime feeds the L0->L1->L2->L3
+			// pipeline (so recall later benefits from extracted atoms).
+			await runtime.captureTurn(turn);
+			try {
+				const tdai = await getTdaiRuntime(ctx);
+				await tdai.captureTurn(turn);
+			} catch (err) {
+				ctx.ui.notify(`tdai capture failed: ${errorMessage(err)}`, "warning");
+			}
 		} catch (error) {
 			ctx.ui.notify(`memory capture failed: ${errorMessage(error)}`, "warning");
 		}
 	});
 
 	pi.on("session_shutdown", async () => {
-		await runtime?.destroy();
+		await Promise.allSettled([runtime?.destroy(), tdaiRuntime?.destroy()]);
 		runtime = undefined;
+		tdaiRuntime = undefined;
 		runtimeSessionKey = undefined;
+		tdaiRuntimeSessionKey = undefined;
 		lastPrompt = undefined;
 	});
+}
+
+function createTdaiCoreRuntime(context: MemoryRuntimeContext): TdaiCoreRuntime {
+	const llmFactory = new FakeLLMRunnerFactory();
+	const noopLogger: Logger = {
+		debug: () => {},
+		info: () => {},
+		warn: (...args: unknown[]) => console.warn(...args),
+		error: (...args: unknown[]) => console.error(...args),
+	};
+	const hostAdapter = new PiHostAdapter({
+		dataDir: context.dataDir,
+		llmFactory,
+		logger: noopLogger,
+		defaultUserId: context.userId,
+	});
+	const config = toTdaiConfig(loadMemoryConfig());
+	return new TdaiCoreRuntime({ context, hostAdapter, llmFactory, config });
 }
 
 function extractAssistantText(messages: unknown[]): string {
