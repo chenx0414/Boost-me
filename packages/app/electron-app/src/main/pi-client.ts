@@ -142,13 +142,36 @@ export class PiRpcClient implements PiClient {
 		const seen = new Set<string>();
 		if (state && typeof state.sessionFile === "string") {
 			const id = state.sessionId ?? state.sessionFile.split("/").pop()?.replace(/\.jsonl$/, "") ?? state.sessionFile;
+			// Promote Pi's real sessionId into our metadata if we don't
+			// know it yet — this prevents the "Session not found" error
+			// when the user re-opens the same session via the sidebar.
+			if (!this.metadata.has(id)) {
+				const now = Date.now();
+				// If we have a current active session, inherit its name so
+				// the list doesn't show "Untitled" for an existing chat.
+				const priorName = this.activeId ? this.metadata.get(this.activeId)?.name : undefined;
+				this.metadata.set(id, {
+					id,
+					name: priorName ?? "Untitled",
+					cwd: this.cwd,
+					createdAt: now,
+					modifiedAt: now,
+				});
+				if (this.activeId && this.history.has(this.activeId)) {
+					this.history.set(id, this.history.get(this.activeId) ?? []);
+				}
+				// Switch the active id to the canonical Pi sessionId so
+				// subsequent operations stay in sync.
+				this.activeId = id;
+			}
 			seen.add(id);
+			const internal = this.metadata.get(id);
 			result.push({
 				id,
-				name: "Untitled",
+				name: internal?.name ?? "Untitled",
 				cwd: this.cwd,
-				createdAt: 0,
-				modifiedAt: 0,
+				createdAt: internal?.createdAt ?? 0,
+				modifiedAt: internal?.modifiedAt ?? 0,
 				messageCount: (this.history.get(id) ?? []).length,
 				firstMessage: this.history.get(id)?.[0]?.content ?? "",
 			});

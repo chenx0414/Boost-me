@@ -245,4 +245,64 @@ describe("PiRpcClient", () => {
 		expect(result).toBeInstanceOf(Error);
 		expect((result as Error).message).toMatch(/exited unexpectedly/);
 	});
+
+	it("listSessions promotes Pi's canonical sessionId into metadata", async () => {
+		const fake = setupFake();
+		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
+		// Create a session locally; the local id is 8 hex chars.
+		const local = await client.createSession("My chat");
+		expect(local.id).toMatch(/^[0-9a-f]{8}$/);
+		expect(client.getStatus().sessionId).toBe(local.id);
+		// listSessions triggers a get_state RPC. Pi returns its own
+		// sessionId (a UUID in this hypothetical).
+		const listPromise = client.listSessions();
+		await new Promise((r) => setTimeout(r, 0));
+		const stateLine = fake.stdinLines.find((l) => l.includes('"type":"get_state"'));
+		expect(stateLine).toBeDefined();
+		const stateCmd = JSON.parse(stateLine!.trim());
+		const piId = "019ece42-b431-7cf6-adc2-32ef658cf4a5";
+		fake.pushStdout(
+			JSON.stringify({
+				id: stateCmd.id,
+				type: "response",
+				command: "get_state",
+				success: true,
+				data: { sessionId: piId, sessionFile: `/tmp/${piId}.jsonl` },
+			}),
+		);
+		const list = await listPromise;
+		// Pi's sessionId should be in the result and become the new active id.
+		expect(list.find((s) => s.id === piId)).toBeDefined();
+		expect(client.getStatus().sessionId).toBe(piId);
+		// The local session was renamed to use Pi's id (so its name is
+		// preserved as the human-readable title).
+		const piEntry = list.find((s) => s.id === piId);
+		expect(piEntry?.name).toBe("My chat");
+	});
+
+	it("openSession works for a session id discovered via get_state", async () => {
+		const fake = setupFake();
+		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
+		await client.createSession("My chat");
+		// First listSessions to discover Pi's sessionId.
+		const listPromise = client.listSessions();
+		await new Promise((r) => setTimeout(r, 0));
+		const stateLine = fake.stdinLines.find((l) => l.includes('"type":"get_state"'));
+		const stateCmd = JSON.parse(stateLine!.trim());
+		const piId = "019ece42-b431-7cf6-adc2-32ef658cf4a5";
+		fake.pushStdout(
+			JSON.stringify({
+				id: stateCmd.id,
+				type: "response",
+				command: "get_state",
+				success: true,
+				data: { sessionId: piId, sessionFile: `/tmp/${piId}.jsonl` },
+			}),
+		);
+		await listPromise;
+		// Now open the Pi session by its id — this used to throw
+		// "Session not found: 019ece42-..." because the id wasn't in
+		// metadata.
+		await expect(client.openSession(piId)).resolves.toMatchObject({ id: piId });
+	});
 });
