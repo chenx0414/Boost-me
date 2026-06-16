@@ -104,6 +104,16 @@ branch, never on `main`.
   other's `activeId`.
 - **Chat reducer**: pure `chatReducer` in `src/shared/message-reducer.ts` is the
   single source of truth for the renderer's chat state.
+- **Renderer view machine**: `App.tsx` owns a `view` state (`"chat" |
+  "sessions" | "settings"`) and renders exactly one of the three views.
+  Adding a 4th view means: add a member to the union, add a nav entry to
+  `NAV`, and add a render branch — not a separate route. Sidebar nav
+  mirrors the same `view` state; the active item gets `aria-current="page"`.
+- **ChatView imperative ref**: `ChatView` is wrapped in `forwardRef` and
+  exposes `setText(text: string)` via `useImperativeHandle` so the
+  `ChatEmptyState` hero pills can seed the composer without lifting
+  `draft` state to `App`. Any new "seed the composer from outside" hook
+  should go through the ref API, not by lifting state.
 
 ## Environment Variables
 
@@ -122,8 +132,8 @@ Run `pi /login` once to populate.
 cd packages/app/electron-app
 npm run build                    # electron-vite build all three targets
 npm run typecheck                # tsc --noEmit on node + web
-npx vitest --run                 # 88 tests
-npx vitest --run --coverage      # + v8 coverage report (87.89% statement)
+npx vitest --run                 # 97 tests
+npx vitest --run --coverage      # + v8 coverage report (89.03% statement)
 npx vitest --run test/main/pi-client.test.ts   # one suite
 ```
 
@@ -158,8 +168,30 @@ For Boost-me-specific deps, install only into the app subpackage:
 npm install --ignore-scripts --no-save <deps> --prefix packages/app/electron-app
 ```
 
+Always pass `--legacy-peer-deps` to bypass the vite 6/7 peer-dep conflict
+in the monorepo. `--ignore-scripts` is mandatory: Electron's postinstall
+downloads ~250MB of binary, and Pi's postinstall builds native modules.
+Both will fail or be slow. After install, if you actually need the
+Electron binary to launch, run `node node_modules/electron/install.js`
+once.
+
 Do not run root `npm install` from a worktree (see `AGENTS.md` "Multiple pi
 sessions" rule).
+
+**Renderer-only deps installed with `--no-save` (intentionally not in
+`package.json`):**
+
+- `lucide-react` — sidebar nav + chat-toolbar icons. Import named
+  exports directly; tree-shaking handles the rest.
+- `@testing-library/dom` — required peer dep of `@testing-library/react@16`.
+  Without it, every renderer test file fails with
+  `Cannot find module '@testing-library/dom'`.
+
+If you `git add -A` after installing, you will also pick up a
+`package-lock.json` inside the app subpackage. **Do not commit it** —
+the deps are intentionally transient (`--no-save`); a tracked
+`package-lock.json` would imply they are pinned dependencies and
+contradict the `--no-save` policy.
 
 **Never** add a direct dependency on `@earendil-works/pi-coding-agent` or
 `@earendil-works/pi-ai` to the app's `package.json`. Pi is reached only via
