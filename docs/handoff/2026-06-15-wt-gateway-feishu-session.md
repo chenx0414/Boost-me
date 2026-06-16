@@ -5,10 +5,14 @@
 ## State at end of session
 
 - **Branch:** `wt/gateway-feishu`
-- **HEAD commit:** `716f8dd` — `feat(gateway): add @earendil-works/pi-gateway-runner + feishu-chat-bot mode`
+- **HEAD commit:** `86b32d6` — `feat(coding-agent): switch feishu-socket to \`ws\` package + TLS bypass opt-in`
+- **Prior commits on this branch** (in order):
+  - `716f8dd` — feat(gateway): add @earendil-works/pi-gateway-runner + feishu-chat-bot mode
+  - `ffa18f1` — docs(gateway-feishu): post-implementation neat-freak sync
+  - `86b32d6` — feat(coding-agent): switch feishu-socket to `ws` package + TLS bypass opt-in
 - **Remote:** pushed to `origin/wt/gateway-feishu`
-- **Working tree:** clean
-- **Test status:** 80/80 unit tests pass (46 gateway-runner + 34 coding-agent new). `tsc --noEmit` clean on both packages. Coverage ≥ 80% per new file (full numbers in [docs/implementation-notes.html §5.4](../implementation-notes.html#54-测试结果)).
+- **Working tree:** clean (modulo user-added `docs/log.md` and `docs/goal存档/gateway-feishu/0.md`)
+- **Test status:** 35/35 unit tests pass (46 gateway-runner + 35 coding-agent new). `tsc --noEmit` clean on both packages. Coverage ≥ 80% per new file.
 
 ## What landed in this session
 
@@ -62,11 +66,13 @@ Standalone npm pkg, zero `@earendil-works/*` deps, independent process superviso
 5. **No `piBinary` validation** — `--pi-binary <path>` is passed straight to `spawn`. The supervisor's caller (the Boost-me desktop shell) is trusted, so this is acceptable; add `fs.accessSync(p, X_OK)` if hardening matters.
 6. **Region hardcoded** — `https://open.feishu.cn` only. Lark international users won't connect. `FeishuSocketOptions.endpoint` is the extension point.
 
+7. **(2026-06-16 followup) Feishu long-connection is still NOT verified end-to-end** — switching to the `ws` package + `FEISHU_INSECURE_TLS=1` is now the default path (commit `86b32d6`), and the diagnostic is much better (HTTP 4xx/5xx now surface in the error state). But all 5 candidate WS endpoints still return 200 HTML or 404 against this app (`cli_aaa25e0eee385cbd`). **No full round-trip test was completed** — the user needs to verify the long-connection is genuinely enabled in 飞书开放平台 admin (Event Subscription panel) before the next test.
+
 ## Architectural decisions (must read)
 
 - **`gateway-runner` is independent of `coding-agent`** (per spec §4.1: avoid cycle). Shells out to `pi` via `child_process.spawn`. Even the `killProcessTree` helper is a ~30-line copy of `coding-agent/src/utils/shell.ts:killProcessTree`, not a shared import.
-- **No `@larksuiteoapi/node-sdk`** — the SDK isn't in this worktree's `node_modules` and adding it would require network. The MVP is 100% Node 22 built-ins (`globalThis.WebSocket`, `globalThis.fetch`). Hand-rolled protocol covers `im.message.receive_v1` events + REST `sendText` + tenant_access_token cache.
-- **WebSocket impl is `FeishuSocketOptions.WebSocketImpl: (url) => WebSocketLike`** (factory function, not the global `WebSocket` constructor). Tests inject a fake. Production uses `new globalThis.WebSocket(url) as unknown as WebSocketLike`. The double-cast is needed because Node 22's `WebSocket` types use `Event` while our `WebSocketLike` uses `unknown`.
+- **Default WebSocket impl is the `ws` npm package** (commit `86b32d6`; previously was `globalThis.WebSocket`). Node 22's built-in `WebSocket` doesn't surface HTTP 4xx/5xx during the WS upgrade, which made diagnosis in TLS-inspection networks impossible. `ws` exposes `on("unexpected-response", cb)` for clean error reporting. Local type declarations in `src/modes/ws.d.ts`; no `@types/ws` dep.
+- **`FEISHU_INSECURE_TLS=1`** opt-in env var (commit `86b32d6`) injects `https.Agent({ rejectUnauthorized: false })` for deployments behind corporate TLS-inspection proxies. Explicit toggle, NOT auto-detected from `NODE_TLS_REJECT_UNAUTHORIZED` (production safety).
 - **vitest uses `vi.useFakeTimers()`** with `globalThis.setTimeout`-based `wait()` helper in supervisor, NOT `node:timers/promises`. The latter isn't faked by default. See [docs/implementation-notes.html §1.5](../implementation-notes.html#15-fake-timers-用-globalsettimeout-而不是-nodetimerspromises).
 - **`Mode` cast at the dispatch boundary** — `main.ts:791` does `runtime as unknown as Parameters<typeof runFeishuChatBotMode>[0]` because `AgentMessage.content` (real pi type) is union-narrow enough that structural subtyping fails on `AgentMessageLike`. Cleaner refactor: extract `AgentSessionRuntimeLike` to a shared types file so the heavier runtime can satisfy it structurally. Not done; listed as [backlog item 4.5](../implementation-notes.html#45-p2-pibinary-路径校验).
 

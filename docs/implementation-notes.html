@@ -313,7 +313,8 @@ hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
 <ul>
   <li>没运行 <code>test.sh</code> (goal 规则)</li>
   <li>没修改根 <code>package.json</code> 的 <code>workspaces</code> 数组 (已 glob <code>packages/*</code>)</li>
-  <li>没引入新运行时依赖 (无 <code>@larksuiteoapi/node-sdk</code>, 无 <code>ws</code>, 无 <code>cross-spawn</code>)</li>
+  <li>没引入新运行时依赖 (无 <code>@larksuiteoapi/node-sdk</code>, 无 <code>cross-spawn</code>)<br>
+    <em>2026-06-16 后续:</em> <code>ws</code> 包已加入 coding-agent dependencies (见 §5.7)。原因: Node 22 内置 WebSocket 不上报 HTTP 4xx/5xx, TLS-inspection 网络下无法诊断。详见 §5.7。</li>
   <li>没写 ESLint / biome 规则 (focus 在 tsc + vitest 干净)</li>
   <li>没做 Electron / app-shell 集成 (那是 wt/hermes-shell 的活)</li>
   <li>没做 memory 系统对接</li>
@@ -321,10 +322,25 @@ hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
 </ul>
 </div>
 
+<div class="delivery">
+<strong>5.7 后续: feishu-socket 切换到 <code>ws</code> 包 (2026-06-16):</strong>
+<ul>
+  <li><strong>动机:</strong> 真飞书 e2e 测试发现 Node 22 内置 WebSocket 在 TLS-inspection 网络下表现极差 — 服务器在 WS 升级前返回 HTTP 4xx/5xx 时, globalThis.WebSocket 不上报, 永远卡在 CONNECTING 直到 TCP 超时 (6+ 秒沉默等待)。</li>
+  <li><strong>改动:</strong> default <code>WebSocketImpl</code> 从 <code>new globalThis.WebSocket(url)</code> 切到 <code>new WsCtor(url, opts)</code>。<code>ws</code> 暴露 <code>on("unexpected-response", cb)</code>, 立即报 HTTP 状态。</li>
+  <li><strong>WS endpoint:</strong> <code>/open-apis/socket/v1/connect</code> → <code>/connection/ws</code> (Feishu 2024 改的新路径)。</li>
+  <li><strong>TLS bypass opt-in:</strong> 新增 <code>FEISHU_INSECURE_TLS=1</code> 环境变量, 注入 <code>https.Agent({ rejectUnauthorized: false })</code>。显式开关, 不读全局 <code>NODE_TLS_REJECT_UNAUTHORIZED</code>。production 不应启用。</li>
+  <li><strong>类型:</strong> 新增本地 <code>src/modes/ws.d.ts</code> (~55 行), 避免拉 @types/ws 全套。</li>
+  <li><strong>onclose 归一化:</strong> <code>ws</code> 用位置参数 <code>(code, reason)</code>, globalThis/FakeWs 用 <code>{code, reason}</code> object。impl 里做归一化。</li>
+  <li><strong>测试:</strong> 35/35 pass (前 34 + 新增 1 个验证 default impl 是 <code>ws</code> 的测试)。tsc --noEmit 干净。</li>
+  <li><strong>诊断改善验证:</strong> 之前 <code>globalThis.WebSocket</code> 失败时只显示 <code>[feishu] socket state=error (websocket error)</code>。现在 <code>ws</code> + unexpected-response 报 <code>[feishu] socket state=error (unexpected HTTP 200 OK during WS upgrade)</code>, 立刻知道 endpoint 不存在。</li>
+  <li><strong>真 e2e 结论:</strong> 用 <code>ws</code> + <code>FEISHU_INSECURE_TLS=1</code> 测试了 5 个候选 endpoint, 全部返回 200 HTML 或 404 — 排除 TLS 因素, 确认飞书服务器对当前 app 没有长连接路由。详见 <code>docs/handoff/2026-06-15-wt-gateway-feishu-session.md</code> "下一步做什么" 章节。</li>
+</ul>
+</div>
+
 <hr>
 
 <p style="color: #586069; font-size: 0.9em;">
-  最后更新: 2026-06-15 · 由 <code>wt/gateway-feishu</code> 分支上的 gateway-feishu 需求实现生成。
+  最后更新: 2026-06-16 · 由 <code>wt/gateway-feishu</code> 分支上的 gateway-feishu 需求实现生成。
 </p>
 
 </body>

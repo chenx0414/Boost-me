@@ -60,17 +60,34 @@ docs/
 └── handoff/                  # session handoffs
 ```
 
-## Key Patterns
-
-- See [AGENTS.md § Code Quality](./AGENTS.md#code-quality) and `/.claude/rules/common/coding-style.md` for the authoritative list.
-- TDD: red-green-refactor per session. Run `vitest --run` from the affected package.
-
 ## Environment Variables
 
 | Var | Where | Purpose |
 |---|---|---|
 | `PI_CODING_AGENT_DIR` | coding-agent | Override `~/.pi/agent` for the current process (used by `getAgentDir` / `getFeishuConfigPath`) |
 | `FEISHU_APP_ID` / `FEISHU_APP_SECRET` | coding-agent (`--mode feishu-chat-bot`) | Feishu bot credentials. If unset, `~/.pi/agent/feishu.json` is consulted. |
+| `FEISHU_INSECURE_TLS=1` | coding-agent (`--mode feishu-chat-bot`) | **Opt-in** — when set, the WebSocket layer injects an `https.Agent` with `rejectUnauthorized:false`. Required when the deployment is behind a corporate TLS-inspection proxy that re-signs certs. **Do not** enable in production where TLS is correctly terminated. |
+
+## Key Patterns
+
+- See [AGENTS.md § Code Quality](./AGENTS.md#code-quality) and `/.claude/rules/common/coding-style.md` for the authoritative list.
+- TDD: red-green-refactor per session. Run `vitest --run` from the affected package.
+- Feishu long-connection WebSocket: the **default** impl is the `ws` npm package (not `globalThis.WebSocket`). Node 22's built-in `WebSocket` doesn't surface HTTP 4xx/5xx during the WS upgrade, which made diagnosis in TLS-inspection networks nearly impossible. The `ws` package does. To swap back, pass `WebSocketImpl` in `FeishuSocketOptions`.
+
+## Gateway (Boost-me)
+
+`packages/gateway-runner/` is an **independent** npm package. It does **not** depend on `@earendil-works/pi-coding-agent` (per spec §4.1, to avoid a cycle). The desktop shell imports the supervisor and forwards state via the `gateway:state` / `gateway:logs` IPC channels.
+
+CLI:
+
+```bash
+gateway-runner start                    # serial spawn rpc → feishu → cron
+gateway-runner stop                     # reverse SIGTERM, 5s grace, SIGKILL on stragglers
+gateway-runner restart <rpc|feishu>     # SIGTERM one slot, wait close, spawn replacement
+gateway-runner status                   # JSON snapshot of GatewayState
+```
+
+`packages/coding-agent --mode feishu-chat-bot` is a **long-lived** CLI mode (Promise<never>; SIGTERM/SIGINT are the only ways out). It owns the WebSocket lifecycle and the per-chatId session-prompt loop. See `src/modes/feishu-socket.ts` for the protocol layer (hand-rolled; does not depend on `@larksuiteoapi/node-sdk`).
 
 ## Testing Strategy
 
