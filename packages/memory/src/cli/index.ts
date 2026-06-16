@@ -139,6 +139,41 @@ async function runCommand(command: string, args: string[]): Promise<void> {
 		case "pool1-stats":
 			print({ layer: "L0", records: (await runtime.list("L0")).length });
 			return;
+		case "tdai-verify": {
+			// TdaiCoreRuntime-backed health check. The v1 20-subcommand
+			// surface above stays the source of truth; this is a smoke
+			// test for the Phase 4 TdaiCore integration.
+			const { TdaiCoreRuntime } = await import("../runtime/tdai-core-runtime.ts");
+			const { PiHostAdapter } = await import("../pi/host-adapter.ts");
+			const { FakeLLMRunnerFactory } = await import("../pi/fake-llm-runner.ts");
+			const { toTdaiConfig } = await import("../config.ts");
+			const llmFactory = new FakeLLMRunnerFactory();
+			const adapter = new PiHostAdapter({
+				dataDir: config.dataDir,
+				llmFactory,
+				logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
+			});
+			const tdaiRuntime = new TdaiCoreRuntime({
+				context: {
+					userId: config.userId,
+					sessionId: "cli-tdai",
+					sessionKey: "cli-tdai",
+					workspaceDir: process.cwd(),
+					dataDir: config.dataDir,
+				},
+				hostAdapter: adapter,
+				llmFactory,
+				config: toTdaiConfig(config),
+			});
+			await tdaiRuntime.initialize();
+			try {
+				const result = await tdaiRuntime.verify();
+				print(result);
+			} finally {
+				await tdaiRuntime.destroy();
+			}
+			return;
+		}
 		default:
 			console.error(`Unknown command: ${command}`);
 			process.exitCode = 1;
