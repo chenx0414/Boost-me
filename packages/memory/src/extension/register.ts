@@ -7,6 +7,7 @@ import { PiHostAdapter } from "../pi/host-adapter.ts";
 import { TdaiCoreRuntime } from "../runtime/tdai-core-runtime.ts";
 import type { Logger } from "../tencent/core/types.ts";
 import { type PiToolRegistry, registerMemoryTools } from "../tools/definitions.ts";
+import { registerTdaiTools } from "../tools/tdai-definitions.ts";
 import type { MemoryCaptureTurn, MemoryRecallResult, MemoryRuntime, MemoryRuntimeContext } from "../types.ts";
 
 interface BeforeAgentStartEvent {
@@ -130,6 +131,7 @@ export default function registerBoostMemory(pi: PiExtensionApi): void {
 	};
 
 	registerMemoryTools(pi, () => getRuntime());
+	registerTdaiTools(pi, () => getTdaiRuntime(pi as never));
 
 	pi.registerCommand("memory", {
 		description: "Inspect Boost-me memory status",
