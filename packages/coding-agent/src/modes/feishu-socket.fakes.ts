@@ -27,7 +27,6 @@ export function makeFakeWebSocket(): FakeWs {
 		onmessage: null,
 		onclose: null,
 		onerror: null,
-		onping: null,
 		send(data) {
 			ws.sentFrames.push(String(data));
 			try {

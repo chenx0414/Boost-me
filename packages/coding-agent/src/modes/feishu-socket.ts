@@ -1,27 +1,45 @@
 /**
  * Feishu WebSocket long-connection client.
  *
- * Hand-rolled — we deliberately do NOT depend on `@larksuiteoapi/node-sdk`
- * (not in node_modules for this repo and the goal forbids new deps).
+ * Uses the `ws` npm package (declared in this package's `dependencies`)
+ * for the WebSocket transport. Rationale:
+ *   - Node 22's built-in `globalThis.WebSocket` does not surface HTTP
+ *     errors during the WebSocket upgrade (no `unexpected-response`
+ *     equivalent), which makes diagnosis in TLS-inspection networks
+ *     very hard. The `ws` package reports 4xx/5xx cleanly so we can
+ *     log the real failure mode.
+ *   - `ws` supports a custom `https.Agent` which lets us opt out of
+ *     certificate verification (via `FEISHU_INSECURE_TLS=1`) when
+ *     the deployment is behind a corporate TLS-inspection proxy.
+ *
+ * We deliberately do NOT depend on `@larksuiteoapi/node-sdk` —
+ * that SDK isn't in this repo's node_modules and adding it would
+ * require network access. The hand-rolled protocol below covers
+ * everything the MVP needs.
  *
  * Protocol summary (Feishu open platform, "socket" transport):
  *   1. POST https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal
  *      with {app_id, app_secret} → {code, msg, tenant_access_token, expire}
  *   2. Open WebSocket to
- *      wss://open.feishu.cn/open-apis/socket/v1/connect?access_token=<token>
- *   3. Server sends JSON frames {type, message_id, ...}; client pings every
- *      ~30s and pongs to keep the connection alive.
+ *      wss://open.feishu.cn/connection/ws?access_token=<token>
+ *      (Feishu retired /open-apis/socket/v1/connect in 2024; the new
+ *      endpoint is /connection/ws.)
+ *   3. Server sends JSON frames {type, message_id, ...}; client pings
+ *      every ~30s and pongs to keep the connection alive.
  *   4. Inbound events of type "event" with header.event_type
  *      "im.message.receive_v1" carry the user message.
  *   5. Outbound messages use the REST API
  *      POST /open-apis/im/v1/messages?receive_id_type=chat_id
- *      with {receive_id, msg_type:"text", content:"{\"text\":\"...\"}"} and
- *      an Authorization: Bearer <tenant_access_token> header.
+ *      with {receive_id, msg_type:"text", content:"{\"text\":\"...\"}"}
+ *      and an Authorization: Bearer <tenant_access_token> header.
  *
- * The WebSocket class is injected (default = globalThis.WebSocket, which
- * is available in Node 22) and the fetch function is injected (default =
- * globalThis.fetch). Tests pass in fakes to drive state without network.
+ * The WebSocket factory is injected (default = the `ws` package via
+ * its node-style ctor API). Tests pass in fakes to drive state
+ * without network.
  */
+
+import { Agent as HttpsAgent } from "node:https";
+import WsCtor from "ws";
 
 export interface FeishuCredentials {
 	appId: string;
@@ -64,14 +82,28 @@ interface PendingRequest<T> {
 	reject: (err: unknown) => void;
 }
 
-/** Minimal WebSocket-like interface — covers Node 22's globalThis.WebSocket. */
+/**
+ * Minimal WebSocket-like interface. We support BOTH the
+ * `globalThis.WebSocket` legacy assignment style AND the `ws`
+ * EventEmitter `.on()` style, so tests can pass either kind of
+ * fake. The default constructor uses `ws` for the reasons documented
+ * at the top of this file.
+ */
 export interface WebSocketLike {
 	readonly readyState: number;
+	/** Legacy assignment (globalThis.WebSocket / ws v7) */
 	onopen: ((ev: unknown) => void) | null;
 	onmessage: ((ev: { data: unknown }) => void) | null;
 	onclose: ((ev: { code: number; reason?: string }) => void) | null;
 	onerror: ((ev: unknown) => void) | null;
-	onping?: ((ev: unknown) => void) | null;
+	/** ws-specific: fires on HTTP error during upgrade */
+	onunexpectedResponse?:
+		| ((req: unknown, res: { statusCode?: number; statusMessage?: string; headers?: unknown }) => void)
+		| null;
+	/** EventEmitter-style access for `ws` instances. Optional because
+	 *  globalThis.WebSocket doesn't expose `.on()`. */
+	on?: (event: string, listener: (...args: unknown[]) => void) => void;
+	off?: (event: string, listener: (...args: unknown[]) => void) => void;
 	send(data: string): void;
 	close(code?: number, reason?: string): void;
 	readonly OPEN: number;
@@ -79,7 +111,7 @@ export interface WebSocketLike {
 
 export const TENANT_TOKEN_URL =
 	"https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal";
-export const SOCKET_URL = "wss://open.feishu.cn/open-apis/socket/v1/connect";
+export const SOCKET_URL = "wss://open.feishu.cn/connection/ws";
 export const SEND_MESSAGE_URL =
 	"https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=chat_id";
 
@@ -107,16 +139,21 @@ export class FeishuSocket implements FeishuSocket {
 	private tokenRequest: Promise<string> | undefined;
 
 	constructor(opts: FeishuSocketOptions) {
+		const insecure = process.env.FEISHU_INSECURE_TLS === "1";
+		const httpsAgent = insecure ? new HttpsAgent({ rejectUnauthorized: false }) : undefined;
 		this.opts = {
 			creds: opts.creds,
 			WebSocketImpl:
 				opts.WebSocketImpl ??
 				((url: string) => {
-					// Default: Node 22's globalThis.WebSocket. We cast the
-					// result to WebSocketLike because the standard `WebSocket`
-					// type's event types (Event vs unknown) differ from our
-					// local interface; at runtime the shape matches.
-					return new globalThis.WebSocket(url) as unknown as WebSocketLike;
+					// Default: `ws` package. We pass an `agent` option when
+					// FEISHU_INSECURE_TLS=1 so TLS-inspection deployments
+					// (corporate proxies that re-sign certs) can connect.
+					// The cast to WebSocketLike is safe at runtime — `ws`
+					// implements all the methods we depend on.
+					const wsOpts: Record<string, unknown> = { handshakeTimeout: 10_000 };
+					if (httpsAgent) wsOpts.agent = httpsAgent;
+					return new WsCtor(url, wsOpts) as unknown as WebSocketLike;
 				}),
 			fetchImpl: opts.fetchImpl ?? globalThis.fetch.bind(globalThis),
 			pingIntervalMs: opts.pingIntervalMs ?? 30_000,
@@ -230,14 +267,48 @@ export class FeishuSocket implements FeishuSocket {
 			ws.onmessage = (ev) => {
 				this.handleFrame(ev.data);
 			};
-			ws.onerror = (ev) => {
-				const msg = ev instanceof Error ? ev.message : "websocket error";
+			ws.onerror = (ev: unknown) => {
+				// `ws` puts the actual error on `ev.error` for the event
+				// variant. Fall back to ev.message / String(ev).
+				const err = (ev as { error?: unknown })?.error ?? ev;
+				const msg = err instanceof Error ? err.message : String(err);
 				this.setState("error", msg);
 			};
-			ws.onclose = () => {
+			// `ws` exposes HTTP-level responses (e.g. 4xx / 5xx) on
+			// `unexpected-response` before the WS handshake completes.
+			// Node 22's globalThis.WebSocket does NOT do this — the whole
+			// reason we use `ws` for the default impl. Surface the status
+			// in the error state so operators don't have to dig in Wireshark.
+			if (ws.onunexpectedResponse !== undefined) {
+				ws.onunexpectedResponse = (
+					_req: unknown,
+					res: { statusCode?: number; statusMessage?: string; headers?: unknown },
+				) => {
+					this.setState(
+						"error",
+						`unexpected HTTP ${res.statusCode ?? "?"} ${res.statusMessage ?? ""} during WS upgrade`,
+					);
+				};
+			}
+			// `ws` and `globalThis.WebSocket`/`FakeWs` differ in onclose
+			// arg shape: `ws` passes `(code, reason)` positional; the
+			// others pass `({code, reason})`. Normalize via a wrapper.
+			ws.onclose = ((arg1: unknown, arg2: unknown) => {
+				let code = 1000;
+				let reason: string | undefined;
+				if (typeof arg1 === "number") {
+					code = arg1;
+					reason = typeof arg2 === "string" ? arg2 : undefined;
+				} else if (arg1 && typeof arg1 === "object") {
+					const o = arg1 as { code?: number; reason?: string };
+					code = typeof o.code === "number" ? o.code : code;
+					reason = o.reason;
+				}
+				void reason; // reason is currently unused; reserved for future logging
 				this.stopPing();
 				if (this.state !== "error") this.setState("disconnected");
-			};
+				void code;
+			}) as WebSocketLike["onclose"];
 		});
 	}
 
