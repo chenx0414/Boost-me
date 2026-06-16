@@ -1,5 +1,5 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { type BoostMemoryConfig, loadMemoryConfig } from "../config.ts";
 import type { MemoryRuntimeContext } from "../types.ts";
 import { getSessionId, mapSessionToMemoryKey } from "./session-mapper.ts";
@@ -74,8 +74,12 @@ export class DefaultPiHostAdapter implements PiHostAdapter {
 
 	async readSkill(ctx: PiMemoryContext, name: string): Promise<string | undefined> {
 		const agentDir = inferAgentDir(ctx) ?? join(process.env.HOME ?? "", ".pi", "agent");
+		const skillPath = assertSkillPath(agentDir, name);
+		if (!skillPath) {
+			return undefined;
+		}
 		try {
-			return await readFile(join(agentDir, "skills", name, "SKILL.md"), "utf8");
+			return await readFile(skillPath, "utf8");
 		} catch {
 			return undefined;
 		}
@@ -83,9 +87,13 @@ export class DefaultPiHostAdapter implements PiHostAdapter {
 
 	async writeSkill(ctx: PiMemoryContext, name: string, content: string): Promise<void> {
 		const agentDir = inferAgentDir(ctx) ?? join(process.env.HOME ?? "", ".pi", "agent");
-		const skillDir = join(agentDir, "skills", name);
+		const skillPath = assertSkillPath(agentDir, name);
+		if (!skillPath) {
+			throw new Error(`Refusing to write skill with invalid name: ${name}`);
+		}
+		const skillDir = dirname(skillPath);
 		await mkdir(skillDir, { recursive: true });
-		await writeFile(join(skillDir, "SKILL.md"), content, "utf8");
+		await writeFile(skillPath, content, "utf8");
 	}
 
 	async runLLM(prompt: string): Promise<string> {
@@ -99,4 +107,19 @@ function inferAgentDir(ctx: PiMemoryContext): string | undefined {
 		return undefined;
 	}
 	return dirname(dirname(sessionFile));
+}
+
+const SKILL_NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
+
+function assertSkillPath(agentDir: string, name: string): string | undefined {
+	if (!name || !SKILL_NAME_PATTERN.test(name) || name === "." || name === "..") {
+		return undefined;
+	}
+	const skillPath = resolve(agentDir, "skills", name, "SKILL.md");
+	const root = resolve(agentDir, "skills");
+	const rootWithSep = root.endsWith(sep) ? root : `${root}${sep}`;
+	if (skillPath !== root && !skillPath.startsWith(rootWithSep)) {
+		return undefined;
+	}
+	return isAbsolute(skillPath) ? skillPath : resolve(skillPath);
 }

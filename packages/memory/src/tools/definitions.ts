@@ -1,5 +1,6 @@
 import { type TSchema, Type } from "typebox";
-import type { MemoryLayer, MemoryRuntime } from "../types.ts";
+import { Value } from "typebox/value";
+import type { MemoryLayer, MemoryRuntime, MemorySearchScope } from "../types.ts";
 
 type RuntimeProvider = () => Promise<MemoryRuntime>;
 
@@ -36,7 +37,7 @@ export function registerMemoryTools(pi: PiToolRegistry, getRuntime: RuntimeProvi
 export function createMemoryTools(getRuntime: RuntimeProvider): PiToolDefinition[] {
 	return [
 		tool("memory_search", "Search Memory", "Search Boost-me L1/L2/L3 memory.", searchSchema(), async (params) => {
-			const input = params as { query: string; scope?: "knowledge" | "scenario" | "all"; limit?: number };
+			const input = params as { query: string; scope?: MemorySearchScope; limit?: number };
 			const result = await (await getRuntime()).search(input);
 			return textResult(result.text, result);
 		}),
@@ -198,7 +199,14 @@ function tool(
 		label,
 		description,
 		parameters,
-		execute: async (_toolCallId, params) => execute(params),
+		execute: async (_toolCallId, params) => {
+			if (!Value.Check(parameters, params ?? {})) {
+				const errors = Value.Errors(parameters, params ?? {});
+				const detail = errors[0]?.message ?? "invalid parameters";
+				return textResult(`Invalid parameters for ${name}: ${detail}`, { errors }, true);
+			}
+			return execute(params);
+		},
 	};
 }
 
@@ -243,7 +251,7 @@ function idSchema(): TSchema {
 }
 
 function fileSchema(): TSchema {
-	return Type.Object({ filePath: Type.String() });
+	return Type.Object({ filePath: Type.String({ minLength: 1 }) });
 }
 
 function importTextSchema(): TSchema {
@@ -252,14 +260,14 @@ function importTextSchema(): TSchema {
 
 function rememberSchema(): TSchema {
 	return Type.Object({
-		content: Type.String(),
+		content: Type.String({ minLength: 1 }),
 		tags: Type.Optional(Type.Array(Type.String())),
 	});
 }
 
 function skillSchema(): TSchema {
 	return Type.Object({
-		name: Type.String(),
+		name: Type.String({ minLength: 1 }),
 		content: Type.String(),
 	});
 }
@@ -279,7 +287,15 @@ function recentSchema(): TSchema {
 function searchSchema(): TSchema {
 	return Type.Object({
 		query: Type.String({ description: "Search query" }),
-		scope: Type.Optional(Type.Union([Type.Literal("knowledge"), Type.Literal("scenario"), Type.Literal("all")])),
+		scope: Type.Optional(
+			Type.Union([
+				Type.Literal("knowledge"),
+				Type.Literal("scenario"),
+				Type.Literal("all"),
+				Type.Literal("L1"),
+				Type.Literal("L2"),
+			]),
+		),
 		limit: Type.Optional(Type.Number({ minimum: 1, maximum: 20 })),
 	});
 }

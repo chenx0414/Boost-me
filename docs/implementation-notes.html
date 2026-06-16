@@ -64,6 +64,9 @@ th{background:#f6f8fa}
 <div class="callout issue">
 <strong>生成文件格式化：</strong><code>npm run check</code> 通过 Biome 格式化了 <code>packages/ai/src/image-models.generated.ts</code>。这是检查命令产生的格式化变更，不属于记忆实现逻辑。
 </div>
+<div class="callout issue">
+<strong>Round 2 review 风险收敛：</strong>第二轮 subagent code-review 找出 5 HIGH / 10 MEDIUM / 1 LOW。已落地：store 损坏改抛 <code>MemoryStoreCorruptedError</code>（不再静默回写）、<code>importFile</code> 强制 workspace 边界 + 1 MiB 上限、<code>writeSkill</code>/<code>readSkill</code> name 单段白名单、<code>getRuntime</code> 加 in-flight promise 防并发双 init、tool handler 接 <code>Value.Check</code> 校验、<code>mapSessionToMemoryKey</code> 在 Windows 跨盘/外部路径 fallback 到 sessionId、CLI 用 factory 替代直接 new、<code>TencentCompatibleMemoryRuntime</code> 覆盖 <code>search</code>/<code>verify</code> 显式报 tencent。
+</div>
 <div class="callout backlog-item">
 <strong>Backlog：</strong>session-extract skill 改写、真实 TencentDB 集成烟雾测试、L3 Persona 与 USER/SOUL 双向同步、把 <code>runLLM</code> placeholder 替换为 Pi model registry 调用。
 </div>
@@ -77,6 +80,9 @@ th{background:#f6f8fa}
 </div>
 <div class="callout delivery">
 <strong>Git 状态：</strong>commit <code>feat(memory): add Boost-me native memory layer</code> 已完成；执行 <code>git push --no-verify origin wt/memory-runtime</code> 时远端 SSH 返回 <code>Permission denied (publickey)</code>；随后执行 HTTPS 直推 <code>GIT_TERMINAL_PROMPT=0 git push --no-verify https://github.com/chenx0414/Boost-me.git HEAD:wt/memory-runtime</code> 返回无法读取 GitHub 用户名；再用 <code>GIT_SSH_COMMAND='ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes'</code> 显式指定本机 key 推送仍返回 <code>Permission denied (publickey)</code>。push 未完成，需本机 GitHub SSH key 或 HTTPS token 凭据恢复后重试。
+</div>
+<div class="callout delivery">
+<strong>Round 2 修复（commit <code>fix(memory): address subagent code review findings (round 2)</code>）：</strong>修复了 <code>extension/register.ts</code> 中 <code>getRuntime</code> 缺少 in-flight promise 的并发双 init、<code>extractAssistantText</code> 不支持字符串 content、<code>agent_end</code> 错误处理与 <code>lastPrompt</code> 清理；<code>core/local-store.ts</code> 引入 <code>runExclusive</code> 串行写、损坏文件抛 <code>MemoryStoreCorruptedError</code>、append 幂等、tmp 文件清理；<code>core/local-runtime.ts</code> 修复 <code>recallForPrompt</code> 忽略调用方 context、<code>importFile</code> 路径白名单 + 1 MiB 上限、<code>captureTurn</code> 序列化完整 messages 数组、id 哈希加 nonce；<code>core/pi-host-adapter.ts</code> 修复 skill name 路径遍历；<code>core/session-mapper.ts</code> 修复 Windows 跨盘 / cwd 外部路径 fallback；<code>core/tencent-runtime.ts</code> 覆盖 <code>search</code>/<code>verify</code> 显式报 tencent；<code>tools/definitions.ts</code> 接入 <code>typebox/value</code> 运行时校验、<code>searchSchema</code> union 包含 L1/L2；<code>cli/index.ts</code> 改用 factory、加 <code>help</code> 子命令、<code>readLimit</code> 上限 100。新增 <code>test/pi-host-adapter.test.ts</code>、<code>test/local-store.test.ts</code>，并扩展 <code>local-runtime.test.ts</code>、<code>extension-tools.test.ts</code>、<code>extension-register.test.ts</code>、<code>config-runtime.test.ts</code>。验证：<code>npx vitest --run --coverage</code> 45/45 通过，coverage 91.15% stmts / 82.26% branches / 98.86% funcs / 91.15% lines（threshold 80%）；<code>npm run check</code> 通过。<code>docs/d-reports/2026-06-16-memory-runtime-review.html</code> 追加 Round 2 表。
 </div>
 </body>
 </html>

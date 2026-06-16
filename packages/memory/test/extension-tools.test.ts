@@ -120,4 +120,42 @@ describe("memory tool definitions", () => {
 			content: [{ text: "L2 records: 0" }],
 		});
 	});
+
+	it("rejects memory_search calls missing the required query field", async () => {
+		const tool = createMemoryTools(async () => createFakeRuntime()).find(
+			(candidate) => candidate.name === "memory_search",
+		);
+
+		const result = await tool?.execute("call", {}, new AbortController().signal, undefined, undefined);
+
+		expect(result?.isError).toBe(true);
+		expect(result?.content[0]?.text).toMatch(/invalid parameters/i);
+	});
+
+	it("accepts L1 and L2 literal scopes in memory_search", async () => {
+		const tool = createMemoryTools(async () => createFakeRuntime()).find(
+			(candidate) => candidate.name === "memory_search",
+		);
+
+		const result = await tool?.execute(
+			"call",
+			{ query: "TencentDB", scope: "L1", limit: 1 },
+			new AbortController().signal,
+			undefined,
+			undefined,
+		);
+
+		expect(result).not.toMatchObject({ isError: true });
+		expect(result?.content[0]?.text).toContain("TencentDB");
+	});
+
+	it("rejects memory_pool1_import calls missing filePath", async () => {
+		const tool = createMemoryTools(async () => createFakeRuntime()).find(
+			(candidate) => candidate.name === "memory_pool1_import",
+		);
+
+		const result = await tool?.execute("call", {}, new AbortController().signal, undefined, undefined);
+
+		expect(result?.isError).toBe(true);
+	});
 });

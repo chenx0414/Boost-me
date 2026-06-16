@@ -1,33 +1,71 @@
 #!/usr/bin/env node
 import { loadMemoryConfig } from "../config.ts";
-import { LocalMemoryRuntime } from "../core/local-runtime.ts";
+import { DefaultMemoryRuntimeFactory } from "../core/runtime-factory.ts";
 import type { MemoryLayer } from "../types.ts";
 
 const config = loadMemoryConfig();
-const runtime = new LocalMemoryRuntime(
-	{
-		userId: config.userId,
-		sessionId: "cli",
-		sessionKey: "cli",
-		workspaceDir: process.cwd(),
-		dataDir: config.dataDir,
-	},
-	config,
-);
+const runtime = new DefaultMemoryRuntimeFactory(config).create({
+	userId: config.userId,
+	sessionId: "cli",
+	sessionKey: "cli",
+	workspaceDir: process.cwd(),
+	dataDir: config.dataDir,
+});
 
 const [command = "verify", ...args] = process.argv.slice(2);
 
 await runtime.initialize();
 try {
-	await runCommand(command, args);
+	if (command === "help" || command === "--help" || command === "-h") {
+		printUsage();
+	} else {
+		await runCommand(command, args);
+	}
 } finally {
 	await runtime.destroy();
+}
+
+function printUsage(): void {
+	console.log(
+		[
+			"boostme-memory - Boost-me native memory CLI",
+			"",
+			"Usage: boostme-memory <command> [args]",
+			"",
+			"Commands:",
+			"  init                                     Print configured data dir",
+			"  verify                                   Verify runtime health",
+			"  search <query>                           Search all layers",
+			"  remember <content>                       Store an L1 atom",
+			"  user-fact <content>                      Store an L3 persona fact",
+			"  skill-crystallize <name> <content>       Store an L2 skill",
+			"  import <filePath>                        Import a file (inside cwd) into L0",
+			"  import-text <content>                    Import raw text into L0",
+			"  recent [limit]                           List recent records (limit <= 100)",
+			"  list [L0|L1|L2|L3]                       List records (optionally filtered)",
+			"  get <id>                                 Fetch a record by id",
+			"  rm <id>                                  Remove a record by id",
+			"  pool1-import <filePath>                  Alias for import",
+			"  pool1-import-text <content>              Alias for import-text",
+			"  pool1-watch <content>                    Alias for import-text with source=watch",
+			"  pool1-list                               List L0 records",
+			"  pool2-remember <content>                 Alias for remember",
+			"  pool2-list                               List L1 records",
+			"  graph-build                              Build an L2 graph from L1 atoms",
+			"  graph-query <query>                      Search L2 graph",
+			"  graph-status                             Show L2 record count",
+			"  pool1-stats                              Show L0 record count",
+			"  persona-get                              List L3 persona records",
+			"  persona-set <content>                    Alias for user-fact",
+			"  help                                     Show this message",
+		].join("\n"),
+	);
 }
 
 async function runCommand(command: string, args: string[]): Promise<void> {
 	switch (command) {
 		case "init":
-			print({ ok: true, dataDir: config.dataDir });
+			print({ ok: true, dataDir: config.dataDir, backend: config.backend });
 			return;
 		case "verify":
 			print(await runtime.verify());
@@ -125,7 +163,10 @@ function readLimit(args: string[], index: number, fallback: number): number {
 		return fallback;
 	}
 	const parsed = Number.parseInt(value, 10);
-	return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+	if (!Number.isFinite(parsed) || parsed <= 0) {
+		return fallback;
+	}
+	return Math.min(parsed, 100);
 }
 
 function readLayer(value: string | undefined): MemoryLayer | undefined {

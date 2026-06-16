@@ -1,5 +1,6 @@
-import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { createHash, randomBytes } from "node:crypto";
+import { readFile, stat } from "node:fs/promises";
+import { isAbsolute, resolve, sep } from "node:path";
 import type { BoostMemoryConfig } from "../config.ts";
 import type {
 	MemoryCaptureResult,
@@ -16,6 +17,7 @@ import type {
 import { LocalMemoryStore } from "./local-store.ts";
 
 const LAYERS: MemoryLayer[] = ["L0", "L1", "L2", "L3"];
+const MAX_IMPORT_BYTES = 1024 * 1024;
 
 export class LocalMemoryRuntime implements MemoryRuntime {
 	private readonly store: LocalMemoryStore;
@@ -34,15 +36,19 @@ export class LocalMemoryRuntime implements MemoryRuntime {
 
 	async destroy(): Promise<void> {}
 
-	async recallForPrompt(userText: string): Promise<MemoryRecallResult> {
+	async recallForPrompt(userText: string, context?: MemoryRuntimeContext): Promise<MemoryRecallResult> {
 		const result = await this.search({ query: userText, scope: "all", limit: this.config.recallLimit });
 		if (result.results.length === 0) {
 			return {};
 		}
 
+		const activeContext = context ?? this.context;
 		const lines = result.results.map((record) => `- [${record.layer}] ${record.content}`);
+		const sessionKey = activeContext?.sessionKey ?? "";
+		const sessionTag = sessionKey ? `session=${sessionKey}` : "";
+		const header = sessionTag ? `<!-- ${sessionTag} -->` : "";
 		const prependContext = truncateContext(
-			["<boostme_memory>", ...lines, "</boostme_memory>"].join("\n"),
+			["<boostme_memory>", header, ...lines, "</boostme_memory>"].filter(Boolean).join("\n"),
 			this.config,
 		);
 		return {
@@ -52,7 +58,9 @@ export class LocalMemoryRuntime implements MemoryRuntime {
 	}
 
 	async captureTurn(turn: MemoryCaptureTurn): Promise<MemoryCaptureResult> {
-		const content = [`User: ${turn.userText}`, `Assistant: ${turn.assistantText}`].join("\n");
+		const summary = [`User: ${turn.userText}`, `Assistant: ${turn.assistantText}`].join("\n");
+		const transcript = serializeMessages(turn.messages);
+		const content = transcript ? `${summary}\n\n<transcript>\n${transcript}\n</transcript>` : summary;
 		await this.createRecord("L0", content, [], turn.sessionKey, {
 			sessionId: turn.sessionId ?? "",
 			source: "pi-agent-turn",
@@ -65,7 +73,7 @@ export class LocalMemoryRuntime implements MemoryRuntime {
 	}
 
 	async search(params: MemorySearchParams): Promise<MemorySearchResult> {
-		const query = params.query.trim().toLowerCase();
+		const query = (params.query ?? "").trim().toLowerCase();
 		const layers = scopeToLayers(params.scope);
 		const records = (await this.store.all())
 			.filter((record) => layers.includes(record.layer))
@@ -99,10 +107,18 @@ export class LocalMemoryRuntime implements MemoryRuntime {
 	}
 
 	async importFile(filePath: string): Promise<MemoryRecord> {
-		const content = await readFile(filePath, "utf8");
+		const safePath = assertPathInsideWorkspace(filePath, this.context.workspaceDir);
+		const info = await stat(safePath);
+		if (!info.isFile()) {
+			throw new Error(`Not a regular file: ${safePath}`);
+		}
+		if (info.size > MAX_IMPORT_BYTES) {
+			throw new Error(`File too large to import (${info.size} bytes > ${MAX_IMPORT_BYTES} bytes): ${safePath}`);
+		}
+		const content = await readFile(safePath, "utf8");
 		return this.createRecord("L0", content, [], this.context.sessionKey, {
 			source: "memory_pool1_import",
-			filePath,
+			filePath: safePath,
 		});
 	}
 
@@ -221,8 +237,67 @@ function truncateContext(text: string, config: BoostMemoryConfig): string {
 }
 
 function buildMemoryId(layer: MemoryLayer, content: string, createdAt: number): string {
-	const digest = createHash("sha256").update(`${layer}\0${content}\0${createdAt}`).digest("hex").slice(0, 12);
+	const nonce = randomBytes(4).toString("hex");
+	const digest = createHash("sha256")
+		.update(`${layer}\0${content}\0${createdAt}\0${nonce}`)
+		.digest("hex")
+		.slice(0, 12);
 	return `${layer.toLowerCase()}_${digest}`;
+}
+
+function assertPathInsideWorkspace(filePath: string, workspaceDir: string): string {
+	if (!filePath || typeof filePath !== "string") {
+		throw new Error("importFile requires a non-empty file path");
+	}
+	const resolved = isAbsolute(filePath) ? resolve(filePath) : resolve(workspaceDir, filePath);
+	const root = resolve(workspaceDir);
+	const rootWithSep = root.endsWith(sep) ? root : `${root}${sep}`;
+	if (resolved !== root && !resolved.startsWith(rootWithSep)) {
+		throw new Error(
+			`Refusing to import file outside workspace: ${filePath} (resolved to ${resolved}, workspace=${root})`,
+		);
+	}
+	return resolved;
+}
+
+function serializeMessages(messages: unknown[]): string {
+	if (!Array.isArray(messages) || messages.length === 0) {
+		return "";
+	}
+	return messages
+		.map((message, index) => {
+			if (typeof message !== "object" || message === null) {
+				return `[${index}] <invalid>`;
+			}
+			const role = (message as { role?: unknown }).role ?? "unknown";
+			const content = extractMessageText((message as { content?: unknown }).content);
+			return `[${index}] ${String(role)}: ${truncate(content, 400)}`;
+		})
+		.join("\n");
+}
+
+function extractMessageText(content: unknown): string {
+	if (typeof content === "string") {
+		return content;
+	}
+	if (!Array.isArray(content)) {
+		return "";
+	}
+	return content
+		.filter((part) => typeof part === "object" && part !== null)
+		.map((part) => {
+			const obj = part as { type?: unknown; text?: unknown };
+			if (obj.type === "text" && typeof obj.text === "string") {
+				return obj.text;
+			}
+			return "";
+		})
+		.filter(Boolean)
+		.join("\n");
+}
+
+function truncate(text: string, maxChars: number): string {
+	return text.length > maxChars ? `${text.slice(0, maxChars)}…` : text;
 }
 
 async function countLayers(store: LocalMemoryStore): Promise<Record<MemoryLayer, number>> {

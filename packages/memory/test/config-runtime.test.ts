@@ -92,6 +92,21 @@ describe("memory config and runtime helpers", () => {
 		expect(mapSessionToMemoryKey(manager, dataDir)).toMatch(/^pi_[a-f0-9]{16}$/);
 	});
 
+	it("falls back to session id when session file lives outside cwd", () => {
+		const outsideCwd = join(dataDir, "..", "external-session.jsonl");
+		const manager = {
+			getSessionFile: () => outsideCwd,
+			getSessionId: () => "stable-fallback",
+		} satisfies MemorySessionSource;
+
+		const idOnlyManager = {
+			getSessionFile: () => undefined,
+			getSessionId: () => "stable-fallback",
+		} satisfies MemorySessionSource;
+
+		expect(mapSessionToMemoryKey(manager, dataDir)).toBe(mapSessionToMemoryKey(idOnlyManager, dataDir));
+	});
+
 	it("creates the Tencent-compatible runtime when configured", () => {
 		const config = loadMemoryConfig({
 			BOOSTME_MEMORY_BACKEND: "tencent",
@@ -108,12 +123,12 @@ describe("memory config and runtime helpers", () => {
 		expect(runtime.constructor.name).toBe("TencentCompatibleMemoryRuntime");
 	});
 
-	it("recovers from invalid store JSON and deletes store files", async () => {
+	it("reports corrupted store files instead of silently dropping records", async () => {
 		const store = new LocalMemoryStore(dataDir);
 		await store.initialize();
 		await writeFile(join(dataDir, "memory-records.json"), "{", "utf8");
 
-		await expect(store.all()).resolves.toEqual([]);
+		await expect(store.all()).rejects.toMatchObject({ name: "MemoryStoreCorruptedError" });
 		await store.deleteStore();
 		await expect(store.all()).resolves.toEqual([]);
 	});
