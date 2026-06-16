@@ -2,117 +2,83 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { PiMemoryContext } from "../src/core/pi-host-adapter.ts";
-import { DefaultPiHostAdapter } from "../src/core/pi-host-adapter.ts";
+import { FakeLLMRunnerFactory } from "../src/pi/fake-llm-runner.ts";
+import { PiHostAdapter } from "../src/pi/host-adapter.ts";
+import type { Logger } from "../src/tencent/core/types.ts";
 
-let dataDir = "";
-let adapter: DefaultPiHostAdapter;
-let previousMemoryDir: string | undefined;
-
-beforeEach(async () => {
-	dataDir = await mkdtemp(join(tmpdir(), "pi-memory-host-"));
-	previousMemoryDir = process.env.BOOSTME_MEMORY_DIR;
-	process.env.BOOSTME_MEMORY_DIR = dataDir;
-	adapter = new DefaultPiHostAdapter({ ...process.env, BOOSTME_MEMORY_DIR: dataDir });
-});
-
-afterEach(async () => {
-	if (previousMemoryDir === undefined) {
-		delete process.env.BOOSTME_MEMORY_DIR;
-	} else {
-		process.env.BOOSTME_MEMORY_DIR = previousMemoryDir;
-	}
-	await rm(dataDir, { recursive: true, force: true });
-});
-
-function makeContext(): PiMemoryContext {
+function makeLogger(): Logger {
 	return {
-		cwd: dataDir,
-		sessionManager: {
-			getSessionFile: () => join(dataDir, "agent", "sessions", "session.jsonl"),
-			getSessionId: () => "session-id",
-		},
+		debug: () => {},
+		info: () => {},
+		warn: () => {},
+		error: () => {},
 	};
 }
 
-describe("DefaultPiHostAdapter skill operations", () => {
-	it("writes and reads back a valid skill name", async () => {
-		const ctx = makeContext();
-		await adapter.writeSkill(ctx, "weather", "# Weather\n\nForecast notes");
+describe("PiHostAdapter (TdaiCore.HostAdapter impl)", () => {
+	let dataDir: string;
+	let skillDir: string;
 
-		const read = await adapter.readSkill(ctx, "weather");
-		expect(read).toBe("# Weather\n\nForecast notes");
+	beforeEach(async () => {
+		dataDir = await mkdtemp(join(tmpdir(), "pi-host-adapter-"));
+		skillDir = join(dataDir, "skills");
 	});
 
-	it("rejects skill names containing path separators", async () => {
-		const ctx = makeContext();
-		await expect(adapter.writeSkill(ctx, "../etc/passwd", "pwn")).rejects.toThrow(/invalid name/i);
-		expect(await adapter.readSkill(ctx, "../etc/passwd")).toBeUndefined();
+	afterEach(async () => {
+		await rm(dataDir, { recursive: true, force: true });
 	});
 
-	it("rejects skill names containing nested segments", async () => {
-		const ctx = makeContext();
-		await expect(adapter.writeSkill(ctx, "skills/foo", "pwn")).rejects.toThrow(/invalid name/i);
+	it("hostType is 'standalone' (Pi uses the standalone branch of TdaiCore.HostAdapter union)", () => {
+		const adapter = new PiHostAdapter({ dataDir, llmFactory: new FakeLLMRunnerFactory(), logger: makeLogger() });
+		expect(adapter.hostType).toBe("standalone");
 	});
 
-	it("rejects empty or whitespace-only skill names", async () => {
-		const ctx = makeContext();
-		await expect(adapter.writeSkill(ctx, "", "x")).rejects.toThrow(/invalid name/i);
-		await expect(adapter.writeSkill(ctx, " ", "x")).rejects.toThrow(/invalid name/i);
+	it("getRuntimeContext returns RuntimeContext with dataDir, workspaceDir, platform='pi'", () => {
+		const adapter = new PiHostAdapter({ dataDir, llmFactory: new FakeLLMRunnerFactory(), logger: makeLogger() });
+		const ctx = adapter.getRuntimeContext();
+		expect(ctx.dataDir).toBe(dataDir);
+		expect(ctx.workspaceDir).toBe(dataDir);
+		expect(ctx.platform).toBe("pi");
 	});
 
-	it("readSkill returns undefined for missing skills", async () => {
-		const ctx = makeContext();
-		expect(await adapter.readSkill(ctx, "missing-skill")).toBeUndefined();
-	});
-});
-
-describe("DefaultPiHostAdapter runtime context", () => {
-	it("builds a runtime context from the Pi memory context", () => {
-		const ctx = makeContext();
-		const runtimeCtx = adapter.getRuntimeContext(ctx);
-
-		expect(runtimeCtx.sessionId).toBe("session-id");
-		expect(runtimeCtx.workspaceDir).toBe(dataDir);
-		expect(runtimeCtx.dataDir).toBe(dataDir);
+	it("getLogger returns a Logger with all 4 levels callable", () => {
+		const adapter = new PiHostAdapter({ dataDir, llmFactory: new FakeLLMRunnerFactory(), logger: makeLogger() });
+		const logger = adapter.getLogger();
+		expect(typeof logger.debug).toBe("function");
+		expect(typeof logger.info).toBe("function");
+		expect(typeof logger.warn).toBe("function");
+		expect(typeof logger.error).toBe("function");
 	});
 
-	it("falls back to ~/.pi/agent when session file is missing", async () => {
-		const adapterWithFallback = new DefaultPiHostAdapter({
-			...process.env,
-			BOOSTME_MEMORY_DIR: dataDir,
-			HOME: dataDir,
-		});
-		const ctx: PiMemoryContext = {
-			cwd: dataDir,
-			sessionManager: {
-				getSessionFile: () => undefined,
-				getSessionId: () => "session-id-no-file",
-			},
-		};
-		const userContext = await adapterWithFallback.readUserContext(ctx);
-		expect(userContext).toBe("");
+	it("getLLMRunnerFactory returns the injected factory (identity)", () => {
+		const factory = new FakeLLMRunnerFactory();
+		const adapter = new PiHostAdapter({ dataDir, llmFactory: factory, logger: makeLogger() });
+		expect(adapter.getLLMRunnerFactory()).toBe(factory);
 	});
 
-	it("reads USER.md and SOUL.md from the inferred agentDir", async () => {
-		const agentDir = join(dataDir, "agent");
-		await mkdir(agentDir, { recursive: true });
-		await writeFile(join(agentDir, "USER.md"), "user info", "utf8");
-		await writeFile(join(agentDir, "SOUL.md"), "soul info", "utf8");
-
-		const ctx = makeContext();
-		const userContext = await adapter.readUserContext(ctx);
-		expect(userContext).toContain("user info");
-		expect(userContext).toContain("soul info");
+	it("readSkill returns undefined for invalid name (path traversal protection)", async () => {
+		const adapter = new PiHostAdapter({ dataDir, llmFactory: new FakeLLMRunnerFactory(), logger: makeLogger() });
+		const result = await adapter.readSkill("../etc/passwd");
+		expect(result).toBeUndefined();
 	});
 
-	it("returns the current time and timezone", () => {
-		const now = adapter.getCurrentTime();
-		expect(now).toBeInstanceOf(Date);
-		expect(typeof adapter.getTimeZone()).toBe("string");
+	it("readSkill returns file content for valid name", async () => {
+		await mkdir(skillDir, { recursive: true });
+		await writeFile(join(skillDir, "my-skill.md"), "# my skill", "utf8");
+		const adapter = new PiHostAdapter({ dataDir, llmFactory: new FakeLLMRunnerFactory(), logger: makeLogger() });
+		const result = await adapter.readSkill("my-skill");
+		expect(result).toBe("# my skill");
 	});
 
-	it("runLLM is a placeholder that returns the prompt", async () => {
-		expect(await adapter.runLLM("hello")).toBe("hello");
+	it("writeSkill creates the skill file", async () => {
+		const adapter = new PiHostAdapter({ dataDir, llmFactory: new FakeLLMRunnerFactory(), logger: makeLogger() });
+		await adapter.writeSkill("new-skill", "# new");
+		const content = await adapter.readSkill("new-skill");
+		expect(content).toBe("# new");
+	});
+
+	it("writeSkill refuses invalid name (path traversal)", async () => {
+		const adapter = new PiHostAdapter({ dataDir, llmFactory: new FakeLLMRunnerFactory(), logger: makeLogger() });
+		await expect(adapter.writeSkill("../bad", "x")).rejects.toThrow(/invalid|escape|refusing/i);
 	});
 });
