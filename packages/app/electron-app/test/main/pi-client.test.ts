@@ -60,6 +60,70 @@ function setupFake() {
 	return currentFake;
 }
 
+/** Spin until the fake's stdin contains a JSONL line of the given type. */
+async function waitForRpc(fake: ReturnType<typeof makeFakeChild>, command: string): Promise<void> {
+	for (let i = 0; i < 50; i++) {
+		if (fake.stdinLines.some((l) => l.includes(`"type":"${command}"`))) return;
+		await new Promise((r) => setTimeout(r, 5));
+	}
+	throw new Error(`Timed out waiting for ${command} RPC`);
+}
+
+/** Ack the most recent pending RPC of the given type with the provided data. */
+function ackPendingRpc(
+	fake: ReturnType<typeof makeFakeChild>,
+	command: string,
+	data: Record<string, unknown>,
+): void {
+	const lines = fake.stdinLines.filter((l) => l.includes(`"type":"${command}"`));
+	const last = lines[lines.length - 1];
+	if (!last) throw new Error(`No pending ${command} RPC to ack`);
+	const cmd = JSON.parse(last);
+	fake.pushStdout(
+		JSON.stringify({
+			id: cmd.id,
+			type: "response",
+			command,
+			success: true,
+			data,
+		}),
+	);
+}
+
+/**
+ * After-fix createSession awaits new_session + get_state. This helper
+ * drives the fake to ack both with a fresh Pi sessionId, so tests that
+ * just want to set up a session (and don't care about the RPC shape)
+ * can keep using a one-liner.
+ */
+async function ackCreateSession(fake: ReturnType<typeof makeFakeChild>, piId?: string): Promise<string> {
+	const id = piId ?? `019ece42-${Math.random().toString(16).slice(2, 14)}-${Math.random().toString(16).slice(2, 18)}`;
+	await waitForRpc(fake, "new_session");
+	ackPendingRpc(fake, "new_session", { cancelled: false });
+	await waitForRpc(fake, "get_state");
+	ackPendingRpc(fake, "get_state", {
+		sessionId: id,
+		sessionFile: `/tmp/${id}.jsonl`,
+	});
+	return id;
+}
+
+/** createSession + ack. Use in tests that don't care about the RPC shape. */
+async function create(
+	fake: ReturnType<typeof makeFakeChild>,
+	client: PiRpcClient,
+	name?: string,
+): Promise<{ id: string; name: string }> {
+	// Clear the captured stdin so the next waitForRpc only matches the
+	// RPCs this createSession writes (the fake's Writable keeps the full
+	// history, but ackCreateSession's waitForRpc would otherwise short-
+	// circuit on a previously-acked get_state line).
+	fake.stdinLines.length = 0;
+	const p = client.createSession(name);
+	await ackCreateSession(fake);
+	return p;
+}
+
 beforeEach(() => {
 	vi.clearAllMocks();
 	currentFake = null;
@@ -67,16 +131,32 @@ beforeEach(() => {
 
 describe("PiRpcClient", () => {
 	it("createSession stores metadata and returns a SessionInfo", async () => {
+		const fake = setupFake();
 		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
-		const info = await client.createSession("My chat");
+		const infoPromise = client.createSession("My chat");
+		await waitForRpc(fake, "new_session");
+		ackPendingRpc(fake, "new_session", { cancelled: false });
+		await waitForRpc(fake, "get_state");
+		ackPendingRpc(fake, "get_state", {
+			sessionId: "019ece42-b431-7cf6-adc2-32ef658cf4a5",
+			sessionFile: "/tmp/019ece42-b431-7cf6-adc2-32ef658cf4a5.jsonl",
+		});
+		const info = await infoPromise;
 		expect(info.name).toBe("My chat");
-		expect(info.id).toMatch(/^[0-9a-f]{8}$/);
+		expect(info.id).toBe("019ece42-b431-7cf6-adc2-32ef658cf4a5");
 	});
 
 	it("createSession falls back to 'New chat' for empty names", async () => {
+		const fake = setupFake();
 		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
-		expect((await client.createSession("")).name).toBe("New chat");
-		expect((await client.createSession("   ")).name).toBe("New chat");
+		async function create(name: string): Promise<{ name: string }> {
+			fake.stdinLines.length = 0;
+			const p = client.createSession(name);
+			await ackCreateSession(fake);
+			return p;
+		}
+		expect((await create("")).name).toBe("New chat");
+		expect((await create("   ")).name).toBe("New chat");
 	});
 
 	it("renameSession throws on unknown id", async () => {
@@ -85,20 +165,36 @@ describe("PiRpcClient", () => {
 	});
 
 	it("renameSession rejects empty name", async () => {
+		const fake = setupFake();
 		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
-		const info = await client.createSession("a");
+		const createPromise = client.createSession("a");
+		await waitForRpc(fake, "new_session");
+		ackPendingRpc(fake, "new_session", { cancelled: false });
+		await waitForRpc(fake, "get_state");
+		ackPendingRpc(fake, "get_state", {
+			sessionId: "019ece42-b431-7cf6-adc2-32ef658cf4a5",
+			sessionFile: "/tmp/x.jsonl",
+		});
+		const info = await createPromise;
 		await expect(client.renameSession(info.id, "  ")).rejects.toThrow();
 	});
 
 	it("renameSession updates the metadata", async () => {
 		const fake = setupFake();
 		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
-		const info = await client.createSession("a");
+		const info = await create(fake, client, "a");
 		await client.renameSession(info.id, "renamed");
 		// listSessions calls `get_state`; respond so it doesn't hang.
 		const listPromise = client.listSessions();
-		await new Promise((r) => setTimeout(r, 0));
-		const stateCmd = fake.stdinLines.find((l) => l.includes('"type":"get_state"'));
+		// Wait until a fresh get_state (the one from listSessions) lands.
+		// Use the *last* get_state line — earlier creates have already
+		// been acked.
+		for (let i = 0; i < 50; i++) {
+			if (fake.stdinLines.filter((l) => l.includes('"type":"get_state"')).length >= 2) break;
+			await new Promise((r) => setTimeout(r, 5));
+		}
+		const stateLines = fake.stdinLines.filter((l) => l.includes('"type":"get_state"'));
+		const stateCmd = stateLines[stateLines.length - 1];
 		expect(stateCmd).toBeDefined();
 		fake.pushStdout(JSON.stringify({ id: JSON.parse(stateCmd!).id, type: "response", command: "get_state", success: true, data: {} }));
 		const list = await listPromise;
@@ -106,10 +202,10 @@ describe("PiRpcClient", () => {
 	});
 
 	it("deleteSession removes metadata; the next operation has a fresh active", async () => {
-		setupFake();
+		const fake = setupFake();
 		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
-		const a = await client.createSession("a");
-		const b = await client.createSession("b");
+		const a = await create(fake, client, "a");
+		const b = await create(fake, client, "b");
 		expect(client.getStatus().sessionId).toBe(b.id);
 		await client.deleteSession(a.id);
 		await expect(client.renameSession(a.id, "x")).rejects.toThrow();
@@ -118,10 +214,18 @@ describe("PiRpcClient", () => {
 	});
 
 	it("deleteSession on the active creates a fallback", async () => {
-		setupFake();
+		const fake = setupFake();
 		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
-		const only = await client.createSession("only");
-		await client.deleteSession(only.id);
+		const only = await create(fake, client, "only");
+		// deleteSession triggers a fallback createSession, which after
+		// the fix awaits new_session + get_state. Ack those.
+		fake.stdinLines.length = 0;
+		const dp = client.deleteSession(only.id);
+		// Poll until the createSession fallback has had a chance to
+		// register both RPCs and resolve them — the inner awaits cause
+		// several microtask turns, so a small settled wait is needed.
+		await ackCreateSession(fake);
+		await dp;
 		const after = client.getStatus().sessionId;
 		expect(after).not.toBeNull();
 		expect(after).not.toBe(only.id);
@@ -148,9 +252,8 @@ describe("PiRpcClient", () => {
 	it("first prompt spawns the CLI and writes a JSONL command on stdin", async () => {
 		const fake = setupFake();
 		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
-		const info = await client.createSession("a");
-		// createSession also fires (and forgets) a `new_session` RPC, so we
-		// expect at least one prompt line after it on stdin.
+		const info = await create(fake, client, "a");
+		// createSession awaits new_session + get_state. Now prompt.
 		const pending = client.prompt(info.id, "hello");
 		// Yield to ensure the spawn + write happens.
 		await new Promise((r) => setTimeout(r, 0));
@@ -167,7 +270,7 @@ describe("PiRpcClient", () => {
 	it("emits a fresh assistant messageId per turn so reducer bubbles don't merge", async () => {
 		const fake = setupFake();
 		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
-		await client.createSession("a");
+		await create(fake, client, "a");
 		const received: Array<{ messageId: string; delta?: string; finalContent?: string; isStreaming: boolean }> = [];
 		client.onUpdate((e) => received.push(e));
 		await new Promise((r) => setTimeout(r, 0));
@@ -241,7 +344,7 @@ describe("PiRpcClient", () => {
 	it("records user messages in history before sending the prompt", async () => {
 		const fake = setupFake();
 		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
-		const info = await client.createSession("a");
+		const info = await create(fake, client, "a");
 		const pending = client.prompt(info.id, "hi");
 		await new Promise((r) => setTimeout(r, 0));
 		// History should already have the user message before the RPC
@@ -260,7 +363,7 @@ describe("PiRpcClient", () => {
 	it("rejects a prompt when the underlying RPC returns an error envelope", async () => {
 		const fake = setupFake();
 		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
-		const info = await client.createSession("a");
+		const info = await create(fake, client, "a");
 		const pending = client.prompt(info.id, "x").catch((e: Error) => e);
 		await new Promise((r) => setTimeout(r, 0));
 		const promptLine = fake.stdinLines.find((l) => l.includes('"type":"prompt"'));
@@ -275,11 +378,9 @@ describe("PiRpcClient", () => {
 	it("forwards message_update.text_delta to observers as a delta event", async () => {
 		const fake = setupFake();
 		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
-		const info = await client.createSession("a");
+		const info = await create(fake, client, "a");
 		const received: Array<{ delta?: string; isStreaming?: boolean }> = [];
 		client.onUpdate((e) => received.push(e));
-		// createSession fire-and-forgets a `new_session`; allow microtasks
-		// to flush before injecting the event.
 		await new Promise((r) => setTimeout(r, 0));
 		fake.pushStdout(
 			JSON.stringify({
@@ -294,7 +395,7 @@ describe("PiRpcClient", () => {
 	it("emits a final content on message_end for assistant messages", async () => {
 		const fake = setupFake();
 		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
-		await client.createSession("a");
+		await create(fake, client, "a");
 		const received: Array<{ finalContent?: string; isStreaming?: boolean }> = [];
 		client.onUpdate((e) => received.push(e));
 		await new Promise((r) => setTimeout(r, 0));
@@ -311,7 +412,7 @@ describe("PiRpcClient", () => {
 	it("rejects in-flight requests when the child process exits", async () => {
 		const fake = setupFake();
 		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
-		const info = await client.createSession("a");
+		const info = await create(fake, client, "a");
 		const pending = client.prompt(info.id, "x").catch((e: Error) => e);
 		await new Promise((r) => setTimeout(r, 0));
 		fake.exit(1);
@@ -320,63 +421,54 @@ describe("PiRpcClient", () => {
 		expect((result as Error).message).toMatch(/exited unexpectedly/);
 	});
 
-	it("listSessions promotes Pi's canonical sessionId into metadata", async () => {
+	it("listSessions reconciles: when a legacy local-id is the active session, listSessions migrates it to Pi's sessionId", async () => {
+		// Simulate the pre-fix state: metadata has a local 8-hex entry that
+		// became the activeId. After the fix, listSessions must migrate
+		// that entry to Pi's canonical id, so the list does not contain
+		// both the legacy id and the new Pi id.
 		const fake = setupFake();
 		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
-		// Create a session locally; the local id is 8 hex chars.
-		const local = await client.createSession("My chat");
-		expect(local.id).toMatch(/^[0-9a-f]{8}$/);
-		expect(client.getStatus().sessionId).toBe(local.id);
-		// listSessions triggers a get_state RPC. Pi returns its own
-		// sessionId (a UUID in this hypothetical).
-		const listPromise = client.listSessions();
-		await new Promise((r) => setTimeout(r, 0));
-		const stateLine = fake.stdinLines.find((l) => l.includes('"type":"get_state"'));
-		expect(stateLine).toBeDefined();
-		const stateCmd = JSON.parse(stateLine!.trim());
+		// Reach into the client and plant a legacy local-id entry.
+		// Type-erased access avoids widening the public surface.
+		const internal = (client as unknown as {
+			metadata: Map<string, { id: string; name: string; cwd: string; createdAt: number; modifiedAt: number }>;
+			activeId: string | null;
+		});
+		internal.metadata = new Map();
+		internal.activeId = "abcd1234";
+		internal.metadata.set("abcd1234", {
+			id: "abcd1234",
+			name: "My chat",
+			cwd: "/test",
+			createdAt: 1,
+			modifiedAt: 1,
+		});
+		// Pi now reports a different sessionId.
 		const piId = "019ece42-b431-7cf6-adc2-32ef658cf4a5";
-		fake.pushStdout(
-			JSON.stringify({
-				id: stateCmd.id,
-				type: "response",
-				command: "get_state",
-				success: true,
-				data: { sessionId: piId, sessionFile: `/tmp/${piId}.jsonl` },
-			}),
-		);
+		const listPromise = client.listSessions();
+		await waitForRpc(fake, "get_state");
+		ackPendingRpc(fake, "get_state", { sessionId: piId, sessionFile: `/tmp/${piId}.jsonl` });
 		const list = await listPromise;
-		// Pi's sessionId should be in the result and become the new active id.
-		expect(list.find((s) => s.id === piId)).toBeDefined();
+		// Exactly one entry, keyed by Pi's id, with the legacy name.
+		expect(list).toHaveLength(1);
+		expect(list[0]?.id).toBe(piId);
+		expect(list[0]?.name).toBe("My chat");
+		// The legacy local id is gone from metadata.
+		expect(internal.metadata.has("abcd1234")).toBe(false);
 		expect(client.getStatus().sessionId).toBe(piId);
-		// The local session was renamed to use Pi's id (so its name is
-		// preserved as the human-readable title).
-		const piEntry = list.find((s) => s.id === piId);
-		expect(piEntry?.name).toBe("My chat");
 	});
 
 	it("openSession works for a session id discovered via get_state", async () => {
 		const fake = setupFake();
 		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
-		await client.createSession("My chat");
+		await create(fake, client, "My chat");
 		// First listSessions to discover Pi's sessionId.
-		const listPromise = client.listSessions();
-		await new Promise((r) => setTimeout(r, 0));
-		const stateLine = fake.stdinLines.find((l) => l.includes('"type":"get_state"'));
-		const stateCmd = JSON.parse(stateLine!.trim());
 		const piId = "019ece42-b431-7cf6-adc2-32ef658cf4a5";
-		fake.pushStdout(
-			JSON.stringify({
-				id: stateCmd.id,
-				type: "response",
-				command: "get_state",
-				success: true,
-				data: { sessionId: piId, sessionFile: `/tmp/${piId}.jsonl` },
-			}),
-		);
+		const listPromise = client.listSessions();
+		await waitForRpc(fake, "get_state");
+		ackPendingRpc(fake, "get_state", { sessionId: piId, sessionFile: `/tmp/${piId}.jsonl` });
 		await listPromise;
-		// Now open the Pi session by its id — this used to throw
-		// "Session not found: 019ece42-..." because the id wasn't in
-		// metadata.
+		// Now open the Pi session by its id — should be present in metadata.
 		await expect(client.openSession(piId)).resolves.toMatchObject({ id: piId });
 	});
 
@@ -385,8 +477,8 @@ describe("PiRpcClient", () => {
 		// could otherwise land in the new session under a stale id.
 		const fake = setupFake();
 		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
-		const a = await client.createSession("A");
-		const b = await client.createSession("B");
+		const a = await create(fake, client, "A");
+		const b = await create(fake, client, "B");
 		const received: Array<{ messageId: string; sessionId: string }> = [];
 		client.onUpdate((e) => received.push({ messageId: e.messageId, sessionId: e.sessionId }));
 		await new Promise((r) => setTimeout(r, 0));
@@ -427,7 +519,7 @@ describe("PiRpcClient", () => {
 		// survive across multiple streaming events for the same message.
 		const fake = setupFake();
 		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
-		await client.createSession("a");
+		await create(fake, client, "a");
 		const received: Array<{ messageId: string }> = [];
 		client.onUpdate((e) => received.push({ messageId: e.messageId }));
 		await new Promise((r) => setTimeout(r, 0));
@@ -454,5 +546,105 @@ describe("PiRpcClient", () => {
 		await new Promise((r) => setTimeout(r, 0));
 		// All three events (delta + finalContent) should carry Pi's id.
 		expect(received.map((e) => e.messageId)).toEqual([piMessageId, piMessageId]);
+	});
+
+	// ------------------------------------------------------------------
+	// Regression: + New must not add 2 sessions.
+	//
+	// Before the fix, createSession minted a local 8-hex id, fire-and-forgot
+	// a `new_session` RPC, and returned immediately. The follow-up
+	// listSessions saw Pi's new UUID in get_state and *promoted* it into
+	// metadata as a separate entry, leaving the local 8-hex id behind. Each
+	// click of + New therefore appended 2 sessions: the local id and the
+	// Pi-issued id.
+	//
+	// After the fix, createSession waits for Pi's new_session to complete,
+	// learns Pi's sessionId, and uses that as the *only* entry. The promote
+	// path in listSessions must also drop any prior local-id entry that
+	// refers to the same Pi session, so legacy ghosts (from pre-fix runs)
+	// are also cleaned up on the next list call.
+	// ------------------------------------------------------------------
+
+	it("createSession returns the Pi-issued sessionId, not a local 8-hex id", async () => {
+		const fake = setupFake();
+		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
+		const piId = "019ece42-b431-7cf6-adc2-32ef658cf4a5";
+		// createSession now awaits new_session + get_state, so the fake
+		// must answer both before the promise resolves.
+		const infoPromise = client.createSession("My chat");
+		await ackCreateSession(fake, piId);
+		const info = await infoPromise;
+		// The returned id should be Pi's, not the local 8-hex placeholder.
+		expect(info.id).toBe(piId);
+		expect(info.id).not.toMatch(/^[0-9a-f]{8}$/);
+		// And it should be the active session.
+		expect(client.getStatus().sessionId).toBe(piId);
+	});
+
+	it("listSessions after createSession returns exactly 1 entry, not 2", async () => {
+		const fake = setupFake();
+		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
+		const piId = "019ece42-b431-7cf6-adc2-32ef658cf4a5";
+		const createPromise = client.createSession("My chat");
+		await ackCreateSession(fake, piId);
+		await createPromise;
+		// Now listSessions. The fix means there should be no second
+		// promote-style entry: just the one Pi-issued session.
+		const listPromise = client.listSessions();
+		await waitForRpc(fake, "get_state");
+		ackPendingRpc(fake, "get_state", { sessionId: piId, sessionFile: `/tmp/${piId}.jsonl` });
+		const list = await listPromise;
+		expect(list).toHaveLength(1);
+		expect(list[0]?.id).toBe(piId);
+	});
+
+	it("clicking + New N times adds exactly N sessions, not 2N", async () => {
+		const fake = setupFake();
+		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
+		// Initial bootstrap: App.tsx triggers one listSessions on mount.
+		// Use a unique initial piId so subsequent clicks don't overwrite it.
+		const initialPiId = "019ece42-0000-7000-8000-0000000000aa";
+		fake.stdinLines.length = 0;
+		const initialList = client.listSessions();
+		await waitForRpc(fake, "get_state");
+		ackPendingRpc(fake, "get_state", { sessionId: initialPiId, sessionFile: "/tmp/a.jsonl" });
+		const before = await initialList;
+		expect(before.map((s) => s.id)).toEqual([initialPiId]);
+		// Now click + New three times. After the fix, each click awaits
+		// a new_session + get_state pair, and each click's piId is
+		// distinct from the initial one.
+		for (let i = 0; i < 3; i++) {
+			const piId = `019ece42-0000-7000-8000-${String(i + 1).padStart(12, "0")}`;
+			fake.stdinLines.length = 0;
+			const createPromise = client.createSession(`chat-${i}`);
+			await ackCreateSession(fake, piId);
+			await createPromise;
+		}
+		// Final listSessions (refreshSessions in App.tsx).
+		fake.stdinLines.length = 0;
+		const afterList = client.listSessions();
+		await waitForRpc(fake, "get_state");
+		ackPendingRpc(fake, "get_state", { sessionId: "019ece42-0000-7000-8000-000000000003", sessionFile: "/tmp/last.jsonl" });
+		const after = await afterList;
+		// Each + New should add exactly 1 session, not 2.
+		expect(after.length - before.length).toBe(3);
+	});
+
+	it("listSessions does not duplicate entries when createSession already used Pi's id", async () => {
+		const fake = setupFake();
+		const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
+		const piId = "019ece42-b431-7cf6-adc2-32ef658cf4a5";
+		const createPromise = client.createSession("My chat");
+		await ackCreateSession(fake, piId);
+		await createPromise;
+		// Multiple listSessions calls must be idempotent and never grow
+		// the entry count past 1.
+		for (let i = 0; i < 3; i++) {
+			const p = client.listSessions();
+			await waitForRpc(fake, "get_state");
+			ackPendingRpc(fake, "get_state", { sessionId: piId, sessionFile: `/tmp/${piId}.jsonl` });
+			const list = await p;
+			expect(list).toHaveLength(1);
+		}
 	});
 });

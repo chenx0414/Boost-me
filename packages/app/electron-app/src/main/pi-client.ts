@@ -151,22 +151,36 @@ export class PiRpcClient implements PiClient {
 		if (state && typeof state.sessionFile === "string") {
 			const id = state.sessionId ?? state.sessionFile.split("/").pop()?.replace(/\.jsonl$/, "") ?? state.sessionFile;
 			// Promote Pi's real sessionId into our metadata if we don't
-			// know it yet — this prevents the "Session not found" error
-			// when the user re-opens the same session via the sidebar.
+			// know it yet. If we *do* already have an entry keyed by the
+			// current activeId (typically a short 8-hex placeholder from
+			// the legacy createSession path), migrate it in-place to Pi's
+			// canonical id so the list never carries two entries for the
+			// same Pi session.
 			if (!this.metadata.has(id)) {
-				const now = Date.now();
-				// If we have a current active session, inherit its name so
-				// the list doesn't show "Untitled" for an existing chat.
-				const priorName = this.activeId ? this.metadata.get(this.activeId)?.name : undefined;
-				this.metadata.set(id, {
-					id,
-					name: priorName ?? "Untitled",
-					cwd: this.cwd,
-					createdAt: now,
-					modifiedAt: now,
-				});
-				if (this.activeId && this.history.has(this.activeId)) {
-					this.history.set(id, this.history.get(this.activeId) ?? []);
+				if (this.activeId && this.activeId !== id && this.metadata.has(this.activeId)) {
+					const prior = this.metadata.get(this.activeId)!;
+					this.metadata.delete(this.activeId);
+					if (this.history.has(this.activeId)) {
+						const h = this.history.get(this.activeId)!;
+						this.history.delete(this.activeId);
+						this.history.set(id, h);
+					}
+					this.metadata.set(id, { ...prior, id, modifiedAt: Date.now() });
+				} else {
+					const now = Date.now();
+					// If we have a current active session, inherit its name so
+					// the list doesn't show "Untitled" for an existing chat.
+					const priorName = this.activeId ? this.metadata.get(this.activeId)?.name : undefined;
+					this.metadata.set(id, {
+						id,
+						name: priorName ?? "Untitled",
+						cwd: this.cwd,
+						createdAt: now,
+						modifiedAt: now,
+					});
+					if (this.activeId && this.history.has(this.activeId)) {
+						this.history.set(id, this.history.get(this.activeId) ?? []);
+					}
 				}
 				// Switch the active id to the canonical Pi sessionId so
 				// subsequent operations stay in sync.
@@ -196,26 +210,30 @@ export class PiRpcClient implements PiClient {
 	}
 
 	async createSession(name?: string): Promise<SessionInfo> {
-		const id = newId();
+		// Pi assigns its own canonical sessionId (a UUID) on `new_session`.
+		// We must wait for that id before publishing the session to the
+		// renderer: if we minted a local placeholder id first, the next
+		// listSessions would see Pi's id in get_state and *promote* it as
+		// a second entry, leaving a ghost row in the sidebar (+2 per
+		// + New click). See CLAUDE.md §"Pi sessionId reconciliation".
+		await this.rpc("new_session", {});
+		const state = await this.rpc<{ sessionId?: string; sessionFile?: string } | null>("get_state", {});
+		const piId = (state && typeof state.sessionId === "string")
+			? state.sessionId
+			: (state && typeof state.sessionFile === "string")
+				? (state.sessionFile.split("/").pop()?.replace(/\.jsonl$/, "") ?? newId())
+				: newId();
 		const now = Date.now();
 		const internal: InternalSession = {
-			id,
+			id: piId,
 			name: name?.trim() || "New chat",
 			cwd: this.cwd,
 			createdAt: now,
 			modifiedAt: now,
 		};
-		this.metadata.set(id, internal);
-		this.history.set(id, []);
-		this.activeId = id;
-		// Best-effort: ask the RPC subprocess to start a new session, but
-		// don't block the UI on it. If the RPC isn't up yet, ensureProc
-		// will be called by the next prompt; if it's already up, this
-		// write goes to stdin immediately.
-		void this.rpc("new_session", {}).catch(() => {
-			// If the RPC fails (e.g. process died), the next prompt will
-			// respawn. We don't surface the error to the renderer.
-		});
+		this.metadata.set(piId, internal);
+		this.history.set(piId, []);
+		this.activeId = piId;
 		return toSessionInfo(internal, 0, "");
 	}
 
