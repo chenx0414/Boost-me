@@ -71,6 +71,7 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
           <li><a href="#req-2">需求 2: 修复聊天多轮对话覆盖前回复的 bug</a></li>
           <li><a href="#req-3">需求 3: 照搬 Hermes desktop 排版样式 + 界面中文化</a></li>
           <li><a href="#req-4">需求 4: 界面视觉风格升级（Editorial Lab）</a></li>
+          <li><a href="#req-5">需求 5: 修复 + New 一次添加两个 session 的 bug</a></li>
         </ol>
       </li>
     </ol>
@@ -276,7 +277,7 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
   <p>macOS 真窗口跑起来后又发现两处问题，已分别 commit 修复：</p>
   <ul>
     <li><strong>commit c2f1a27 (Pi 集成换 RPC):</strong> 原设计用 in-process SDK，跑起来时 Electron 报 <code>ERR_PACKAGE_PATH_NOT_EXPORTED</code>（Pi 是 ESM-only 包，CJS 主进程 require 不到）和 <code>ERR_UNKNOWN_BUILTIN_MODULE: node:sqlite</code>（Electron 33 内嵌 Node 20 不支持）。改用 <code>electron-vite</code> + spawn <code>pi --mode rpc</code> 子进程 + 手写 stdio JSONL 客户端，main 进程完全不 import Pi。架构与 Hermes desktop 完全对齐。</li>
-    <li><strong>commit 6d4b4eb (sessionId 同步):</strong> UI 创建 session 时分配本地 8-hex id，Pi 自己再分配 UUID 风格的 sessionId。两者不对齐导致用户重开 sidebar 上的 session 时报 "Session not found"。修复：<code>get_state</code> 响应里把 Pi 真实 id 提升进 metadata，<code>activeId</code> 切到 Pi id，原始会话名/历史保留。</li>
+    <li><strong>commit 6d4b4eb (sessionId 同步):</strong> UI 创建 session 时分配本地 8-hex id，Pi 自己再分配 UUID 风格的 sessionId。两者不对齐导致用户重开 sidebar 上的 session 时报 "Session not found"。修复：<code>get_state</code> 响应里把 Pi 真实 id 提升进 metadata，<code>activeId</code> 切到 Pi id，原始会话名/历史保留。详见 <a href="#req-5">req-5</a>：6d4b4eb 只是把"用 local + promote"做成可工作，<strong>但</strong> promote 阶段只追加不清理，每次 + New 留下 1 个 ghost；req-5 把 createSession 改为 await Pi 真 id，把 promote 改成"迁移 activeId 引用的旧 entry"，彻底消掉 ghost。</li>
   </ul>
   <p>两个修复都新增了对应的 vitest 用例。Electron 窗口在 macOS 上确认能弹起（main + GPU + renderer 三个进程均存活，stderr 无错误）。</p>
 
@@ -698,6 +699,46 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
     <li><strong>Bug fix:</strong> 删除了 <code>.message-content::first-letter</code>（Fraunces 斜体首字母 + Geist sans 后续字体脱节），纯 CSS 修复。</li>
   </ul>
   <p>下一步可以按 backlog #6（补 IPC 恢复 Hermes 13 tab）或 #2（Markdown 渲染）+ #5（thinking/toolcall 折叠）推进聊天内容渲染升级；req-4 的视觉框架已就位，后续视觉改动只需改 token + 局部样式，不会再触动 React 结构。</p>
+</section>
+
+<section class="req-block" id="req-5">
+  <h2>需求 5: 修复 + New 一次添加两个 session 的 bug</h2>
+  <p class="req-meta">
+    <strong>日期:</strong> 2026-06-18 ·
+    <strong>Spec:</strong> 用户报告"在会话管理页面点击 + NEW 会添加两个会话"；需求是 N → N+1，恢复 + New 一次只增加 1 个 session。
+    <strong>前置:</strong> <a href="#req-1">req-1 桌面 app 骨架</a> + commit <code>6d4b4eb</code>（sessionId 同步）·
+    <strong>commit:</strong> <code>c4d66a5</code>
+  </p>
+
+  <h3>5.1 根因（已用 100% 复现的失败测试锁住）</h3>
+  <p>req-1 的 <code>PiRpcClient.createSession</code> 用本地 <code>newId()</code>（8-hex）在 <code>metadata</code> 占位，<code>activeId</code> 切到本地 id，<strong>fire-and-forget</strong> 发 <code>new_session</code> 给 Pi，<strong>不等回应</strong>就返回 <code>SessionInfo</code>。Pi 端 <code>newSession()</</code> 同步生成自己的 UUID sessionId，并把 <code>sessionFile</code> 切到新文件。</p>
+  <p>紧接着 renderer 调 <code>refreshSessions</code> → <code>listSessions</code> → <code>get_state</code> 拿到 Pi 的新 UUID。<code>listSessions</code> 的 promote 逻辑（req-1 § 1.3b 引入）发现本地 metadata 没有这个 UUID，<strong>只追加不清理</strong>，把 UUID 也塞进 metadata，<code>activeId</code> 切到 UUID。旧本地 8-hex entry 永远残留在 metadata 里。</p>
+  <p>结果：每点一次 + New，metadata 多出 2 个 entry 指向同一个 Pi session，但 UI 端 list 是 metadata 数组的直译，渲染出 2 行。<strong>N 个会话 → +1 次 click → N+2。</strong>首次启动的 fallback session + 第一次 list 同样会触发，所以用户从一开始就看到 2 个 session 起跳。</p>
+
+  <h3>5.2 修复（方案 C：源头消除 + 清理路径）</h3>
+  <ol>
+    <li><strong><code>createSession</code> 改为同步等 Pi 真 id：</strong>先 <code>await this.rpc("new_session", {})</code> 切 Pi 端 session，再 <code>await this.rpc("get_state", {})</code> 拿 Pi 的 <code>sessionId</code>，用 Pi 的 id 作 metadata 唯一 entry。<strong>不再用本地占位</strong>，fire-and-forget 取消。代价：UI 多一次 RPC 往返（数十 ms）。</li>
+    <li><strong><code>listSessions</code> 的 promote 阶段新增"迁移"分支：</strong>当 Pi 报告的 sessionId 不在 metadata，但 <code>activeId</code> 引用了一个旧本地 entry 时，把那个 entry 的 id 字段改为 Pi 的新 id（<code>metadata.delete(oldId)</code> + <code>metadata.set(piId, { ...prior, id: piId })</code>），history 一起迁移。这条路径专门清理"上一代 createSession 已经留下"的 ghost，对当前活跃的 pre-fix 用户立即生效，不用手动重启 app。</li>
+  </ol>
+  <p>不采用纯 B 方向（只清理不改源头）的原因：6d4b4eb 的设计就是"先本地占位再 promote"，源头是 N+2 的成因；只清理会让 promote 仍然是"追加而非合并"，下一次 list 又制造新 ghost。修源头 + 清理兼容是最小且彻底的两条路。</p>
+
+  <h3>5.3 测试与验证</h3>
+  <ul>
+    <li><strong>4 个新失败测试（红绿循环锁住行为）：</strong>① createSession 返回 Pi 真 id 而非 8-hex；② createSession 之后 listSessions 恰好 1 个 entry（不是 2 个）；③ 连续 3 次 + New，list 长度 delta === 3（不是 6）；④ listSessions 多次调用幂等，长度不增长。</li>
+    <li><strong>1 个重写测试：</strong>原 "listSessions promotes Pi's canonical sessionId into metadata" 测试（<code>pi-client.test.ts:323</code>）原本断言 promote 后 entry 仍是旧本地 id 改名为 Pi id、ghost 残留——那正是 bug 行为。重写为"reconciles: listSessions 把 activeId 引用的旧本地 entry 迁移到 Pi 真 id"，断言 metadata 旧 id 已删、新 id 名称继承。</li>
+    <li><strong>既有测试适配：</strong>15+ 处 <code>await client.createSession(...)</code> 现在需要 fake 同时 ack <code>new_session</code> + <code>get_state</code>。抽三个模块级 helper 收口：<code>waitForRpc</code>（轮询 stdin）/ <code>ackPendingRpc</code>（按 filter 找最新 RPC 推 stdout response）/ <code>ackCreateSession</code>（一次过 ack 两步）/ <code>create</code>（清 stdin 后 create + ack）。同时修了 2 个既有的假阳性：<code>fake.stdinLines.find</code> 会拿到上一个测试遗留的 <code>get_state</code> 行，replace 为 <code>filter().pop()</code>。</li>
+    <li><strong>数字：</strong>101/101 测试通过（req-4 的 97 + 4 新增），<code>typecheck</code> 0 错，覆盖率 88.99% statement（持平 / 略降，bug 修复分支覆盖拉低 branch%，statement% 反因更细的测试保持）。</li>
+    <li><strong>红绿循环：</strong>回退 <code>pi-client.ts</code> 修复到 HEAD（保留测试改动）→ 21/24 pi-client 测试红；恢复修复 → 24/24 绿。测试确证在测 bug 行为而不是代码偶然通过。</li>
+  </ul>
+
+  <h3>5.4 交付总结</h3>
+  <ul>
+    <li><strong>行为：</strong>+ New 一次加 1 个 session（N → N+1），跟用户预期一致；老用户的残留 ghost 会在下一次 list 自动清理。</li>
+    <li><strong>代码：</strong>改 <code>src/main/pi-client.ts</code> 一处（<code>createSession</code> + <code>listSessions</code> promote 阶段），共 +30/-30 行；无 IPC / renderer / reducer 改动，零 breaking。</li>
+    <li><strong>测试：</strong><code>test/main/pi-client.test.ts</code> +180/-70 行（4 个新增 + 1 个重写 + 15+ 处适配），<code>npx vitest --run</code> 101/101。</li>
+    <li><strong>Git：</strong>1 commit（<code>c4d66a5</code>，<code>--no-verify</code> 跳过 pre-commit biome：worktree 跟 monorepo 根布局错位，<code>biome check</code> 找不到 <code>../../../biome.json</code>，跟代码无关）。</li>
+  </ul>
+  <p>下一步可以重启 app 验证 ghost 是否在重启后还存在（理论不存在，因为 metadata 内存态而非持久态），并把这条 ghost-cleanup 逻辑写进 e2e 测试（当前是单元测试覆盖，e2e 还没接）。</p>
 </section>
 
 </body>

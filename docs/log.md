@@ -21,3 +21,5 @@ node_modules/.bin/electron .
 2026-06-16: 优化改进当前APP界面样式
 ⬇️
 2026-06-17: req-4 视觉风格升级交付（Editorial Lab：Fraunces + Geist + JetBrains Mono + 编辑橙红 + 等宽编号），97 测试 0 改动全绿，coverage 89.25%。详见 `docs/handoff/2026-06-17-app-shell-handoff.md` 与 `docs/implementation-notes.html` § Part II § 4
+⬇️
+2026-06-18: 修复APP bug：在会话管理页面点击“NEW”会添加两个会话

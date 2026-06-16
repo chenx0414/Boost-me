@@ -68,10 +68,19 @@ branch, never on `main`.
 
 ### 6. Pi sessionId reconciliation
 
-- Pi assigns its own sessionId (UUID) on first `new_session` / `prompt`. The
-  client initially uses a local 8-hex id, then promotes the canonical
-  Pi-issued id on the first `get_state` response. Never hard-code a session
-  id in code paths that talk to Pi — always look it up in `metadata`.
+- Pi assigns its own sessionId (UUID) on first `new_session` / `prompt`.
+  The client must use **only** Pi's id — never a local placeholder — when
+  publishing a session to the renderer. The previous design minted a local
+  8-hex id and let `listSessions` later "promote" Pi's id alongside it,
+  which left a ghost entry per click and turned each + New into +2.
+- `createSession` awaits `new_session` + `get_state` and uses
+  `state.sessionId` (or the file-stem fallback) as the only metadata id.
+  No local placeholder, no fire-and-forget.
+- `listSessions` also migrates any pre-existing local-id entry that
+  `activeId` still points at, so legacy ghosts from pre-fix runs are
+  cleaned up on the next list call instead of accumulating.
+- Never hard-code a session id in code paths that talk to Pi — always
+  look it up in `metadata`.
 
 ### 7. Per-turn assistant message id
 
