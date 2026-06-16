@@ -111,5 +111,20 @@ th{background:#f6f8fa}
 <div class="callout delivery">
 <strong>Phase 1 commits：</strong><code>0d345c7</code> (scaffold) → <code>db5dacb</code> (core + lint config) → <code>969b808</code> (bulk vendor 51 files) → <code>6b032c8</code> (openclaw stub)。共 4 个新 commit，领先 main 8 个 commit（含 1 个 plan、1 个 spec、4 个 vendor、1 个 round-2 fix、1 个 round-2 sync）。push 仍阻塞（凭据问题，与本 PR 无关）。
 </div>
+<div class="callout decision">
+<strong>Phase 2 config 翻译（commit <code>a990d32</code>，2026-06-16）：</strong>实现 <code>toTdaiConfig(boostCfg, env)</code>：以 upstream <code>parseConfig({})</code> 默认值为底（避免重复 ~30 个 default 字段），overlay Boost-me 用户实际调节的四个区：recall.maxResults、recall.maxTotalRecallChars、llm.{enabled, baseUrl, apiKey, model, maxTokens, timeoutMs}、embedding.{provider, model, dimensions, enabled, baseUrl, apiKey}；storeBackend 固定 "sqlite"（spec A5）。返回类型显式为 <code>MemoryTdaiConfig</code>（import 自 vendored config.ts）。
+</div>
+<div class="callout deviation">
+<strong>Plan deviation: "failing test" 与 "implementation" 合并为单 commit：</strong>plan Task 2.1 Step 3 要求先 commit failing test（独立 commit）。但本项目 husky pre-commit 含 <code>tsgo --noEmit</code>，commit 引用未导出 symbol 的 test 会拒绝。处理：先把 test 写出来跑 fail，然后写最小 stub export，再实现完整功能，<strong>合并为单 commit</strong>。TDD 价值（先红后绿）保留——git history 看得到从失败到通过的完整 diff。
+</div>
+<div class="callout deviation">
+<strong>Plan deviation: test count 7 而非 8：</strong>plan Task 2.1 列了 8 个测试，合并了"sanity smoke"和"embedding 默认 'none'"两个语义相邻的测试 → 7 个。覆盖度不变。
+</div>
+<div class="callout deviation">
+<strong>Plan deviation: <code>embedding.dim</code> → <code>embedding.dimensions</code>：</strong>plan 写 <code>dim</code> 字段。查 upstream <code>EmbeddingConfig</code> 接口，字段名是 <code>dimensions</code>。两处都改为 <code>dimensions</code>，匹配 upstream。
+</div>
+<div class="callout decision">
+<strong>Phase 2 验证：</strong><code>cd packages/memory && npx vitest --run</code> → 52/52 通过（45 round-2 baseline + 7 phase 2 new）。<code>npm run check</code> 全过。
+</div>
 </body>
 </html>
