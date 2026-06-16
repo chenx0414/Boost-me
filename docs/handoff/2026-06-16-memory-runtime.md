@@ -9,41 +9,38 @@
   - `before_agent_start`: injects L0-L3 guidance and recalled memory context.
   - `agent_end`: captures completed Pi turns into L0 (full messages array serialized as a `<transcript>` block since round 2).
   - `session_shutdown`: closes the runtime.
-- The extension exposes 22 `memory_*` tools covering L0/L1/L2/L3, verification, user facts, and skill crystallization.
+- The extension exposes 22 `memory_*` tools covering L0/L1/L2/L3, verification, user facts, and skill crystallization. **Spec target: 17 tools aligned to TdaiCore real APIs** (Phase 4+).
 - The `boostme-memory` CLI exposes 20 operational subcommands for init/verify/search/import/list/get/rm/pool/persona/graph flows.
 - The runtime stores local compatibility data in `BOOSTME_MEMORY_DIR` or `~/.pi/agent/memory`.
 
+## TdaiCore vendor (Phase 1-3, 2026-06-16)
+
+The host-neutral parts of `@tencentdb-agent-memory/memory-tencentdb@0.3.6` are vendored into `packages/memory/src/tencent/` (54 .ts files, ~19k lines, marked `// @ts-nocheck` + VENDORED + ignored by biome / `check-ts-relative-imports`). Pi-side adapter glue is at `src/pi/`:
+
+- `PiHostAdapter` implements `TdaiCore.HostAdapter`. `hostType: "standalone"` (upstream literal union does not allow "pi"); `RuntimeContext.platform: "pi"`. Skill I/O path-traversal protection from round 2 preserved.
+- `PiLLMRunner` + `PiLLMRunnerFactory` implement `TdaiCore.LLMRunner` with direct OpenAI-compatible HTTP fetch. `enableTools=true` is a stub returning empty string (spec A1).
+- `FakeLLMRunner` + `FakeLLMRunnerFactory` are test-only runners returning canned responses.
+- `toTdaiConfig(boostCfg, env)` in `src/config.ts` translates `BOOSTME_MEMORY_*` env vars to `MemoryTdaiConfig` (overlays on top of upstream `parseConfig({})` defaults).
+
+The TdaiCore is not yet wired into `extension/register.ts` / `tools/definitions.ts` / `cli/index.ts` — those still use the round-2 `LocalMemoryRuntime` / `LocalMemoryStore` / `TencentCompatibleMemoryRuntime` shim. The TdaiCoreRuntime wiring is Phase 4+ per `docs/spec/2026-06-16-boost-me-memory-tdai-vendor-plan.md`.
+
 ## TencentDB-Agent-Memory Boundary
 
-`@tencentdb-agent-memory/memory-tencentdb@0.3.6` is pinned as a direct dependency. Its published package currently exports only the OpenClaw plugin entrypoint, while the reusable `TdaiCore`/`HostAdapter` APIs exist only in source. `packages/memory/src/core/tencent-runtime.ts` keeps a Tencent-compatible boundary and falls back to the local L0-L3 store until upstream exports host-neutral subpaths and declarations. `TencentCompatibleMemoryRuntime` overrides `search` and `verify` to surface `strategy: "tencent"` plus a fallback warning so the `MemorySearchResult.strategy` union matches runtime behavior.
+`@tencentdb-agent-memory/memory-tencentdb@0.3.6` is pinned as a direct dependency (and remains so — its transitive deps provide `ai` / `@ai-sdk/openai` / `sqlite-vec` / `js-tiktoken` / `json5` / `@node-rs/jieba` / `@tencentdb-agent-memory/tcvdb-text` for the vendored code). The upstream package's `exports` field only exposes the OpenClaw plugin entrypoint; host-neutral `TdaiCore` / `HostAdapter` / `LLMRunner` exist in source but are not exported — that's why we vendor. `TencentCompatibleMemoryRuntime` (round-2 fake) is still active until Phase 8 deletion.
 
-## Verification (as of round 2)
+## Verification (as of Phase 3)
 
 - `cd packages/memory && npx vitest --run --coverage`
-  - 45 tests passed (up from 15 in round 1).
-  - Coverage: 91.15% statements/lines, 82.26% branches, 98.86% functions (threshold 80% all met).
+  - 66 tests passed (round-2: 45 → Phase 2: +7 → Phase 3: +14).
+  - Coverage: lines 90.81% / statements 90.81% / branches 82.01% / functions 96.19% (threshold 80% all met; vendored `src/tencent/**` excluded from coverage).
 - `npm run check` — passed.
 - `./test.sh` was not run because `docs/goal.md` explicitly forbids it.
 
 ## Follow-Up
 
-- Replace `TencentCompatibleMemoryRuntime` internals with real `TdaiCore` calls once TencentDB-Agent-Memory publishes subpath exports for `src/core`/`src/adapters` plus declarations.
-- Replace local graph summary behavior with graphify-backed `memory_pool2_graph_build/query` when graphify integration lands in this branch.
-- Replace `DefaultPiHostAdapter.runLLM()` placeholder with Pi model registry/auth execution.
+- Phase 4+ in `docs/spec/2026-06-16-boost-me-memory-tdai-vendor-plan.md`: TdaiCoreRuntime wraps vendored TdaiCore; rewrite `extension/register.ts` → `register-v2.ts`; rewrite `tools/definitions.ts` → 17 TdaiCore-backed tools; rewrite `cli/index.ts` → `commands-v2.ts`; delete `LocalMemoryRuntime` / `LocalMemoryStore` / `TencentCompatibleMemoryRuntime`.
+- Replace `PiLLMRunner` raw fetch with `packages/ai` provider facade (spec §4.2 / A2). Skipped in Phase 3 to keep the glue minimal; tests use `FakeLLMRunner` to avoid real LLM dependency.
+- Real `PiLLMRunner.enableTools=true` tool-call loop (spec A1 stub currently returns empty).
+- Real Tencent VDB upload (`storeBackend: "tencent-vdb"`); spec A5 keeps `storeBackend: "sqlite"` for now.
 - Decide whether `packages/ai/src/image-models.generated.ts` formatting churn from `npm run check` should be accepted or generated upstream.
-
-## Round 2 — Subagent Code Review Addendum
-
-`docs/d-reports/2026-06-16-memory-runtime-review.html` Round 2 table records 17 findings (5 HIGH / 11 MEDIUM / 1 LOW) and the resolution for each. Highlights:
-
-- `LocalMemoryStore` corruption path raises `MemoryStoreCorruptedError` instead of silently writing `{records:[]}` on top of bad JSON.
-- Per-instance `runExclusive` write chain serializes append/remove/replace and makes `append` idempotent on duplicate ids.
-- `importFile` enforces workspace boundary + 1 MiB cap; previously the LLM tool surface could read `/etc/passwd` into L0.
-- `extractAssistantText` joins all assistant messages and accepts both string and array content shapes.
-- `getRuntime` uses an in-flight promise to prevent two concurrent `before_agent_start` events from creating two runtimes for the same session.
-- Tool handler `tool()` now runs `Value.Check`; `searchSchema` accepts the `L1` / `L2` literal scopes.
-- CLI uses `DefaultMemoryRuntimeFactory` (so `BOOSTME_MEMORY_BACKEND=tencent` is honored), adds `help`, caps `readLimit` at 100.
-- `mapSessionToMemoryKey` falls back to `sessionId` for Windows cross-drive / cwd-external session files.
-- `pi-host-adapter` `readSkill` / `writeSkill` validate name against `[A-Za-z0-9._-]+` to close a path traversal.
-
-Commit: `fix(memory): address subagent code review findings (round 2)` (`85f6104` on `wt/memory-runtime`). Push pending — see implementation-notes §5 for credential status.
+- Push blocked on credentials — see `docs/implementation-notes.html` §5.

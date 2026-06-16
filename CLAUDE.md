@@ -19,8 +19,10 @@ This repository is a Pi monorepo with a Boost-me memory package. Follow `AGENTS.
 
 ## Memory Package Notes
 
-- `packages/memory` is a Pi package (`pi.extensions`) exposing `memory_search`, `memory_remember`, L0 import/list/get/remove wrappers, L1 wrappers, and L2 graph status. Tool params are validated via `typebox/value`; handlers return `isError: true` on bad input rather than throwing.
-- Runtime config uses `BOOSTME_MEMORY_*` environment variables and stores local compatibility data under `~/.pi/agent/memory` by default.
-- `BOOSTME_MEMORY_BACKEND=tencent` selects the Tencent-compatible runtime boundary; the local compatibility backend remains active until `@tencentdb-agent-memory/memory-tencentdb` exports host-neutral `TdaiCore` subpaths. The Tencent runtime overrides `search` / `verify` to surface `strategy: "tencent"` plus a fallback warning.
-- `importFile` is workspace-bounded (rejects paths outside `context.workspaceDir`) and capped at 1 MiB; the local store throws `MemoryStoreCorruptedError` on a corrupt JSON file instead of silently overwriting it.
+- `packages/memory` is a Pi package (`pi.extensions`) that **vendors the host-neutral TdaiCore** from `@tencentdb-agent-memory/memory-tencentdb@0.3.6` into `packages/memory/src/tencent/` (54 .ts files, ~19k lines, marked `// @ts-nocheck` + VENDORED + `biome`/`ts-imports` ignored — DO NOT EDIT). The Pi-side adapter glue lives at `src/pi/` (PiHostAdapter implements TdaiCore.HostAdapter; PiLLMRunnerFactory + PiLLMRunner implement TdaiCore.LLMRunner). Rebase procedure in `src/tencent/README.md`.
+- The TdaiCore is host-neutral; the upstream `HostAdapter.hostType` union is `"openclaw" | "hermes" | "standalone"` (no "pi" option). Pi uses `"standalone"` and sets `RuntimeContext.platform="pi"` for Pi-specific behavior.
+- Tool params are validated via `typebox/value`; handlers return `isError: true` on bad input rather than throwing.
+- Runtime config: `BOOSTME_MEMORY_*` env vars translate to `MemoryTdaiConfig` via `toTdaiConfig()`; data defaults to `~/.pi/agent/memory`. Full env → field mapping in `packages/memory/README.md` §Configuration.
+- `BOOSTME_MEMORY_BACKEND=tencent` is accepted for forward compatibility (recorded in `verify()`) but the actual store is local sqlite per spec A5; real VDB upload is a follow-up. `PiLLMRunner.enableTools=true` is a stub returning empty string (spec A1); use `FakeLLMRunnerFactory` in tests to inject canned LLM responses.
+- `importFile` enforces workspace boundary (rejects paths outside `context.workspaceDir`) and caps imports at 1 MiB. Skill I/O enforces `[A-Za-z0-9._-]+` name whitelist.
 

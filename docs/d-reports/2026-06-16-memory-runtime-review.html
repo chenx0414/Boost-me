@@ -70,5 +70,24 @@ code{background:#f0f0f0;padding:2px 6px;border-radius:3px}
 </table>
 
 <p><strong>验证：</strong><code>cd packages/memory && npx vitest --run --coverage</code> → 45/45 通过；coverage 91.15% stmts / 82.26% branches / 98.86% funcs / 91.15% lines（threshold 80%）。<code>npm run check</code> 通过。</p>
+
+<h2>Round 3 Code Review (TDAI Core vendor, Phase 1-3)</h2>
+<p>2026-06-16 第三轮复审，范围：vendor TdaiCore 19k 行 + PiHostAdapter + PiLLMRunner + toTdaiConfig + extension/tools/cli 仍用 round-2 实现（TdaiCore 尚未串到 runtime，是 Phase 4+ 的工作）。</p>
+<table>
+<thead><tr><th>编号</th><th>发现</th><th>处理</th><th>状态</th></tr></thead>
+<tbody>
+<tr><td>R3-1</td><td>vendor 的 tencent/ 代码使用 enum/namespace/parameter properties 等非 erasable TS 语法 + <code>from "./x.js"</code> 相对 .js 后缀 import，与根 tsconfig 与 check-ts-relative-imports 规则冲突。</td><td>对 vendored 文件加 <code>// @ts-nocheck</code> 跳过 tsgo 严格检查；biome.json 加 <code>!packages/memory/src/tencent</code> 跳过 biome；check-ts-relative-imports.mjs 加 <code>tencent</code> 到 ignoredDirectories。DO NOT EDIT 契约由 VENDORED_FROM 标记维护。</td><td class="fixed">已修复</td></tr>
+<tr><td>R3-2</td><td>TdaiCore.HostAdapter.hostType 字面量联合是 <code>"openclaw" | "hermes" | "standalone"</code>，不允许 "pi"。</td><td>PiHostAdapter 用 "standalone"（最接近的合法值），同时 RuntimeContext.platform="pi" 保留 Pi-specific 行为。不改 vendored interface（违反 DO NOT EDIT 契约）。</td><td class="fixed">已修复</td></tr>
+<tr><td>R3-3</td><td>PiLLMRunner 用 raw fetch 而非 spec §4.2 / A2 推荐的 packages/ai provider facade。</td><td>保留 raw fetch 实现（与 upstream StandaloneLLMRunner 模式一致），并在 README / CHANGELOG / implementation-notes 显式记录为偏差。Phase 4+ 可替换为 packages/ai 集成。</td><td class="accepted">接受为计划偏差</td></tr>
+<tr><td>R3-4</td><td>PiLLMRunner.enableTools=true 路径未实现。</td><td>返回空字符串 + log warning；spec A1 显式记录为 follow-up。</td><td class="accepted">接受为 follow-up</td></tr>
+<tr><td>R3-5</td><td>原计划 "删除 tencentdb-agent-memory direct dep" 是错误的——该包是 vendored 代码 transitive deps（ai, @ai-sdk/openai, sqlite-vec, tcvdb-text 等）的源头；删除会触发 lockfile 大改动且破坏 vendored 代码 import 解析。</td><td>保留 <code>@tencentdb-agent-memory/memory-tencentdb@0.3.6</code> 作为 direct dep。transitive 链由 upstream 提供。</td><td class="fixed">已修复</td></tr>
+<tr><td>R3-6</td><td>原 plan 把 phase 1 的 5 个 cp 步拆成 5 个 commit，没有独立的可验证价值。</td><td>合并为单 commit <code>969b808</code>（51 files / 17902 lines）。</td><td class="fixed">已修复</td></tr>
+<tr><td>R3-7</td><td>vitest coverage 把 vendored 19k 行计入 → 整体 11%，触发 threshold 失败。</td><td>vitest.config.ts exclude <code>src/tencent/**</code>。Phase 4 引入 TdaiCoreRuntime 集成测试后选择性 re-include。</td><td class="fixed">已修复</td></tr>
+<tr><td>R3-8</td><td>计划 Task 2.1 "先 commit failing test" 不可行——<code>tsgo --noEmit</code> pre-commit 阻止 commit 引用未导出 symbol。</td><td>合并为单 commit：先写 test 看 fail，再写 minimal stub export，再实现完整功能。TDD 价值（先红后绿）保留。</td><td class="fixed">已修复</td></tr>
+<tr><td>R3-9</td><td>spec §4.4 的 22→17 tool 重命名是 API 破坏性变更；Phase 1-3 还没做这件事（TdaiCoreRuntime + 重写 tools/definitions.ts 在 Phase 6）。</td><td>CHANGELOG / handoff / README 都标注 "spec target 17 tools aligned to TdaiCore real APIs (Phase 4+)"。当前 22-tool 仍有效。Phase 6 后才发生破坏性变更。</td><td class="accepted">接受为 follow-up</td></tr>
+</tbody>
+</table>
+
+<p><strong>Phase 1-3 验证：</strong><code>cd packages/memory && npx vitest --run --coverage</code> → 66/66 通过（45 round-2 + 7 phase 2 + 14 phase 3）；coverage 90.81% stmts / 82.01% branches / 96.19% funcs / 90.81% lines（threshold 80% 全指标）。<code>npm run check</code> 通过。</p>
 </body>
 </html>
