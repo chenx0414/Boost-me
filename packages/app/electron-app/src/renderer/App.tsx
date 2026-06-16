@@ -1,11 +1,26 @@
 import { useCallback, useEffect, useMemo, useReducer, useState, type JSX } from "react";
+import { MessageSquare, ListTree, Settings as SettingsIcon, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import type { ChatUpdateEvent, PiStatus, SessionId, SessionInfo } from "../shared/api";
 import { chatReducer, initialChatState } from "../shared/message-reducer";
 import { ChatView } from "./components/ChatView";
 import { SessionList } from "./components/SessionList";
 import { SettingsView } from "./components/SettingsView";
 
-type ViewKey = "chat" | "settings";
+type ViewKey = "chat" | "sessions" | "settings";
+
+interface NavItem {
+	view: ViewKey;
+	label: string;
+	Icon: typeof MessageSquare;
+}
+
+const NAV: NavItem[] = [
+	{ view: "chat", label: "聊天", Icon: MessageSquare },
+	{ view: "sessions", label: "会话", Icon: ListTree },
+	{ view: "settings", label: "设置", Icon: SettingsIcon },
+];
+
+const SIDEBAR_COLLAPSED_KEY = "boost-me.sidebar.collapsed";
 
 export function App(): JSX.Element {
 	const [sessions, setSessions] = useState<SessionInfo[]>([]);
@@ -14,6 +29,13 @@ export function App(): JSX.Element {
 	const [status, setStatus] = useState<PiStatus | null>(null);
 	const [view, setView] = useState<ViewKey>("chat");
 	const [error, setError] = useState<string | null>(null);
+	const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+		try {
+			return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "true";
+		} catch {
+			return false;
+		}
+	});
 
 	const refreshSessions = useCallback(async () => {
 		const result = await window.api.session.list();
@@ -160,43 +182,84 @@ export function App(): JSX.Element {
 		[sessions, activeId],
 	);
 
+	const toggleSidebar = useCallback(() => {
+		setSidebarCollapsed((prev) => {
+			const next = !prev;
+			try {
+				localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(next));
+			} catch {
+				/* localStorage may be unavailable; collapse state is best-effort */
+			}
+			return next;
+		});
+	}, []);
+
+	const topbarTitle = useMemo<{ title: string }>(() => {
+		if (view === "chat") {
+			return { title: activeSession?.name ?? "新对话" };
+		}
+		if (view === "sessions") {
+			return { title: "会话" };
+		}
+		return { title: "设置" };
+	}, [view, activeSession]);
+
 	return (
 		<div className="app-shell">
-			<aside className="sidebar">
-				<header className="sidebar-header">
-					<div className="brand">
-						<span className="brand-mark" aria-hidden="true">B</span>
-						<span className="brand-name">Boost-me</span>
+			<aside
+				className={sidebarCollapsed ? "sidebar collapsed" : "sidebar"}
+				data-testid="sidebar"
+			>
+				<div className="sidebar-brand">
+					<span className="sidebar-logo" aria-label="Boost-me">BOOST-ME</span>
+					<button
+						type="button"
+						className="sidebar-collapse-toggle"
+						onClick={toggleSidebar}
+						aria-label={sidebarCollapsed ? "展开侧边栏" : "折叠侧边栏"}
+						title={sidebarCollapsed ? "展开侧边栏" : "折叠侧边栏"}
+						data-testid="sidebar-collapse-toggle"
+					>
+						{sidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+					</button>
+				</div>
+
+				<nav className="sidebar-nav" aria-label="主导航">
+					{NAV.map(({ view: v, label, Icon }) => {
+						const active = view === v;
+						return (
+							<button
+								key={v}
+								type="button"
+								className={active ? "sidebar-nav-item active" : "sidebar-nav-item"}
+								onClick={() => setView(v)}
+								title={label}
+								aria-label={label}
+								aria-current={active ? "page" : undefined}
+								data-testid={`nav-${v}`}
+							>
+								<Icon size={16} aria-hidden="true" />
+								<span className="sidebar-nav-label">{label}</span>
+							</button>
+						);
+					})}
+				</nav>
+
+				<div className="sidebar-footer">
+					<div className="sidebar-user" title="Boost-me Agent">
+						<span className="sidebar-user-mark" aria-hidden="true">B</span>
+						<span className="sidebar-user-label">Boost-me Agent</span>
 					</div>
-					<button type="button" className="new-chat" onClick={() => void handleCreate()}>
-						+ New chat
-					</button>
-				</header>
-				<SessionList
-					sessions={sessions}
-					activeId={activeId}
-					onSelect={handleSelect}
-					onDelete={handleDelete}
-					onRename={handleRename}
-				/>
+				</div>
 			</aside>
+
 			<main className="main">
-				<nav className="topbar" aria-label="Views">
-					<button
-						type="button"
-						className={view === "chat" ? "tab active" : "tab"}
-						onClick={() => setView("chat")}
-					>
-						Chat
-					</button>
-					<button
-						type="button"
-						className={view === "settings" ? "tab active" : "tab"}
-						onClick={() => setView("settings")}
-					>
-						Settings
-					</button>
-					{error ? <span className="error-pill" role="alert">{error}</span> : null}
+				<nav className="topbar" aria-label="视图标题">
+					<span className="topbar-title">{topbarTitle.title}</span>
+					<div className="topbar-spacer" />
+					{error ? (
+						<span className="error-pill" role="alert">{error}</span>
+					) : null}
 				</nav>
 				{view === "chat" ? (
 					<ChatView
@@ -206,6 +269,27 @@ export function App(): JSX.Element {
 						onSend={handleSend}
 						onAbort={handleAbort}
 					/>
+				) : view === "sessions" ? (
+					<section className="sessions" data-testid="sessions-view">
+						<div className="sessions-header">
+							<h2>所有会话（{sessions.length}）</h2>
+							<button
+								type="button"
+								className="sessions-new"
+								onClick={() => void handleCreate()}
+								data-testid="sessions-new"
+							>
+								+ 新对话
+							</button>
+						</div>
+						<SessionList
+							sessions={sessions}
+							activeId={activeId}
+							onSelect={handleSelect}
+							onDelete={handleDelete}
+							onRename={handleRename}
+						/>
+					</section>
 				) : (
 					<SettingsView status={status} sessions={sessions} />
 				)}

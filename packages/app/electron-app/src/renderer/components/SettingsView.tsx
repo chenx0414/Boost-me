@@ -9,37 +9,41 @@ export interface SettingsViewProps {
 export function SettingsView({ status, sessions }: SettingsViewProps): JSX.Element {
 	return (
 		<section className="settings" data-testid="settings-view">
-			<h2>Settings</h2>
+			<h2>设置</h2>
 			<div className="settings-section">
-				<h3>Pi status</h3>
+				<h3>Pi 运行状态</h3>
 				<dl>
-					<dt>Provider</dt>
-					<dd>{status?.provider ?? "(not connected)"}</dd>
-					<dt>Model</dt>
-					<dd>{status?.modelId ?? "(not selected)"}</dd>
-					<dt>Thinking</dt>
-					<dd>{status?.thinkingLevel ?? "(default)"}</dd>
-					<dt>Active session</dt>
-					<dd>{status?.sessionId ?? "(none)"}</dd>
-					<dt>Session file</dt>
-					<dd>{status?.sessionFile ?? "(no file)"}</dd>
-					<dt>Has credential</dt>
-					<dd>{status?.hasCredential ? "yes" : "no"}</dd>
+					<dt>提供方</dt>
+					<dd>{status?.provider ?? "（未连接）"}</dd>
+					<dt>模型</dt>
+					<dd>{status?.modelId ?? "（未选择）"}</dd>
+					<dt>思考强度</dt>
+					<dd>{status?.thinkingLevel ?? "（默认）"}</dd>
+					<dt>当前会话</dt>
+					<dd>{status?.sessionId ?? "（无）"}</dd>
+					<dt>会话文件</dt>
+					<dd>{status?.sessionFile ?? "（无文件）"}</dd>
+					<dt>已配置凭据</dt>
+					<dd>{status?.hasCredential ? "是" : "否"}</dd>
 				</dl>
 			</div>
 			<div className="settings-section">
-				<h3>Sessions ({sessions.length})</h3>
-				<ul>
-					{sessions.map((s) => (
-						<li key={s.id}>
-							<strong>{s.name}</strong> — {s.messageCount} messages
-						</li>
-					))}
-				</ul>
+				<h3>会话（{sessions.length}）</h3>
+				{sessions.length === 0 ? (
+					<p>还没有任何会话。</p>
+				) : (
+					<ul className="settings-session-list">
+						{sessions.map((s) => (
+							<li key={s.id}>
+								<strong>{s.name}</strong> — {s.messageCount} 条消息
+							</li>
+						))}
+					</ul>
+				)}
 			</div>
 			<div className="settings-section">
-				<h3>Notes</h3>
-				<p>Boost-me embeds the Pi coding-agent runtime directly. To authenticate, set <code>ANTHROPIC_API_KEY</code> or run <code>pi /login</code> in a terminal to populate <code>~/.pi/agent/auth.json</code>.</p>
+				<h3>说明</h3>
+				<p>Boost-me 直接内嵌 Pi coding-agent 运行时。要进行认证，请设置 <code>ANTHROPIC_API_KEY</code> 环境变量，或在终端运行 <code>pi /login</code>，把凭据写入 <code>~/.pi/agent/auth.json</code>。</p>
 			</div>
 		</section>
 	);

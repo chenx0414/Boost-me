@@ -30,9 +30,9 @@ export function SessionList(props: SessionListProps): JSX.Element {
 
 	if (sessions.length === 0) {
 		return (
-			<div className="session-list empty">
-				<p>No sessions yet.</p>
-				<p className="hint">Click "New chat" to begin.</p>
+			<div className="session-list empty" data-testid="session-list-empty">
+				<p>还没有会话</p>
+				<p className="hint">点击右上角"+ 新对话"开始</p>
 			</div>
 		);
 	}
@@ -74,7 +74,7 @@ export function SessionList(props: SessionListProps): JSX.Element {
 							>
 								<span className="session-name">{s.name}</span>
 								<span className="session-meta">
-									{s.messageCount} msg
+									{s.messageCount} 条消息
 								</span>
 							</button>
 						)}
@@ -82,18 +82,20 @@ export function SessionList(props: SessionListProps): JSX.Element {
 							<button
 								type="button"
 								className="icon-button"
-								aria-label={`Rename ${s.name}`}
+								aria-label={`重命名 ${s.name}`}
+								title="重命名"
 								onClick={() => beginEdit(s)}
 							>
-								edit
+								重命名
 							</button>
 							<button
 								type="button"
 								className="icon-button danger"
-								aria-label={`Delete ${s.name}`}
+								aria-label={`删除 ${s.name}`}
+								title="删除"
 								onClick={() => onDelete(s.id)}
 							>
-								del
+								删除
 							</button>
 						</div>
 					</li>
