@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { type MemoryTdaiConfig, parseConfig as parseTencentConfig } from "./tencent/config.ts";
 
 export interface BoostMemoryConfig {
 	dataDir: string;
@@ -28,6 +29,50 @@ export function loadMemoryConfig(env: NodeJS.ProcessEnv = process.env, agentDir?
 		maxContextChars,
 		tencent: readTencentConfig(env),
 	};
+}
+
+/**
+ * Translate Boost-me's env-driven config to upstream TdaiCore config.
+ * Spec §4.3: BOOSTME_MEMORY_* env vars map to MemoryTdaiConfig fields.
+ *
+ * Strategy: start from upstream `parseConfig({})` defaults (covers ~30
+ * fields with sensible values we don't want to duplicate), then overlay
+ * the fields Boost-me users actually tune via env.
+ */
+export function toTdaiConfig(boostCfg: BoostMemoryConfig, env: NodeJS.ProcessEnv = process.env): MemoryTdaiConfig {
+	const base = parseTencentConfig({});
+
+	// Recall sizing — Boost-me's recallLimit + maxContextChars
+	base.recall.maxResults = boostCfg.recallLimit;
+	base.recall.maxTotalRecallChars = boostCfg.maxContextChars;
+
+	// LLM (opt-in via env, default off — Pi provider facade is primary)
+	const llmBaseUrl = env.BOOSTME_MEMORY_LLM_BASE_URL;
+	base.llm.enabled = !!llmBaseUrl;
+	if (llmBaseUrl) {
+		base.llm.baseUrl = llmBaseUrl;
+		base.llm.apiKey = env.BOOSTME_MEMORY_LLM_API_KEY ?? "";
+		base.llm.model = env.BOOSTME_MEMORY_LLM_MODEL ?? "";
+		base.llm.maxTokens = Number.parseInt(env.BOOSTME_MEMORY_LLM_MAX_TOKENS ?? "2048", 10);
+		base.llm.timeoutMs = Number.parseInt(env.BOOSTME_MEMORY_LLM_TIMEOUT_MS ?? "120000", 10);
+	}
+
+	// Embedding (default off; enabled when provider + dim are set)
+	const embeddingProvider = env.BOOSTME_MEMORY_EMBEDDING_PROVIDER ?? "none";
+	const embeddingModel = env.BOOSTME_MEMORY_EMBEDDING_MODEL ?? "";
+	const embeddingDimStr = env.BOOSTME_MEMORY_EMBEDDING_DIM ?? "0";
+	const embeddingDim = Number.parseInt(embeddingDimStr, 10) || 0;
+	base.embedding.provider = embeddingProvider;
+	base.embedding.model = embeddingModel;
+	base.embedding.dimensions = embeddingDim;
+	base.embedding.enabled = embeddingProvider !== "none" && embeddingDim > 0;
+	base.embedding.baseUrl = env.BOOSTME_MEMORY_EMBEDDING_BASE_URL ?? "";
+	base.embedding.apiKey = env.BOOSTME_MEMORY_EMBEDDING_API_KEY ?? "";
+
+	// Store backend: per spec A5, tencent flag does not enable VDB in this phase
+	base.storeBackend = "sqlite";
+
+	return base;
 }
 
 function readPositiveInteger(value: string | undefined, fallback: number): number {
