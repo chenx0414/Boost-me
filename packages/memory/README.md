@@ -46,9 +46,10 @@ Env-driven via `BOOSTME_MEMORY_*`:
 
 ## CLI
 
-`boostme-memory <command> [args]` — round-2 20 subcommands. See `CHANGELOG.md` for the spec target (17-tool / 20-CLI aligned to TdaiCore real APIs in Phase 4+).
+`boostme-memory <command> [args]` — round-2 20 subcommands + Phase 7's `tdai-verify` (smoke test for the TdaiCore integration). The v1 20-subcommand surface remains the source of truth; the full 20-subcommand cutover to TdaiCore API is deferred to a follow-up release that follows the Phase 6 17-tool TdaiCore cutover. See `CHANGELOG.md` for the full history.
 
 ## Hardening history
 
 - **Round 2 (2026-06-16)**: closed path traversal in `importFile` / skill I/O, silent data-loss on corrupt store JSON, `getRuntime` race, schema/CLI mismatches. See `CHANGELOG.md` Fixed section + `docs/d-reports/2026-06-16-memory-runtime-review.html`.
-- **Phase 1-3 (2026-06-16)**: vendored TdaiCore + added Pi-side adapter glue. See `docs/implementation-notes.html` §Phase 1-3.
+- **Phase 1-3 (2026-06-16)**: vendored TdaiCore (19k lines into `src/tencent/`) + added Pi-side adapter glue (`PiHostAdapter`, `PiLLMRunner`, `FakeLLMRunner`, `toTdaiConfig`). See `docs/implementation-notes.html` §Phase 1-3.
+- **Phase 4-8 (2026-06-16)**: added `TdaiCoreRuntime` (unified entry point) + wired the Pi extension as a dual-runtime bridge (v1 LocalMemoryRuntime + new TdaiCoreRuntime run in parallel) + added 5 additive `memory_tdai_*` tools + `tdai-verify` CLI subcommand + deleted the round-2 `TencentCompatibleMemoryRuntime` fake shim. See `docs/implementation-notes.html` §Phase 4-8 and `docs/d-reports/2026-06-16-memory-runtime-review.html` Round 4.
