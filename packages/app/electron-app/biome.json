@@ -1,0 +1,12 @@
+{
+	"$schema": "https://biomejs.dev/schemas/2.3.5/schema.json",
+	"extends": ["../../../biome.json"],
+	"files": {
+		"includes": [
+			"src/**/*.ts",
+			"src/**/*.tsx",
+			"test/**/*.ts",
+			"test/**/*.tsx"
+		]
+	}
+}

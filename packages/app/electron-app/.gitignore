@@ -1,0 +1,14 @@
+# Build outputs from electron-vite
+out/
+*.tsbuildinfo
+
+# Coverage from vitest
+coverage/
+
+# Local Electron user data (sometimes created on first run)
+userData/
+
+# Renderer-only deps installed with --no-save (lucide-react,
+# @testing-library/dom, etc.) intentionally don't get a lockfile.
+# See CLAUDE.md "Renderer-only deps installed with --no-save".
+package-lock.json

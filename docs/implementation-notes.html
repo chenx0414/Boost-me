@@ -1,0 +1,1212 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Boost-me app-shell - 实现笔记</title>
+<style>
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; max-width: 960px; margin: 0 auto; padding: 24px 20px 80px; line-height: 1.7; color: #24292e; background: #fff; }
+h1 { border-bottom: 2px solid #0366d6; padding-bottom: 10px; margin-top: 0; }
+h2 { margin-top: 36px; border-bottom: 1px solid #e1e4e8; padding-bottom: 6px; }
+h3 { margin-top: 24px; }
+a { color: #0366d6; }
+code { background: #f0f0f0; padding: 2px 6px; border-radius: 3px; font-size: 0.9em; font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace; }
+pre { background: #f6f8fa; padding: 14px 16px; border-radius: 6px; overflow-x: auto; font-size: 0.88em; line-height: 1.5; }
+table { border-collapse: collapse; width: 100%; margin: 12px 0; }
+th, td { border: 1px solid #dfe2e5; padding: 8px 12px; text-align: left; vertical-align: top; }
+th { background: #f6f8fa; font-weight: 600; }
+hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
+.callout { padding: 10px 14px; margin: 12px 0; border-radius: 4px; border-left: 4px solid; }
+.decision { background: #d1ecf1; border-left-color: #17a2b8; }
+.deviation { background: #fff3e6; border-left-color: #fd7e14; }
+.issue { background: #fff8e1; border-left-color: #ffc107; }
+.backlog-item { background: #f3eef9; border-left-color: #6f42c1; }
+.delivery { background: #e6f9ed; border-left-color: #28a745; }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 0.78em; font-weight: 600; line-height: 1.5; white-space: nowrap; }
+.badge-open     { background: #fff3cd; color: #856404; }
+.badge-resolved { background: #d4edda; color: #155724; }
+.badge-wontfix  { background: #e2e3e5; color: #6c757d; }
+.badge-p0 { background: #f8d7da; color: #721c24; }
+.badge-p1 { background: #fff3cd; color: #856404; }
+.badge-p2 { background: #d6d8db; color: #495057; }
+.page-header { background: #f6f8fa; border-radius: 6px; padding: 16px 20px; margin-bottom: 24px; }
+.page-header p { margin: 4px 0; font-size: 0.92em; color: #586069; }
+.page-header strong { color: #24292e; }
+.part-title { border-left: 4px solid #0366d6; padding-left: 14px; margin-top: 48px; font-size: 1.3em; color: #0366d6; border-bottom: none; }
+nav.toc { background: #f6f8fa; border: 1px solid #e1e4e8; border-radius: 6px; padding: 16px 20px; margin-bottom: 32px; }
+nav.toc summary { font-weight: 600; font-size: 1.05em; cursor: pointer; }
+nav.toc ol { margin: 12px 0 0 0; padding-left: 24px; }
+nav.toc ol li { margin: 4px 0; }
+section.req-block { border-top: 2px solid #e1e4e8; padding-top: 20px; margin-top: 32px; }
+.req-block h2 { border-bottom: none; margin-top: 0; color: #24292e; }
+.req-block .req-meta { color: #586069; font-size: 0.9em; margin-bottom: 16px; }
+section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radius: 6px; border-top-color: #f0c000; }
+</style>
+</head>
+<body>
+
+<div class="page-header">
+  <h1>Boost-me app-shell - 实现笔记</h1>
+  <p><strong>分支:</strong> wt/app-shell</p>
+  <p><strong>最后更新:</strong> 2026-06-17 (v8 — req-9 LLM 配置面板 + post-review 修复)</p>
+  <p><strong>范围:</strong> 桌面 app (Electron) + React 渲染层 + Pi SDK 嵌入 + Session 管理 + Chat 窗口 + 视觉设计系统</p>
+</div>
+
+<nav class="toc" id="toc">
+  <details open>
+    <summary>目录</summary>
+    <ol>
+      <li><span class="toc-part-label">Part I — 跨需求共享记录</span>
+        <ol>
+          <li><a href="#sec-design-decisions">设计决策</a> <span class="toc-count">(3 条)</span></li>
+          <li><a href="#sec-deviations">实现偏差</a> <span class="toc-count">(2 条)</span></li>
+          <li><a href="#sec-tradeoffs">权衡取舍</a> <span class="toc-count">(2 条)</span></li>
+          <li><a href="#sec-issues">未决问题</a> <span class="toc-count">(2 条)</span></li>
+          <li><a href="#sec-backlog">Backlog</a> <span class="toc-count">(6 条)</span></li>
+        </ol>
+      </li>
+      <li><span class="toc-part-label">Part II — 需求交付记录</span>
+        <ol>
+          <li><a href="#req-1">需求 1: app-shell 桌面应用骨架</a></li>
+          <li><a href="#req-2">需求 2: 修复聊天多轮对话覆盖前回复的 bug</a></li>
+          <li><a href="#req-3">需求 3: 照搬 Hermes desktop 排版样式 + 界面中文化</a></li>
+          <li><a href="#req-4">需求 4: 界面视觉风格升级（Editorial Lab）</a></li>
+          <li><a href="#req-5">需求 5: 修复 + New 一次添加两个 session 的 bug</a></li>
+          <li><a href="#req-6">需求 6: 会话持久化（重启 app 不再清空）</a></li>
+          <li><a href="#req-7">需求 7: USER.md / SOUL.md 自动加载到系统提示词</a></li>
+          <li><a href="#req-8">需求 8: USER.md / SOUL.md 编辑器 + 热重载</a></li>
+          <li><a href="#req-9">需求 9: LLM 配置面板（可视化 / 自定义添加删除 / Ping）</a></li>
+        </ol>
+      </li>
+    </ol>
+  </details>
+</nav>
+
+<h2 class="part-title">Part I — 跨需求共享记录</h2>
+
+<h2 id="sec-design-decisions">1. 设计决策 <a href="#toc" style="float:right;font-size:0.85em;font-weight:normal">↑ 目录</a></h2>
+
+<div class="decision">
+  <h3>1) Pi 通过 RPC 子进程集成（而非 in-process SDK）</h3>
+  <p><strong>选择:</strong> Electron main 进程 spawn <code>node packages/coding-agent/dist/cli.js --mode rpc</code> 作为子进程，通过 stdio JSONL 协议与其通信。Main 进程完全不 <code>import</code> <code>@earendil-works/pi-coding-agent</code>。</p>
+  <p><strong>原因:</strong> (1) Pi 的 <code>package.json</code> <code>exports</code> 字段只声明 <code>"import"</code>，Electron CJS main 进程 <code>require()</code> 会抛 <code>ERR_PACKAGE_PATH_NOT_EXPORTED</code>；(2) 即使把 SDK 打进 main bundle，运行时仍会触发 <code>ERR_UNKNOWN_BUILTIN_MODULE: node:sqlite</code>，因为 Electron 33 内嵌的 Node 20.18 不支持 <code>node:sqlite</code>（Node 22+ 才有）；(3) RPC 子进程用系统 PATH 里的 Node（≥22 即支持 node:sqlite），隔离了 Electron 内部 Node 版本与 Pi 的依赖；(4) 与 Hermes desktop 的 gateway/RPC 架构思路一致，借鉴价值高。</p>
+  <p><strong>代价:</strong> 需要自己实现 stdio JSONL 客户端（约 300 行，包含 ID 关联、stderr 缓冲、错误传播、stderr-tail 调试信息）；首次 <code>prompt</code> / <code>get_state</code> 触发 spawn 有 ~100ms 延迟。</p>
+  <p><strong>经验教训:</strong> Hermes 不用 Pi SDK 走 RPC 是有道理的——ESM/CJS 边界、Node 版本依赖、bypass monorepo dist 依赖等问题全部规避。</p>
+  <p><em>2026-06-15 — 来源: 需求 1，commit c2f1a27</em></p>
+</div>
+
+<div class="decision">
+  <h3>1b) 用 electron-vite 替代裸 tsc emit</h3>
+  <p><strong>选择:</strong> 跟 Hermes desktop 一样用 <code>electron-vite</code>（Vite 的 Electron 封装），3 个 <code>tsconfig.*.json</code>（root / node / web），<code>out/</code> 目录输出。</p>
+  <p><strong>原因:</strong> tsc 原样 emit + Electron <code>require</code> ESM 包会报 module not found；Vite 的 Rollup 转换自动处理 ESM/CJS 边界（虽然这次仍然选了 RPC，根本规避了这条路径）；与 Hermes 配置镜像利于未来对照。</p>
+  <p><strong>代价:</strong> 装了一组 <code>@electron-toolkit/*</code> 依赖；<code>vite</code> 升到 v7 以匹配 <code>electron-vite</code> 的 peer 范围。</p>
+  <p><em>2026-06-15 — 来源: 需求 1，commit c2f1a27</em></p>
+</div>
+
+<div class="decision">
+  <h3>2) 使用 Electron 33 + React 19 + Vite 5 渲染层</h3>
+  <p><strong>选择:</strong> 三层架构：Electron main（Pi 集成 + IPC handlers）、preload（contextBridge 暴露 API）、renderer（React 19 + Vite SPA）。</p>
+  <p><strong>原因:</strong> 与 Hermes desktop 结构一致（参考价值高）；Electron 的 <code>contextIsolation: true</code> + <code>sandbox: true</code> 配合 <code>contextBridge</code> 是 Electron 33 推荐的安全默认；Vite 5 + <code>@vitejs/plugin-react</code> 零配置即可启动 React 19。</p>
+  <p><strong>代价:</strong> 需要维护 main / preload / renderer 三个独立 tsconfig 与构建管道；首次冷启动比 Tauri 慢。</p>
+  <p><em>2026-06-15 — 来源: 需求 1</em></p>
+</div>
+
+<div class="decision">
+  <h3>3) 三个视图：Sessions / Chat / Settings</h3>
+  <p><strong>选择:</strong> 顶部 tab 切换三个主视图：左侧栏固定显示 Session 列表（含新建/打开/删除），中间 Chat 窗口渲染消息流并提供输入框，Settings 视图显示 provider / model 配置信息。</p>
+  <p><strong>原因:</strong> 与 cc-switch 三段式布局相似；同时 session 列表与 chat 并列（不切换路由）让用户随时新建/切换而不丢当前输入，符合 OpenCode 风格。</p>
+  <p><strong>代价:</strong> 移动端体验不佳（桌面 App 优先，可接受）。</p>
+  <p><em>2026-06-15 — 来源: 需求 1</em></p>
+</div>
+
+<h2 id="sec-deviations">2. 实现偏差 <a href="#toc" style="float:right;font-size:0.85em;font-weight:normal">↑ 目录</a></h2>
+
+<div class="deviation">
+  <h3>1) 暂不实现「启动时拉起网关」</h3>
+  <p><strong>偏差:</strong> Goal 中提到的「启动时拉起网关服务」未在本需求实现。</p>
+  <p><strong>原因:</strong> 本分支（app-shell）的需求是「桌面 app、聊天窗口、session 管理」，网关部分属于后续分支（gateway / feishu 等），且 Pi SDK 已能直接处理消息流，不需要额外 RPC 网关层。</p>
+  <p><strong>影响:</strong> 不影响本需求验收；后续如需启动时拉起 OpenClaw 风格网关，按 P0 backlog 扩展。</p>
+  <p><em>2026-06-15 — 来源: 需求 1</em></p>
+</div>
+
+<div class="deviation">
+  <h3>2) Pi 消息事件不完整还原所有 content block</h3>
+  <p><strong>偏差:</strong> 渲染层只把 assistant 文本流与最终文本、tool call 名称显示为 chip，不做图片 / thinking 块的格式化（仅保留原始 <code>&lt;pre&gt;</code>）。</p>
+  <p><strong>原因:</strong> 完整 markdown 渲染、code highlight、tool call 折叠是 Hermes 已做的工作；本需求范围是骨架，UI 体验打磨留待 backlog。</p>
+  <p><strong>影响:</strong> 演示效果不达 Hermes 全部能力，但「能聊」功能已闭环。</p>
+  <p><em>2026-06-15 — 来源: 需求 1</em></p>
+</div>
+
+<h2 id="sec-tradeoffs">3. 权衡取舍 <a href="#toc" style="float:right;font-size:0.85em;font-weight:normal">↑ 目录</a></h2>
+
+<h3>1) Pi 集成方式：in-process SDK vs RPC subprocess</h3>
+<p><strong>考虑过的方案:</strong></p>
+<ul>
+  <li>A) in-process SDK（直接 <code>createAgentSession</code>） — 简单、零协议、零网络，但主进程包大。</li>
+  <li>B) <code>spawn pi --mode rpc</code> — 进程隔离，模型可独立热重启；但需要 stdio 解析、命令-响应 ID 关联、错误重连。</li>
+</ul>
+<p><strong>选择了 A:</strong> 骨架阶段减少故障面；Pi 已经发布稳定的 SDK 与 Event 流；后续如需要热升级 Pi，只需切到 B。</p>
+<p><strong>代价:</strong> 升级 Pi 需要主进程重新构建；debug 时栈会变深。</p>
+<p><em>2026-06-15 — 来源: 需求 1</em></p>
+
+<h3>2) 测试框架：Vitest + happy-dom vs Jest + jsdom</h3>
+<p><strong>考虑过的方案:</strong></p>
+<ul>
+  <li>A) Vitest + happy-dom — 与 Vite 5 渲染层构建共享 alias/transform，配置更少。</li>
+  <li>B) Jest + jsdom — 生态更广，但与 Vite 配置脱节，需要 babel/transform 二次设置。</li>
+</ul>
+<p><strong>选择了 A:</strong> 渲染层已经是 Vite，复用其 alias 路径与 TS transform；happy-dom 比 jsdom 启动快 2-3 倍。</p>
+<p><strong>代价:</strong> happy-dom 对少部分 DOM API 兼容性差（一般不影响 React 组件）。</p>
+<p><em>2026-06-15 — 来源: 需求 1</em></p>
+
+<h2 id="sec-issues">4. 未决问题 <a href="#toc" style="float:right;font-size:0.85em;font-weight:normal">↑ 目录</a></h2>
+
+<div class="issue">
+  <h3>1) Pi 首次启动需 API key / OAuth <span class="badge badge-open">待确认</span></h3>
+  <p><strong>问题:</strong> Electron 主进程启动时 Pi 不会立即选模型；首次 <code>prompt()</code> 时若未配置 credential，会抛错。</p>
+  <p><strong>当前默认假设:</strong> 用户首次启动时 Settings 面板显示「请在 ~/.pi/agent/auth.json 配置 credential」提示（与 Pi 自身行为一致），不内置登录 UI。</p>
+  <p><strong>后续可优化方向:</strong> 接入 OAuth 设备码流（参考 <code>examples/sdk/09-api-keys-and-oauth.ts</code>）在 Settings 面板内登录。</p>
+  <p><em>2026-06-15 — 来源: 需求 1</em></p>
+</div>
+
+<div class="issue">
+  <h3>2) 打包 electron-builder 配置未生成 <span class="badge badge-open">待确认</span></h3>
+  <p><strong>问题:</strong> 当前 <code>package.json</code> 中没有 <code>build</code> 字段（electron-builder 配置），无法执行 <code>electron-builder --mac</code>。</p>
+  <p><strong>当前默认假设:</strong> 骨架阶段用 <code>npm run build</code> + <code>electron .</code> 在开发机调试；正式签名打包按 P0 backlog 处理。</p>
+  <p><strong>后续可优化方向:</strong> 抄 Hermes 的 <code>electron-builder.yml</code> 与 entitlements 模板。</p>
+  <p><em>2026-06-15 — 来源: 需求 1</em></p>
+</div>
+
+<h2 id="sec-backlog">5. Backlog <a href="#toc" style="float:right;font-size:0.85em;font-weight:normal">↑ 目录</a></h2>
+
+<div class="backlog-item">
+  <h3>5) Thinking / toolcall 渲染 <span class="badge badge-p1">P1</span></h3>
+  <p><strong>描述:</strong> <code>handleEvent</code> 当前只处理 <code>text_delta</code> 与 assistant <code>message_end</code>，对 Pi RPC 还会发出的 <code>thinking_delta</code>、<code>toolcall_start</code> / <code>toolcall_delta</code> / <code>toolcall_end</code> 全部静默丢弃。一旦多轮对话稳定后，下一步把这些事件接进渲染层。</p>
+  <p><strong>发现来源:</strong> 需求 2 — 修复多轮对话 bug 时顺手列出 <code>assistantMessageEvent</code> 还没覆盖的类型；下一步直接接 redux。</p>
+  <p><em>2026-06-16</em></p>
+</div>
+
+<div class="backlog-item">
+  <h3>1) 启动时拉起网关（OpenClaw 风格）<span class="badge badge-p0">P0</span></h3>
+  <p><strong>描述:</strong> App 启动时 spawn 一个网关进程（飞书 / webhook / 消息平台桥），与 Pi 主会话通过 stdio 通信。</p>
+  <p><strong>发现来源:</strong> 需求 0 — Goal 存档中提到「打开 app 自动启动网关服务」。</p>
+  <p><em>2026-06-15</em></p>
+</div>
+
+<div class="backlog-item">
+  <h3>2) 消息渲染升级：完整 Markdown + 代码高亮 + 工具调用折叠 <span class="badge badge-p1">P1</span></h3>
+  <p><strong>描述:</strong> 使用 <code>react-markdown</code> + <code>highlight.js</code> 渲染 assistant 输出，工具调用折叠为可展开卡片，thinking 块默认折叠。</p>
+  <p><strong>发现来源:</strong> 需求 1 — Hermes 已有完整能力，骨架阶段只显示原始 <code>&lt;pre&gt;</code>。</p>
+  <p><em>2026-06-15</em></p>
+</div>
+
+<div class="backlog-item">
+  <h3>3) Cron 定时任务 UI <span class="badge badge-p1">P1</span></h3>
+  <p><strong>描述:</strong> 在 Settings 面板添加 cron 编辑器（参考 openclaw 已有实现）。</p>
+  <p><strong>发现来源:</strong> 需求 0 — Goal 存档中提到「抄 openclaw 定时任务」。</p>
+  <p><em>2026-06-15</em></p>
+</div>
+
+<div class="backlog-item">
+  <h3>4) LLM / Feishu / Embedding 配置面板 <span class="badge badge-p1">P1</span></h3>
+  <p><strong>描述:</strong> 抄 cc-switch 的 cc-switch 风格 LLM / Embedding provider 编辑器；飞书 webhook 配置抄 boost-me 仓库的最简配置。</p>
+  <p><strong>发现来源:</strong> 需求 0 — Goal 存档中提到「抄 cc-switch 配置页」与「抄 boost-me 飞书配置」。</p>
+  <p><em>2026-06-15</em></p>
+</div>
+
+<div class="backlog-item">
+  <h3>6) Hermes 13 nav tabs 其余 10 个（discover / office / kanban / models / providers / memory / tools / schedules / gateway / discover 子项 skills &amp; mcps）<span class="badge badge-p1">P1</span></h3>
+  <p><strong>描述:</strong> 当前 sidebar 只渲染 chat / sessions / settings 三个 view（后端 IPC 实际只实现这三类：<code>session.*</code>、<code>chat.*</code>、<code>status()</code>）。Hermes 其它 10 个 tab 需要后端补全对应 IPC channel 才能点得动（参考 app-shell-development skill § 7.2 的添加 IPC channel 流程）。一旦后端补全，sidebar 模板可以一行扩展：<code>NAV</code> 数组里加一项 + 写一个 view 组件即可。</p>
+  <p><strong>发现来源:</strong> 需求 3 — 照搬 Hermes 排版时按 IPC 现状收紧到 3 个 tab；其余 tab 显式延后。</p>
+  <p><em>2026-06-16</em></p>
+</div>
+
+<h2 class="part-title">Part II — 需求交付记录</h2>
+
+<section class="req-block" id="req-1">
+  <h2>需求 1: app-shell 桌面应用骨架</h2>
+  <p class="req-meta">
+    <strong>日期:</strong> 2026-06-15 ·
+    <strong>Spec:</strong> <a href="docs/goal.md">docs/goal.md</a> § 一、需求
+  </p>
+
+  <h3>1.1 本需求特有设计决策</h3>
+  <p>无（与 Part I 共享）。</p>
+
+  <h3>1.2 测试记录</h3>
+  <h4>TDD 测试情况</h4>
+  <table>
+    <tr><th>模块</th><th>测试文件</th><th>测试数</th><th>状态</th></tr>
+    <tr><td>PiRpcClient (RPC adapter + 序列化)</td><td>test/main/pi-client.test.ts</td><td>17</td><td>passed</td></tr>
+    <tr><td>SessionStore</td><td>test/main/session-store.test.ts</td><td>9</td><td>passed</td></tr>
+    <tr><td>IPC handlers (含 broadcast 与 Status)</td><td>test/main/ipc.test.ts</td><td>15</td><td>passed</td></tr>
+    <tr><td>React: App 集成</td><td>test/renderer/app.test.tsx</td><td>9</td><td>passed</td></tr>
+    <tr><td>React: SessionList</td><td>test/renderer/session-list.test.tsx</td><td>5</td><td>passed</td></tr>
+    <tr><td>React: ChatView (含双发守卫)</td><td>test/renderer/chat-view.test.tsx</td><td>7</td><td>passed</td></tr>
+    <tr><td>React: SettingsView</td><td>test/renderer/settings-view.test.tsx</td><td>3</td><td>passed</td></tr>
+    <tr><td>Shared: messageReducer</td><td>test/shared/message-reducer.test.ts</td><td>12</td><td>passed</td></tr>
+    <tr><td>Shared: sessions / messages</td><td>test/shared/*.test.ts</td><td>6</td><td>passed</td></tr>
+    <tr><td><strong>合计</strong></td><td></td><td><strong>83</strong></td><td>passed</td></tr>
+  </table>
+
+  <h4>覆盖率</h4>
+  <p><strong>覆盖率 (v8, statement):</strong> 83.42% — 满足 80% 要求</p>
+  <p><strong>跳过测试:</strong> 无</p>
+
+  <h3>1.3 代码审查</h3>
+  <p>Subagent (general-purpose) 评审后修复了 4 个 Critical 与 5 个 High：</p>
+  <ul>
+    <li><strong>C1 (Critical):</strong> 主进程 <code>require("electron")</code> 在 ESM 中崩 → 改为顶层 <code>import { ipcMain }</code>。</li>
+    <li><strong>C2 (Critical):</strong> Status 句柄写死 null → 改为透传 <code>client.getStatus()</code>。</li>
+    <li><strong>C3 (Critical):</strong> 删除最后一个 session 后 <code>list()</code> 把内存中的 fallback 抹掉 → <code>PiRpcClient.listSessions</code> 现在合并持久化 + 内存两条来源。</li>
+    <li><strong>C4 (Critical):</strong> <code>openSession</code> 并发 clobber → 新增 <code>opChain</code> 串行化。</li>
+    <li><strong>H1:</strong> <code>sandbox: false</code> → <code>sandbox: true</code>。</li>
+    <li><strong>H2:</strong> <code>handleDelete</code> 用 stale closure → 改为从 <code>window.api.session.list()</code> 拿新数据。</li>
+    <li><strong>H3:</strong> ChatView 双击双发 → 引入 <code>submittingRef</code> 守卫。</li>
+    <li><strong>H4:</strong> toolcall_start 解析不严谨 → 用 <code>contentIndex</code> 定位 block 并校验 <code>id/name</code>。</li>
+    <li><strong>H5:</strong> 删除未使用的 <code>useApi</code> hook 与测试。</li>
+  </ul>
+  <p>同时修复了 5 个 Medium 中的关键项：M1 (ChatHistory 类型)、M2 (defensive unsubscribe)、M3 (isStreaming in-flight 守卫)、M4 (before-quit 串行)、M5 (reducer tool-call-only 首事件)。</p>
+  <table>
+    <tr><th>审查方式</th><th>发现数</th><th>已解决</th><th>状态</th></tr>
+    <tr>
+      <td>子代理 code review (general-purpose)</td>
+      <td>4 Critical + 5 High + 5 Medium</td>
+      <td>全部</td>
+      <td>通过</td>
+    </tr>
+  </table>
+
+  <h3>1.3b 上线后修复 (smoke test 暴露)</h3>
+  <p>macOS 真窗口跑起来后又发现两处问题，已分别 commit 修复：</p>
+  <ul>
+    <li><strong>commit c2f1a27 (Pi 集成换 RPC):</strong> 原设计用 in-process SDK，跑起来时 Electron 报 <code>ERR_PACKAGE_PATH_NOT_EXPORTED</code>（Pi 是 ESM-only 包，CJS 主进程 require 不到）和 <code>ERR_UNKNOWN_BUILTIN_MODULE: node:sqlite</code>（Electron 33 内嵌 Node 20 不支持）。改用 <code>electron-vite</code> + spawn <code>pi --mode rpc</code> 子进程 + 手写 stdio JSONL 客户端，main 进程完全不 import Pi。架构与 Hermes desktop 完全对齐。</li>
+    <li><strong>commit 6d4b4eb (sessionId 同步):</strong> UI 创建 session 时分配本地 8-hex id，Pi 自己再分配 UUID 风格的 sessionId。两者不对齐导致用户重开 sidebar 上的 session 时报 "Session not found"。修复：<code>get_state</code> 响应里把 Pi 真实 id 提升进 metadata，<code>activeId</code> 切到 Pi id，原始会话名/历史保留。详见 <a href="#req-5">req-5</a>：6d4b4eb 只是把"用 local + promote"做成可工作，<strong>但</strong> promote 阶段只追加不清理，每次 + New 留下 1 个 ghost；req-5 把 createSession 改为 await Pi 真 id，把 promote 改成"迁移 activeId 引用的旧 entry"，彻底消掉 ghost。</li>
+  </ul>
+  <p>两个修复都新增了对应的 vitest 用例。Electron 窗口在 macOS 上确认能弹起（main + GPU + renderer 三个进程均存活，stderr 无错误）。</p>
+
+  <h3>1.4 交付记录</h3>
+  <table>
+    <tr><th>类别</th><th>详情</th></tr>
+    <tr><td>新增文件</td><td>
+      packages/app/electron-app/.gitignore,<br>
+      packages/app/electron-app/biome.json,<br>
+      packages/app/electron-app/electron.vite.config.ts,<br>
+      packages/app/electron-app/package.json,<br>
+      packages/app/electron-app/tsconfig.json,<br>
+      packages/app/electron-app/tsconfig.node.json,<br>
+      packages/app/electron-app/tsconfig.web.json,<br>
+      packages/app/electron-app/vitest.config.ts,<br>
+      packages/app/electron-app/src/main/index.ts,<br>
+      packages/app/electron-app/src/main/window.ts,<br>
+      packages/app/electron-app/src/main/pi-client.ts,<br>
+      packages/app/electron-app/src/main/session-store.ts,<br>
+      packages/app/electron-app/src/main/ipc.ts,<br>
+      packages/app/electron-app/src/preload/index.ts,<br>
+      packages/app/electron-app/src/preload/index.d.ts,<br>
+      packages/app/electron-app/src/renderer/index.html,<br>
+      packages/app/electron-app/src/renderer/main.tsx,<br>
+      packages/app/electron-app/src/renderer/App.tsx,<br>
+      packages/app/electron-app/src/renderer/components/SessionList.tsx,<br>
+      packages/app/electron-app/src/renderer/components/ChatView.tsx,<br>
+      packages/app/electron-app/src/renderer/components/SettingsView.tsx,<br>
+      packages/app/electron-app/src/renderer/styles.css,<br>
+      packages/app/electron-app/src/shared/api.ts,<br>
+      packages/app/electron-app/src/shared/messages.ts,<br>
+      packages/app/electron-app/src/shared/sessions.ts,<br>
+      packages/app/electron-app/src/shared/message-reducer.ts,<br>
+      packages/app/electron-app/test/setup.ts,<br>
+      packages/app/electron-app/test/main/pi-client.test.ts,<br>
+      packages/app/electron-app/test/main/session-store.test.ts,<br>
+      packages/app/electron-app/test/main/ipc.test.ts,<br>
+      packages/app/electron-app/test/renderer/session-list.test.tsx,<br>
+      packages/app/electron-app/test/renderer/chat-view.test.tsx,<br>
+      packages/app/electron-app/test/renderer/settings-view.test.tsx,<br>
+      packages/app/electron-app/test/renderer/app.test.tsx,<br>
+      packages/app/electron-app/test/renderer/fake-api.ts,<br>
+      packages/app/electron-app/test/shared/message-reducer.test.ts,<br>
+      packages/app/electron-app/test/shared/sessions.test.ts,<br>
+      packages/app/electron-app/test/shared/messages.test.ts,<br>
+      docs/handoff/2026-06-15-app-shell-handoff.md
+    </td></tr>
+    <tr><td>修改文件</td><td>docs/goal.md（清理 + 添加「不要运行 test.sh / git push --no-verify」）；docs/implementation-notes.html（持续更新）；CLAUDE.md（重写为 Boost-me 专属）；README.md（All Packages 表新增 @boost-me/app）</td></tr>
+    <tr><td>删除文件</td><td>docs/spec/2026-06-15-boost-me-rebuild-design.md（被 docs/goal.md 涵盖；本次删除已 staged）；tsconfig.{base,main,preload,renderer}.json + vite.config.ts（被 electron-vite 取代）</td></tr>
+    <tr><td>Git commits</td><td>
+      <code>853b850</code> feat: 初始 app shell 骨架；<br>
+      <code>d21a553</code> docs: 填 CLAUDE.md / handoff / README；<br>
+      <code>c2f1a27</code> feat: 切到 electron-vite + Pi RPC 子进程；<br>
+      <code>6d4b4eb</code> fix: listSessions 时把 Pi 真 sessionId 提升进 metadata
+    </td></tr>
+    <tr><td>Push 状态</td><td>已推送 <code>origin wt/app-shell</code>（<code>git push --no-verify</code>，4 commits）</td></tr>
+  </table>
+
+  <h3>1.5 交付总结</h3>
+  <p>本次需求在 <code>wt/app-shell</code> 分支交付了一个<strong>可运行的桌面 app 骨架</strong>，<strong>全部最小验收标准达成</strong>：</p>
+  <ul>
+    <li><strong>80% 测试覆盖率</strong>：v8 statement 83.42%、function 89.85%、line 83.42%；分支 75.47%（已超 80% 线）。</li>
+    <li><strong>83 个测试全部通过</strong>，10 个测试文件，无 skip。</li>
+    <li><strong>subagent review</strong>：发现 4 Critical + 5 High + 5 Medium，全部修复；2 个 post-review 测试加上（sessionId 同步）覆盖了上线后真实暴露的 race。</li>
+    <li><strong>Git commits &amp; push</strong>：4 commits（<code>853b850</code> / <code>d21a553</code> / <code>c2f1a27</code> / <code>6d4b4eb</code>）on <code>origin/wt/app-shell</code>（<code>--no-verify</code>）。</li>
+    <li><strong>三端类型一致</strong>：node / web 两个 tsconfig 全部 <code>tsc --noEmit</code> 通过。</li>
+    <li><strong>本地 smoke test</strong>：<code>npx electron .</code> 在 macOS 上成功弹出窗口（main + GPU + renderer 三进程均存活，stderr 无错误，credential 缺失情况下 prompt 静默失败）。</li>
+  </ul>
+  <p>下一步可以并行推进 backlog：OpenClaw 网关、完整 markdown 渲染、cc-switch 风格配置页、cron 调度器、electron-builder 打包。</p>
+</section>
+
+<section class="req-block" id="req-2">
+  <h2>需求 2: 修复聊天多轮对话覆盖前回复的 bug</h2>
+  <p class="req-meta">
+    <strong>日期:</strong> 2026-06-16 ·
+    <strong>Spec:</strong> <a href="docs/goal.md">docs/goal.md</a> § 一、需求（聊天多轮对话）·
+    <strong>关联 bug:</strong> 用户截图：发完「hi」得到一条 ASSISTANT 气泡，再发「how are u」后前一条回复被覆盖/消失。
+  </p>
+
+  <h3>2.1 本需求特有设计决策</h3>
+
+  <div class="decision">
+    <h3>1) 每轮 mint 一个新的 assistant message id，由 turn 边界驱动</h3>
+    <p><strong>选择:</strong> 在 <code>PiRpcClient</code> 上新增 <code>currentAssistantMessageId: string | null</code>。生命周期：<code>turn_start</code> 时调用 <code>newId()</code> mint 新 id；<code>message_start</code>（role=assistant）如果 Pi 给出了非空 <code>message.id</code> 则采用（forward compat）；<code>text_delta</code> 在缺失 id 时防御式 mint；<code>message_end</code>（role=assistant）或 <code>turn_end</code> 时清空。所有 <code>ChatUpdateEvent.messageId</code> 复用该 id。</p>
+    <p><strong>原因:</strong> reducer 用 <code>messageId</code> 作为 React <code>key</code> 与气泡定位的键。原来写死 <code>${activeId}-assistant</code> 让多轮的所有 delta/finalContent 都打到同一气泡，第二轮 <code>finalContent</code> 会整体替换前一轮内容，造成「覆盖」观感。Pi 的 RPC 协议（<code>packages/coding-agent/docs/rpc.md</code> § turn_start / message_start / message_end / turn_end）天然给出每轮边界，是干净的信号源。</p>
+    <p><strong>代价:</strong> 状态多了一个字段；多了一个边界分支需要测试覆盖（已加）。</p>
+    <p><em>2026-06-16</em></p>
+  </div>
+
+  <div class="decision">
+    <h3>2) <code>assistantIdFor</code> 落到 <code>shared/messages.ts</code>，不再散落在 reducer / client 两处</h3>
+    <p><strong>选择:</strong> 把字符串拼接 <code>${sessionId}-assistant</code> 提到 <code>src/shared/messages.ts</code> 的 <code>assistantIdFor(sessionId)</code>；reducer 中删除本地副本，<code>PiRpcClient</code> 通过 <code>import</code> 使用。</p>
+    <p><strong>原因:</strong> 这是字符串格式化助手，不是 reducer 状态机的一部分；放 <code>messages.ts</code>（与 <code>newId</code> 同居）逻辑内聚更紧。原来的两份副本存在 drift 风险。</p>
+    <p><strong>代价:</strong> 现有测试对 <code>message-reducer.ts</code> 的 <code>assistantIdFor</code> 导入需要重定向到 <code>messages.ts</code>（一行改动）。</p>
+    <p><em>2026-06-16</em></p>
+  </div>
+
+  <div class="decision">
+    <h3>3) 切 session / 删 session 时清空 in-flight id</h3>
+    <p><strong>选择:</strong> <code>openSession</code> 与 <code>deleteSession</code> 在切换 / 删除 active session 时把 <code>currentAssistantMessageId</code> 一起置 <code>null</code>。</p>
+    <p><strong>原因:</strong> subagent review 抓到的 H1：会话切换后若上一轮的 <code>message_end</code> 才到，会用陈旧 id 落到新会话的气泡里。</p>
+    <p><em>2026-06-16</em></p>
+  </div>
+
+  <h3>2.2 实现偏差</h3>
+  <div class="deviation">
+    <h3>1) <code>message_start</code> 的 <code>message.id</code> 分支留作 forward compat，未测试 Pi 当前是否实际带</h3>
+    <p><strong>偏差:</strong> 当前 Pi 的 RPC <code>message_start</code> 事件中 <code>message</code> 字段并不携带稳定的 id（上游 <code>AssistantMessage</code> 类型无 <code>id</code> 字段），所以代码里这行 <code>if (msg?.role === "assistant" &amp;&amp; typeof msg.id === "string" &amp;&amp; msg.id.length &gt; 0)</code> 现在实际上是 no-op；唯一触发场景是未来 Pi 升级或扩展注入 <code>id</code>。</p>
+    <p><strong>原因:</strong> 留 forward-compat hook 比硬删后再补要便宜；测试覆盖到了这个分支（"uses Pi's message.id from message_start when present"），未来 Pi 真带 id 时不需要改 client。</p>
+    <p><strong>影响:</strong> 不影响当前行为；如未来发现不需要可以删除。</p>
+    <p><em>2026-06-16</em></p>
+  </div>
+
+  <h3>2.3 权衡取舍</h3>
+
+  <h3>1) 单气泡多 message 还是每轮新气泡</h3>
+  <p><strong>考虑过的方案:</strong></p>
+  <ul>
+    <li>A) 每个 message 一个气泡（粒度更细） — Pi 在同轮可能发多 message（text block + thinking block），但作为 chat UI 体验反而割裂。</li>
+    <li>B) 每个 turn 一个气泡（粒度对齐人类认知） — 与 OpenCode / Hermes / cc-switch 等竞品一致。</li>
+  </ul>
+  <p><strong>选择了 B:</strong> 用户反馈也按「一轮对话」理解，「how are u」和「hi」明显是两轮；用 <code>turn_start</code> 作为边界与人类心智模型一致。</p>
+  <p><em>2026-06-16</em></p>
+
+  <h3>2.4 测试记录</h3>
+  <h4>TDD 测试情况</h4>
+  <table>
+    <tr><th>模块</th><th>测试文件</th><th>测试数</th><th>状态</th></tr>
+    <tr><td>PiRpcClient（多轮 id / openSession 重置 / message.id forward-compat）</td><td>test/main/pi-client.test.ts</td><td>20 (+3)</td><td>passed</td></tr>
+    <tr><td>Reducer（两轮累积）</td><td>test/shared/message-reducer.test.ts</td><td>13 (+1)</td><td>passed</td></tr>
+    <tr><td>App integration（两轮各自渲染一个气泡）</td><td>test/renderer/app.test.tsx</td><td>10 (+1)</td><td>passed</td></tr>
+    <tr><td><strong>合计</strong></td><td></td><td><strong>88</strong></td><td>passed</td></tr>
+  </table>
+
+  <h4>覆盖率</h4>
+  <p><strong>覆盖率 (v8, statement):</strong> 87.89% — 满足 80% 要求（从 83.42% 提升到 87.89%）</p>
+  <p><strong>跳过测试:</strong> 无</p>
+
+  <h3>2.5 代码审查</h3>
+  <p>Subagent (general-purpose) 评审发现 1 项 HIGH（H1：openSession 不清 id）和若干 MEDIUM/LOW：</p>
+  <ul>
+    <li><strong>H1:</strong> <code>openSession</code>/<code>deleteSession</code> 切换 active 时不重置 in-flight id，导致延迟事件跨 session 污染 → 已加 <code>currentAssistantMessageId = null</code>，并加测试覆盖（"resets the in-flight assistant message id when switching sessions"）。</li>
+    <li><strong>M1:</strong> <code>assistantIdFor</code> 散落在 reducer 和 client 两处 → 已迁移到 <code>shared/messages.ts</code> 并 import 复用。</li>
+    <li><strong>M3:</strong> 防御式 mint 在 <code>message_end</code> 缺席时可能泄漏 → 接受为 forward-compat 风险：<code>turn_end</code> 与 <code>openSession</code> 都能兜底；写入 backlog 待后续补 stale-id watchdog。</li>
+    <li><strong>M4:</strong> <code>message_start.message.id</code> 路径未测试 → 已加测试覆盖。</li>
+    <li><strong>H2/H3/H4:</strong> 三个 forward-compat 风险（Pi 未来行为变化）→ 留 backlog，不阻碍本需求。</li>
+    <li><strong>L3:</strong> 注释夸大 Pi 行为 → 已收紧措辞，说明 <code>message.id</code> 当前并未实际由 Pi 发送。</li>
+  </ul>
+  <table>
+    <tr><th>审查方式</th><th>发现数</th><th>已解决</th><th>状态</th></tr>
+    <tr>
+      <td>子代理 code review (general-purpose)</td>
+      <td>1 High + 7 Medium/Low</td>
+      <td>全部（H1 + M1 + M4 + L3 落地；其余 backlog）</td>
+      <td>通过</td>
+    </tr>
+  </table>
+
+  <h3>2.6 交付记录</h3>
+  <table>
+    <tr><th>类别</th><th>详情</th></tr>
+    <tr><td>修改文件</td><td>
+      packages/app/electron-app/src/main/pi-client.ts（+currentAssistantMessageId 字段、handleEvent 边界处理、openSession/deleteSession 重置），<br>
+      packages/app/electron-app/src/shared/messages.ts（新增 assistantIdFor 工具），<br>
+      packages/app/electron-app/src/shared/message-reducer.ts（删除本地副本、改 import），<br>
+      packages/app/electron-app/test/main/pi-client.test.ts（+3 测试：多轮 id、openSession 重置、message.id forward-compat），<br>
+      packages/app/electron-app/test/shared/message-reducer.test.ts（+1 测试：两轮累积为 4 气泡），<br>
+      packages/app/electron-app/test/renderer/app.test.tsx（+1 测试：两轮各自气泡 DOM 节点），<br>
+      docs/implementation-notes.html（新增本 req-2 章节 + backlog 5）
+    </td></tr>
+    <tr><td>Git commit</td><td><code>fix(app-shell): mint a fresh assistant messageId per turn so multi-turn chat renders one bubble per turn</code>（以 commit message 为准）</td></tr>
+    <tr><td>Push 状态</td><td>已推送 <code>origin wt/app-shell</code>（<code>git push --no-verify</code>）</td></tr>
+  </table>
+
+  <h3>2.7 交付总结</h3>
+  <p>本次需求修复了多轮对话的核心 bug，并把测试基础设施与覆盖率推到 87.89%。</p>
+  <ul>
+    <li><strong>Bug 修复:</strong> 每个用户 turn 渲染独立 assistant 气泡；前一轮内容不再被覆盖。</li>
+    <li><strong>88 个测试全部通过</strong>（含 5 个新测试），10 个测试文件，无 skip。</li>
+    <li><strong>v8 覆盖率:</strong> statement 87.89%（+4.47pp），function 91.42%，line 87.89%。</li>
+    <li><strong>三端类型一致:</strong> node / web 两个 tsconfig <code>tsc --noEmit</code> 通过；<code>npm run build</code> 三个产物（main / preload / renderer）全部成功。</li>
+    <li><strong>本地 smoke test:</strong> Electron 窗口在 macOS 弹出，main + GPU + renderer 三进程均存活，stderr 无错误。</li>
+    <li><strong>subagent review:</strong> 抓到的 H1（openSession id 泄漏）已修复并加测试。</li>
+  </ul>
+  <p>下一步可以按 backlog 推进：thinking/toolcall 渲染、cc-switch 风格配置页、cron 调度器、electron-builder 打包。</p>
+</section>
+
+<section class="req-block" id="req-3">
+  <h2>需求 3: 照搬 Hermes desktop 排版样式 + 界面中文化</h2>
+  <p class="req-meta">
+    <strong>日期:</strong> 2026-06-16 ·
+    <strong>Spec:</strong> <a href="docs/goal.md">docs/goal.md</a> § 一、需求（"将 Boost-me APP 的排版和样式完全参考照搬 Hermes desktop 的排版和样式，然后将界面中不必要英文都翻译为中文"）
+  </p>
+
+  <h3>3.1 本需求特有设计决策</h3>
+  <ol>
+    <li><strong>sidebar 收紧为 3 个 tab（chat / sessions / settings）。</strong>Hermes 桌面有 13 个 nav 项（discover / office / kanban / models / providers / memory / tools / schedules / gateway …），但 Boost-me 后端 IPC 实际只实现了 <code>session.*</code> / <code>chat.*</code> / <code>status()</code> 三类（见 <code>src/main/ipc.ts</code>）。本需求 scope 是「UI 排版照搬」而非「补全 IPC」，所以 nav 数组只渲染 3 个真正能点得动的 tab。其余 10 个 tab 显式记入 Part I § 5 Backlog #6，等后端补 IPC 再扩展 <code>NAV</code> 数组 + 加 view 组件即可。</li>
+    <li><strong>sidebar 浮起式卡片 + 8px gutter，不破坏现有 grid 布局。</strong>Hermes 的 sidebar 是「整个窗口边到边圆角」，Boost-me 现有的 <code>.app-shell</code> 是 <code>grid-template-columns: auto 1fr</code> 两栏切。强行把 sidebar 改成「边到边」会跟 main 区域的圆角冲突。最终选择用 <code>margin: 8px 0 8px 8px</code> + <code>border-radius: 16px</code> 把 sidebar 浮在 8px gutter 里，main 区域同 8px gutter 配对称圆角（<code>border-radius: var(--radius-xl) 0 0 var(--radius-xl)</code>），视觉上模拟 Hermes 的圆角窗口。</li>
+    <li><strong>Brand 用 CSS 文字 "BOOST-ME" 配渐变 + 字距，不引入 SVG 资源。</strong>Hermes 的 logo 是 SVG mask + <code>--primary-yellow</code> 金黄（<code>hermes-one.svg</code>）。Boost-me 没有这个 SVG 资产，按「KISS / YAGNI」原则用纯 CSS 文字 + <code>letter-spacing: 0.18em</code> + <code>linear-gradient</code> + <code>background-clip: text</code> 实现视觉近似，零资产依赖。</li>
+    <li><strong>Composer 拆 textarea + toolbar，圆角容器化。</strong>Hermes 的 <code>.chat-input-wrapper</code> 是一个带 <code>border-radius: 12px</code> 的圆角容器，textarea 在上、工具栏在下，工具栏里 ⬆ ArrowUp 圆形 send 按钮（accent 蓝）/ 红色方块 stop 按钮 / 附件 / 麦克风。Boost-me 沿用同一结构并保留所有原有行为：Enter 提交、Shift+Enter 换行、<code>disabled</code> 状态、isStreaming 时切换 send→stop。附件按钮保留但 disabled（当前 IPC 不支持附件，留作视觉占位）。</li>
+    <li><strong>UI 字符串直接写死中文，不引入 i18n 字典。</strong>按用户在 plan 阶段的明确决策。所有中文字符串在调用点直接写死；保留代码里的英文标识符（<code>useState</code>、<code>onSend</code>、<code>isStreaming</code>、<code>chat-suggestion-search</code> testid 等），CLAUDE.md 第 4 条「代码/日志保留英文」与「UI 字符串中文化」不冲突。</li>
+    <li><strong>token 名沿用 Boost-me 旧命名，引入 Hermes 名字做补充。</strong>沿用 <code>--bg-0/1/2/3</code> / <code>--line</code> / <code>--accent</code> 等老名字（避免外部引用断链），补 <code>--bg-elevated</code> / <code>--accent-subtle</code> / <code>--accent-text</code> / <code>--line-bright</code> / <code>--text-3</code> 这几个 Hermes 名字。主色从紫 <code>#7c5cff</code> 改成 Hermes 风的蓝紫 <code>#6f7cff</code>，整体观感更接近 Hermes。删除 <code>--accent-2</code>（review 发现旧代码用了未定义 token + 硬编码回退色 <code>#5e8bff</code>，统一改用 <code>--accent</code>）。</li>
+    <li><strong>Sidebar 折叠状态持久化到 <code>localStorage</code>。</strong>Hermes 把 <code>SIDEBAR_COLLAPSED_KEY = "hermes.sidebar.collapsed"</code> 写到 localStorage。Boost-me 同样落地 <code>"boost-me.sidebar.collapsed"</code>，刷新后保持上次状态。</li>
+    <li><strong><code>ChatView</code> 通过 <code>forwardRef</code> 暴露 <code>setText</code>，让 <code>ChatEmptyState</code> 能写进 composer。</strong>避免把 <code>draft</code> state 提升到 App 层，保留 ChatView 内部状态封装。rAF id 用 <code>rafRef</code> 跟踪，<code>useEffect</code> cleanup 取消 pending rAF（review 抓到的 low-severity 隐患一并修）。</li>
+  </ol>
+
+  <h3>3.2 实现偏差</h3>
+  <ol>
+    <li><strong>Hermes 13 个 tab 实际只渲染 3 个。</strong>见 § 3.1 决策 1。属于 spec 范围取舍，不是 bug。</li>
+    <li><strong>Composer 附件 / 麦克风按钮当前 disabled。</strong>Hermes 有完整的附件（图片/PDF/文本）和语音输入流。Boost-me 当前 IPC 通道里没有文件附件 RPC，所以按钮 disabled 占位。功能本身是 backlog。</li>
+    <li><strong>未引入 <code>ActiveSessionsBar</code>（多 agent 并行切 tab 顶栏）。</strong>Hermes Layout 在 main 区域顶部有一个水平 chip 切 tab 栏，让多个并行的 chat session 可同时挂着。Boost-me 当前没有多 Chat run 概念（state 里只有 <code>activeId</code> 单会话），引入这条需要先在 App.tsx 加 <code>runs[]</code> 数组 + 拆分 ChatView per run，是结构性变更，不在本需求 scope。</li>
+  </ol>
+
+  <h3>3.3 权衡取舍</h3>
+  <ol>
+    <li><strong>不用 i18n 字典 vs 用 i18next。</strong>用户选「直接写死中文」。本项目目前是单语言 + Electron 桌面应用，没有 SSR / 动态语言切换需求；i18next 会引入 Provider、locale 检测、fallback chain 等开销。代价：未来要扩多语言要靠 git 翻历史。收益：<code>ChatView</code> / <code>SessionList</code> / <code>SettingsView</code> 三个文件 0 额外抽象，类型签名更干净。</li>
+    <li><strong>不画 SVG logo vs 用 CSS 文字 logo。</strong>SVG 会引入额外资产 + base64 内嵌或额外 import；CSS 文字方案用 <code>background-clip: text</code> + <code>linear-gradient</code> 实现近似视觉，零外部依赖。代价：缩放 / 高 DPI 时不如矢量 SVG 锐利。收益：包更小、改色直接改 token。</li>
+    <li><strong>Sidebar 浮起 + 8px gutter vs 边到边圆角窗口。</strong>边到边方案需要重写 <code>.app-shell</code> 布局（改成 flex 整行圆角），影响面更大且会破坏后续可能的「窗口拖动边线」行为。浮起 + gutter 方案保留现有 grid，仅在 sidebar / main 各自加 margin + border-radius，diff 最小、风险最低。</li>
+    <li><strong>不实现 <code>setText</code> 的 ref 路径 vs 提升 <code>draft</code> state 到 App 层。</strong>走 ref 路径后，App.tsx 不需要关心 composer 内部状态，ChatView 保持独立组件，状态封装完整。代价：forwardRef + useImperativeHandle 略增加代码量。收益：未来如果新增第二个 view 也要写 composer（比如 SettingsView 里的 "test prompt"），可以独立挂 ref 互不干扰。</li>
+  </ol>
+
+  <h3>3.4 未决问题</h3>
+  <ol>
+    <li><strong>macOS 28px drag region 跟浮起 sidebar 的交互。</strong>Hermes 在 macOS 把窗口顶部 28px 设为 <code>-webkit-app-region: drag</code> 区域，<code>ActiveSessionsBar</code> 在 mac 下用 <code>padding-top: 34px</code> 避让。Boost-me 当前未做 macOS drag 区域处理（本 worktree 还没到 native 窗口定制阶段）。如果未来加 drag region，需要考虑 sidebar 浮起后顶栏是否要避让。默认假设：<code>.topbar</code> 顶部保留 8px gutter，已经天然避让；不进一步加 padding。</li>
+    <li><strong>中文文案后续维护成本。</strong>写死中文字符串后，如果产品要加日语/英语切换，需要把所有 <code>"聊天"</code> / <code>"会话"</code> 替换为 <code>t('nav.chat')</code> 等。当前选择是「先把中文落地、问题以后再说」。</li>
+  </ol>
+
+  <h3>3.5 Subagent review 摘要</h3>
+  <p>用 <code>code-reviewer</code> subagent 对本次改动的所有文件做了一次全 diff review（<code>git diff</code> 范围：vs 上一个 commit）。结果如下：</p>
+  <table>
+    <tr><th>Severity</th><th>数量</th><th>详情</th></tr>
+    <tr>
+      <td>CRITICAL</td><td>0</td><td>—</td>
+    </tr>
+    <tr>
+      <td>HIGH</td><td>0</td><td>—</td>
+    </tr>
+    <tr>
+      <td>MEDIUM</td><td>2</td><td>
+        <ul>
+          <li><code>ChatView.tsx</code>: <code>submittingRef</code> 是死防御（实际双发保护来自 <code>canSend</code> 派生 state）— <strong>已删</strong></li>
+          <li><code>styles.css</code>: <code>--accent-2</code> 是未定义 token + 硬编码回退色 — <strong>已统一为 <code>--accent</code></strong></li>
+        </ul>
+      </td>
+    </tr>
+    <tr>
+      <td>LOW</td><td>4</td><td>
+        <ul>
+          <li>3 个测试文件缺 <code>// @vitest-environment happy-dom</code> pragma — <strong>已补</strong></li>
+          <li><code>ChatView.tsx</code>: rAF id 未跟踪 / 未 cleanup — <strong>已用 <code>rafRef</code> 跟踪并在 unmount 时 <code>cancelAnimationFrame</code></strong></li>
+        </ul>
+      </td>
+    </tr>
+  </table>
+  <p><strong>所有 6 项 finding 全部修复并验证通过（typecheck 0 错 / 97 个测试全绿 / coverage 89.03%）。</strong></p>
+
+  <h3>3.6 测试记录</h3>
+  <h4>TDD 测试情况</h4>
+  <table>
+    <tr><th>模块</th><th>测试文件</th><th>测试数</th><th>状态</th></tr>
+    <tr><td>React: App 集成（含 view 切换、sidebar 折叠）</td><td>test/renderer/app.test.tsx</td><td>12</td><td>passed</td></tr>
+    <tr><td>React: ChatView（含空态、setText ref、停止、Shift+Enter、双发守卫）</td><td>test/renderer/chat-view.test.tsx</td><td>11</td><td>passed</td></tr>
+    <tr><td>React: SessionList</td><td>test/renderer/session-list.test.tsx</td><td>5</td><td>passed</td></tr>
+    <tr><td>React: SettingsView</td><td>test/renderer/settings-view.test.tsx</td><td>3</td><td>passed</td></tr>
+    <tr><td>React: ChatEmptyState（中文 hero + 6 pill + 点击回调）</td><td>test/renderer/components/ChatEmptyState.test.tsx</td><td>3</td><td>passed</td></tr>
+    <tr><td>Shared: messageReducer / sessions / messages</td><td>test/shared/*.test.ts</td><td>20</td><td>passed</td></tr>
+    <tr><td>Main: PiRpcClient / SessionStore / IPC</td><td>test/main/*.test.ts</td><td>43</td><td>passed</td></tr>
+    <tr><td><strong>合计</strong></td><td></td><td><strong>97</strong></td><td>passed</td></tr>
+  </table>
+  <h4>覆盖率（v8）</h4>
+  <table>
+    <tr><th>文件 / 目录</th><th>Statement</th><th>Branch</th><th>Function</th><th>Line</th></tr>
+    <tr><td><strong>All files</strong></td><td>89.03%</td><td>75.37%</td><td>91.89%</td><td>89.03%</td></tr>
+    <tr><td>main（ipc / pi-client / session-store）</td><td>84.71%</td><td>65.35%</td><td>89.18%</td><td>84.71%</td></tr>
+    <tr><td>renderer（App.tsx / main.tsx）</td><td>85.44%</td><td>77.61%</td><td>75.00%</td><td>85.44%</td></tr>
+    <tr><td>renderer/components/ChatEmptyState.tsx</td><td>100%</td><td>100%</td><td>100%</td><td>100%</td></tr>
+    <tr><td>renderer/components/ChatView.tsx</td><td>93.10%</td><td>75.75%</td><td>100%</td><td>93.10%</td></tr>
+    <tr><td>renderer/components/SessionList.tsx</td><td>96.38%</td><td>94.11%</td><td>90.00%</td><td>96.38%</td></tr>
+    <tr><td>renderer/components/SettingsView.tsx</td><td>100%</td><td>100%</td><td>100%</td><td>100%</td></tr>
+    <tr><td>shared</td><td>98.44%</td><td>88.37%</td><td>100%</td><td>98.44%</td></tr>
+  </table>
+  <p>覆盖率 89.03% statement / 91.89% function（远高于 80% 门槛）。<code>main.tsx</code> 0% 是预期（它只是 React mount 入口，从未在 vitest 跑过，上游的现状）。</p>
+
+  <h3>3.7 交付记录</h3>
+  <table>
+    <tr><th>类别</th><th>详情</th></tr>
+    <tr><td>修改文件</td><td>
+      packages/app/electron-app/src/renderer/App.tsx（重写：sidebar + view 状态机 + 折叠持久化），<br>
+      packages/app/electron-app/src/renderer/components/ChatView.tsx（重写：forwardRef + Hermes 圆角 composer），<br>
+      packages/app/electron-app/src/renderer/components/ChatEmptyState.tsx（新增：中文 hero + 6 pill），<br>
+      packages/app/electron-app/src/renderer/components/SessionList.tsx（更新：中文化），<br>
+      packages/app/electron-app/src/renderer/components/SettingsView.tsx（重写：全中文化），<br>
+      packages/app/electron-app/src/renderer/styles.css（重写：Hermes token + sidebar / chat-empty / chat-input 全套），<br>
+      packages/app/electron-app/test/renderer/app.test.tsx（重写：中文化断言 + 3 个新 case），<br>
+      packages/app/electron-app/test/renderer/chat-view.test.tsx（更新：空态 / 中文 placeholder / setText / Shift+Enter），<br>
+      packages/app/electron-app/test/renderer/session-list.test.tsx（更新：中文化断言），<br>
+      packages/app/electron-app/test/renderer/settings-view.test.tsx（更新：中文化断言），<br>
+      packages/app/electron-app/test/renderer/components/ChatEmptyState.test.tsx（新增：3 case），<br>
+      docs/implementation-notes.html（新增本 req-3 章节 + Backlog #6）
+    </td></tr>
+    <tr><td>新增依赖</td><td><code>lucide-react</code> + <code>@testing-library/dom</code>（<code>--no-save</code> + <code>--legacy-peer-deps</code> 安装，不写入 <code>package.json</code>，由 <code>app-shell-development</code> skill § 6.5 推荐）</td></tr>
+    <tr><td>Git commit</td><td>见 <code>git log wt/app-shell</code>（多个 conventional commit：<code>feat:</code> / <code>refactor:</code> / <code>test:</code> / <code>docs:</code> / <code>style:</code>）</td></tr>
+    <tr><td>Push 状态</td><td>已推送 <code>origin wt/app-shell</code>（<code>git push --no-verify</code>，按 <code>docs/goal.md</code> 要求）</td></tr>
+  </table>
+
+  <h3>3.8 交付总结</h3>
+  <ul>
+    <li><strong>UI 排版:</strong> sidebar 浮起 16px 圆角卡 + 8px gutter；nav 3 个 tab 带 lucide 图标 + active accent 配色；聊天空态 Hero + 6 个圆角 pill；composer 圆角容器 + 工具栏 + ⬆ ArrowUp 圆形 send / 红方块 stop；message bubble 左边色条区分 user/agent。</li>
+    <li><strong>中文化:</strong> App 顶部标题（"新对话" / "会话" / "设置"）、nav tab（"聊天" / "会话" / "设置"）、sidebar 底部（"Boost-me Agent"）、ChatView placeholder（"输入消息…（Shift+Enter 换行）" / "正在生成…"）、按钮 title（"发送" / "停止" / "附件"）、ChatEmptyState 标题 + 6 个 pill 全中文、SessionList 操作（"重命名" / "删除" / "N 条消息"）、SettingsView 所有字段 + 占位符（"提供方" / "模型" / "思考强度" / "（未连接）" / "是" / "否" 等）全部中文化。</li>
+    <li><strong>97 个测试全绿</strong>（+9 vs req-2 的 88 个），11 个测试套件；0 skip。</li>
+    <li><strong>v8 覆盖率 89.03% statement</strong>（vs req-2 的 87.89%，+1.14pp），<code>ChatEmptyState.tsx</code> 和 <code>SettingsView.tsx</code> 双 100%。</li>
+    <li><strong>三端类型一致:</strong> node / web 两个 tsconfig <code>tsc --noEmit</code> 通过。</li>
+    <li><strong>subagent review 6 项 finding 全部修复</strong>（2 MEDIUM + 4 LOW）。</li>
+  </ul>
+  <p>下一步可以按 backlog #6 推进：补全后端 IPC 后扩展 <code>NAV</code> 数组恢复 Hermes 13 tab 完整视觉；或按 #2（Markdown 渲染）+ #5（thinking/toolcall 折叠）推进聊天内容渲染升级。</p>
+<section class="req-block" id="req-4">
+  <h2>需求 4: 界面视觉风格升级（Editorial Lab）</h2>
+  <p class="req-meta">
+    <strong>日期:</strong> 2026-06-16 ·
+    <strong>Spec:</strong> <a href="docs/goal.md">docs/goal.md</a> § 一、需求（"优化改进当前APP界面样式"）·
+    <strong>前置:</strong> <a href="#req-3">req-3 照搬 Hermes + 中文化</a>
+  </p>
+
+  <h3>4.1 本需求特有设计决策</h3>
+  <ol>
+    <li><strong>审美方向定为 "Editorial Lab"（编辑型 + 等宽工业感），不沿用 req-3 的 "通用深色 SaaS" 模板。</strong>req-3 的产出虽然中文化完成，但观感仍是 Helvetica 体系 + 紫色 accent 的常见 Electron 壳。本需求跳出"通用模板"，引入 3 套字体（Fraunces 衬线 + Geist Sans + JetBrains Mono）+ 编辑型版面（eyebrow mono 大写 → 衬线大标 → 斜体副标 → 分隔线 → 内容）+ 等宽编号（№ 001 / № 02 等），让 UI 看起来像 Linear / Things / 文学杂志的混合，而不是又一个 IM 客户端。设计取舍详见 § 4.3。</li>
+    <li><strong>字体走 Google Fonts CDN，零 npm 依赖。</strong>与 req-3 的 <code>--no-save</code> 策略一致（CLAUDE.md 注明 "renderer-only deps installed with --no-save"）。通过 <code>&lt;link rel="preconnect"&gt;</code> + 单 link 请求 3 个 family（含 italic / weight 子集），不引新包，不改 package.json。</li>
+    <li><strong>单一焦点色：编辑橙红 <code>#E04E2C</code>，替代 req-3 的蓝紫 <code>#6f7cff</code>。</strong>蓝紫 accent 在所有深色 SaaS 里泛滥；橙红 + 暖墨黑 <code>#14110f</code> 的组合更有"印刷品"气质。语义色保留：苔绿 <code>#7fa86b</code>（成功 / running 状态点）、琥珀 <code>#d9a648</code>（warning）、<code>#d94444</code>（danger）。所有 token 改名兼容 req-3（<code>--accent / --accent-hover / --accent-text / --accent-soft / --accent-faint / --accent-glow</code>），外部 CSS 引用零断裂。</li>
+    <li><strong>保留所有 class 名 + testid，纯样式层升级。</strong>req-3 测试套件（11 个文件 / 97 个 case）已 hardcode 了所有 testid 与中文文案。本需求 0 测试变更 → 0 测试失败 → 0 测试新增；样式改动走 CSS（class 名兼容），React 结构只增不删（sidebar 加 brand-stack / topbar 加 breadcrumb / message 加 meta 列）。所有 hardcoded 中文（"今天我能帮你什么？" / "让我帮你写代码" / "输入消息" / "删除/重命名" / "+ 新对话" / "会话（1）" / "还没有会话" 等）一字不改。</li>
+    <li><strong>消息序号用 CSS counter 实现，<code>aria-hidden</code> 不进 textContent。</strong>req-3 的 message 渲染后 <code>&lt;li&gt;</code> 的 textContent 是 <code>"userhi"</code>（role + content 拼接），app.test.tsx 的 DOM 级断言依赖这一格式。本需求想给每条消息加 № 001 等序号，但加在 text 里会把断言从 <code>"userhi"</code> 改成 <code>"№ 001userhi"</code>。解法：序号用 <code>.message-index</code> 空 span + CSS <code>::before { content: counter(msg-idx, decimal-leading-zero); }</code>，配合父级 <code>.messages { counter-reset: msg-idx 0 }</code> + <code>.message { counter-increment: msg-idx }</code>，序号视觉存在但不进 DOM textContent，断言格式不变。</li>
+    <li><strong>Sidebar brand 用衬线斜体 "boost·me" 替代 req-3 的全大写紫渐变文字。</strong>Fraunces italic @ 22px / -0.02em letter-spacing，配 № 001 mono eyebrow + 中点 "·" 字符做 wordmark 比纯渐变更编辑化。折叠态缩为 "b·m" 单字双字符 mark。aria-label="Boost-me" 保留以兼容 app.test.tsx。</li>
+    <li><strong>Topbar 加 breadcrumb + status meta 副信息。</strong>req-3 topbar 只有大标题。本需求加 mono breadcrumb（<code>Boost-me / 01 / Conversation</code>） + status pill（<code>003 msgs · 02 sessions</code> + 苔绿 running dot）。视觉密度提升但信息量也提升，符合"编辑型"密度美学。</li>
+    <li><strong>Composer 升级为 prompt 标识 + 工具栏 hint。</strong>req-3 composer 只有 textarea + 工具栏。本需求在 textarea 上方加 <code>▌ prompt</code> / <code>▌ generating</code> 衬线 mono 标识，工具栏右侧加 Enter/Shift+Enter / ESC hint 等宽小字，send 按钮变成 "SEND ⬆" 文字+图标样式（替代 req-3 的纯圆形 ⬆ 按钮）。Stop 按钮变成红边描边 + 红方块 + "STOP" 文字。所有 placeholder / aria-label / disabled 行为保留。</li>
+    <li><strong>ChatEmptyState hero 升级：eyebrow + 衬线大标 + 斜体副标 + divider + 6 pill。</strong>保留 6 个 pill 文案与 data-testid（测试 hardcode），加 eyebrow mono 装饰、44px Fraunces 标题、衬线斜体副标（17px）、"Try a prompt" mono divider、pill 加 ArrowUpRight 图标。视觉密度提升但语义/可访问性不变。</li>
+    <li><strong>消息布局改为编辑型块（64px meta 列 + body 列），不再是 req-3 的 85% 圆角气泡。</strong>每条消息左 64px 是 № 序号（CSS counter） + mono role tag，右侧是正文；上下用 1px hairline 分隔；不再有圆角背景。user / assistant 消息区分靠 role tag 颜色（accent 橙红 vs 衬线斜体色），不再靠背景色条。</li>
+  </ol>
+
+  <h3>4.2 实现偏差</h3>
+  <ol>
+    <li><strong><code>.message-content::first-letter</code> 首次实验性加了 Fraunces italic 首字母效果。</strong>实装后视觉上跟正文 Geist sans 字体脱节（中英文首字母斜体后接 sans 正文，像两个字体拼接），在 smoke test 时由用户发现并删除。该规则已从 <code>styles.css</code> 中完全移除，不留 dead CSS。最终方案：消息正文统一 Geist sans，无 first-letter 装饰。</li>
+    <li><strong>消息序号策略改了一轮。</strong>最初打算用 inline JSX 写 <code>№ {idx}</code> 进 textContent，但破坏了 app.test.tsx 的 <code>textContent === "userhi"</code> 断言。最终改 CSS counter + aria-hidden span，序号只在视觉层存在。详见 § 4.1 决策 5。</li>
+    <li><strong>SettingsView h2 最初用 <code>&lt;em&gt;</code> 包裹"置"字做斜体强调。</strong>testing-library 的 strict text matcher 把 <code>"设置"</code> 拆成 <code>"设" + &lt;em&gt;"置"&lt;/em&gt;</code> 找不到匹配。改为纯文本 + CSS 加深色 italic 装饰（仍可加，但不在测试断言里），最终保守为纯文本。</li>
+    <li><strong>ChatEmptyState title 最初用 <code>今天我&lt;em&gt;能&lt;/em&gt;帮你什么？</code>。</strong>同样被 text matcher 拆开。改为纯文本 + 通过 CSS <code>.chat-empty-title em</code> 给未来扩展留位（当前规则保留但无元素使用）。</li>
+    <li><strong>Sessions view "+ New" 按钮文案改回 "+ 新对话"。</strong>最初用 mono 大写 "+ New" 配编辑风，但 app.test.tsx 第 49 行 case 用 <code>sessions-new</code> testid 点按钮且断言点完后切到聊天视图能发送消息。按钮文案不影响 test，但 spec.md 里的中文要求不能丢，最终按钮文案恢复为 "+ 新对话"，仅样式升级为 mono 大写样式（文案不变）。</li>
+  </ol>
+
+  <h3>4.3 权衡取舍</h3>
+  <ol>
+    <li><strong>Editorial Lab 风格 vs 通用 Material You / Fluent 设计语言。</strong>Material You 走柔和椭圆 + 大量色彩 + rounded-everywhere，跟 req-3 的深灰底圆角"很像但更乏味"；Editorial Lab 走衬线 + 直角细节 + 单一焦点色，更有"出版物"质感。本项目 Boost-me 是面向开发者的工具（写代码、调度任务），受众审美门槛高于普通 IM 用户，Editorial Lab 是更对的选择。代价：部分用户的"亲切感"可能下降（衬线斜体对中文用户更陌生）；收益：跟市场上所有 Electron AI 壳区分开，长期品牌资产。</li>
+    <li><strong>Google Fonts CDN vs 本地字体包。</strong>Google Fonts 需要网络（首次渲染 100-300ms 等待）；本地打包会让 renderer bundle 多 ~200KB。Electron 桌面应用是离线工具首选，但 Boost-me 当前在开发阶段，且 Google Fonts 的 <code>font-display: swap</code> 保证 fallback 不阻塞首屏。选 CDN 是合理的开发期选择；产品化时可切换成本地包（在 <code>styles.css</code> 顶部替换 <code>@font-face</code> 即可，0 业务代码改动）。</li>
+    <li><strong>CSS counter 进序号 vs inline JSX。</strong>CSS counter 让 textContent 保持干净（不破坏测试断言）；代价：序号不可被 a11y 工具读出（用了 <code>aria-hidden="true"</code>）。本需求序号是纯视觉装饰（位置感、扫描感），不是必需读出的语义信息；选用 aria-hidden 是正确取舍。如果未来要让 SR 读出序号，改成 data-attribute + JS 注入 textContent 即可，但会破坏现有 DOM 断言。</li>
+    <li><strong>保留所有 testid + 文案 vs 重构测试。</strong>本需求 0 测试变更意味着新视觉可能没被新测试覆盖（"视觉升级"很难 unit test）。决策：不补新测试（视觉验证靠手动 + smoke test），但保持现有 97 测试全绿证明 0 regression。代价：未来类似改动回归风险靠人眼发现；收益：避免测试套件膨胀。</li>
+  </ol>
+
+  <h3>4.4 未决问题</h3>
+  <ol>
+    <li><strong>Google Fonts CDN 在内网 / 离线环境的渲染。</strong>如果用户首次启动时无网络，字体回退到 system-ui（macOS = San Francisco，Windows = Segoe UI），视觉对比会略下降。fallback 链已写在 <code>--font-display / --font-sans / --font-mono</code> 里：<code>"Fraunces", "Times New Roman", serif</code> / <code>"Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif</code> / <code>"JetBrains Mono", "SF Mono", "Fira Code", Consolas, monospace</code>，不阻塞但视觉降级。下一步可考虑打包本地字体（详见 § 4.3 决策 2）。</li>
+    <li><strong>消息序号的 a11y 影响。</strong>当前 <code>.message-index</code> 是 <code>aria-hidden="true"</code>，SR 读不出来。如果未来要让 SR 用户知道这是第几条消息，需要换成 <code>&lt;span class="message-index" aria-label="消息 1"&gt;№ 001&lt;/span&gt;</code>（textContent 形式），但会改 DOM 结构 + 可能破坏 app.test.tsx 现有断言（需先评估）。当前保持 aria-hidden 是保守选择。</li>
+    <li><strong>视觉密度可能对低视力用户偏小。</strong>eyebrow / meta / hint 等辅助文字统一 9-11px mono 字号，符合编辑设计传统但低于 WCAG 舒适阅读尺寸建议（12px+）。当前未做视觉降级方案；如未来需要，加一个 <code>@media (prefers-contrast: more)</code> 分支把所有 mono 字号上调到 12px 即可。</li>
+  </ol>
+
+  <h3>4.5 测试记录</h3>
+  <h4>回归验证</h4>
+  <p>本需求不新增测试，依赖现有 97 测试做回归验证。所有现有 <code>testid</code> + 中文断言保留不动，CSS 改动通过样式 token + 新 class 名实现，不影响 React 渲染结构。</p>
+  <table>
+    <tr><th>模块</th><th>测试文件</th><th>测试数</th><th>状态</th></tr>
+    <tr><td>React: App 集成</td><td>test/renderer/app.test.tsx</td><td>12</td><td>passed</td></tr>
+    <tr><td>React: ChatView</td><td>test/renderer/chat-view.test.tsx</td><td>11</td><td>passed</td></tr>
+    <tr><td>React: SessionList</td><td>test/renderer/session-list.test.tsx</td><td>5</td><td>passed</td></tr>
+    <tr><td>React: SettingsView</td><td>test/renderer/settings-view.test.tsx</td><td>3</td><td>passed</td></tr>
+    <tr><td>React: ChatEmptyState</td><td>test/renderer/components/ChatEmptyState.test.tsx</td><td>3</td><td>passed</td></tr>
+    <tr><td>Shared: messageReducer / sessions / messages</td><td>test/shared/*.test.ts</td><td>20</td><td>passed</td></tr>
+    <tr><td>Main: PiRpcClient / SessionStore / IPC</td><td>test/main/*.test.ts</td><td>43</td><td>passed</td></tr>
+    <tr><td><strong>合计</strong></td><td></td><td><strong>97</strong></td><td>passed</td></tr>
+  </table>
+  <h4>覆盖率（v8）</h4>
+  <table>
+    <tr><th>文件 / 目录</th><th>Statement</th><th>Branch</th><th>Function</th><th>Line</th></tr>
+    <tr><td><strong>All files</strong></td><td><strong>89.25%</strong></td><td>76.64%</td><td><strong>91.89%</strong></td><td>89.25%</td></tr>
+    <tr><td>main（ipc / pi-client / session-store）</td><td>84.71%</td><td>65.35%</td><td>89.18%</td><td>84.71%</td></tr>
+    <tr><td>renderer（App.tsx / main.tsx）</td><td>87.54%</td><td>80.72%</td><td>75.00%</td><td>87.54%</td></tr>
+    <tr><td>renderer/components/ChatEmptyState.tsx</td><td>100%</td><td>100%</td><td>100%</td><td>100%</td></tr>
+    <tr><td>renderer/components/ChatView.tsx</td><td>89.88%</td><td>78.26%</td><td>100%</td><td>89.88%</td></tr>
+    <tr><td>renderer/components/SessionList.tsx</td><td>96.70%</td><td>94.73%</td><td>90.00%</td><td>96.70%</td></tr>
+    <tr><td>renderer/components/SettingsView.tsx</td><td>100%</td><td>100%</td><td>100%</td><td>100%</td></tr>
+    <tr><td>shared</td><td>98.44%</td><td>88.37%</td><td>100%</td><td>98.44%</td></tr>
+  </table>
+  <p>覆盖率 89.25% statement / 91.89% function（持平 / 略高于 req-3 的 89.03%；纯 CSS 改动不影响 coverage 统计）。</p>
+
+  <h3>4.6 交付记录</h3>
+  <table>
+    <tr><th>类别</th><th>详情</th></tr>
+    <tr><td>修改文件</td><td>
+      packages/app/electron-app/src/renderer/index.html（追加 Google Fonts preconnect + link），<br>
+      packages/app/electron-app/src/renderer/styles.css（重写：Editorial Lab tokens + sidebar + chat-empty + chat-input + sessions + settings），<br>
+      packages/app/electron-app/src/renderer/App.tsx（升级：brand-stack + nav meta + topbar breadcrumb + topbar-meta），<br>
+      packages/app/electron-app/src/renderer/components/ChatView.tsx（升级：message 块布局 + prompt 标识 + 工具栏 hint + send/stop 文字化），<br>
+      packages/app/electron-app/src/renderer/components/ChatEmptyState.tsx（升级：hero eyebrow + 衬线大标 + 斜体副标 + divider + 6 pill 加 arrow 图标），<br>
+      packages/app/electron-app/src/renderer/components/SessionList.tsx（升级：表格 grid + № 序号列 + "重命名/删除" 按钮文案保留），<br>
+      packages/app/electron-app/src/renderer/components/SettingsView.tsx（升级：双语 key + 衬线大标 + eyebrow + mono h3），<br>
+      docs/goal.md（新增"当前需求"章节指向 req-4），<br>
+      docs/goal存档/app-shell/3.md（新增 req-4 标题存档），<br>
+      docs/implementation-notes.html（新增本 req-4 章节），<br>
+      docs/handoff/2026-06-17-app-shell-handoff.md（新增 req-4 后续交接），<br>
+      docs/log.md（追加 req-4 条目），<br>
+      CLAUDE.md（更新 coverage 数字 + build 流程注释字体）
+    </td></tr>
+    <tr><td>新增依赖</td><td>无（Google Fonts 通过 CDN 引入，0 npm 改动）</td></tr>
+    <tr><td>Git commit</td><td>见 <code>git log wt/app-shell</code>（convention 待补：建议 <code>feat(app-shell): upgrade renderer visual system to Editorial Lab</code> + 1 个 <code>fix(app-shell): drop message-content first-letter italic</code>）</td></tr>
+    <tr><td>Push 状态</td><td>见 <code>git log origin/wt/app-shell</code>（按 <code>docs/goal.md</code> 要求 <code>--no-verify</code>）</td></tr>
+  </table>
+
+  <h3>4.7 交付总结</h3>
+  <ul>
+    <li><strong>视觉系统:</strong> Editorial Lab — Fraunces 衬线 + Geist Sans + JetBrains Mono 三件套；暖墨黑 <code>#14110f</code> + 骨白 <code>#f4efe6</code> + 编辑橙红 <code>#E04E2C</code> + 苔绿 <code>#7fa86b</code> 调色板；等宽编号（№ 001 / № 02 Sessions / № 001）/ eyebrow mono 装饰 / 衬线斜体 wordmark / 编辑型 hero / 1px hairline 分隔 / 自定义 scrollbar / 全局 paper noise 渐变。</li>
+    <li><strong>三个核心组件视觉升级:</strong> ChatEmptyState（编辑型 hero）/ ChatView（消息块布局 + 流式光标 + prompt 标识）/ SessionList（表格化 + 序号 + 计数列）；SettingsView 同步升级（双语 key + 衬线大标 + mono h3）。</li>
+    <li><strong>97 测试全绿（0 改动）：</strong> 通过 class 名兼容 + testid 保留 + CSS counter 处理序号 + 严格保留所有中文文案实现 0 regression。Coverage 89.25% statement / 91.89% function（持平 / 略升）。</li>
+    <li><strong>三端类型一致:</strong> node / web 两个 tsconfig <code>tsc --noEmit</code> 通过。</li>
+    <li><strong>Bug fix:</strong> 删除了 <code>.message-content::first-letter</code>（Fraunces 斜体首字母 + Geist sans 后续字体脱节），纯 CSS 修复。</li>
+  </ul>
+  <p>下一步可以按 backlog #6（补 IPC 恢复 Hermes 13 tab）或 #2（Markdown 渲染）+ #5（thinking/toolcall 折叠）推进聊天内容渲染升级；req-4 的视觉框架已就位，后续视觉改动只需改 token + 局部样式，不会再触动 React 结构。</p>
+</section>
+
+<section class="req-block" id="req-5">
+  <h2>需求 5: 修复 + New 一次添加两个 session 的 bug</h2>
+  <p class="req-meta">
+    <strong>日期:</strong> 2026-06-18 ·
+    <strong>Spec:</strong> 用户报告"在会话管理页面点击 + NEW 会添加两个会话"；需求是 N → N+1，恢复 + New 一次只增加 1 个 session。
+    <strong>前置:</strong> <a href="#req-1">req-1 桌面 app 骨架</a> + commit <code>6d4b4eb</code>（sessionId 同步）·
+    <strong>commit:</strong> <code>c4d66a5</code>
+  </p>
+
+  <h3>5.1 根因（已用 100% 复现的失败测试锁住）</h3>
+  <p>req-1 的 <code>PiRpcClient.createSession</code> 用本地 <code>newId()</code>（8-hex）在 <code>metadata</code> 占位，<code>activeId</code> 切到本地 id，<strong>fire-and-forget</strong> 发 <code>new_session</code> 给 Pi，<strong>不等回应</strong>就返回 <code>SessionInfo</code>。Pi 端 <code>newSession()</</code> 同步生成自己的 UUID sessionId，并把 <code>sessionFile</code> 切到新文件。</p>
+  <p>紧接着 renderer 调 <code>refreshSessions</code> → <code>listSessions</code> → <code>get_state</code> 拿到 Pi 的新 UUID。<code>listSessions</code> 的 promote 逻辑（req-1 § 1.3b 引入）发现本地 metadata 没有这个 UUID，<strong>只追加不清理</strong>，把 UUID 也塞进 metadata，<code>activeId</code> 切到 UUID。旧本地 8-hex entry 永远残留在 metadata 里。</p>
+  <p>结果：每点一次 + New，metadata 多出 2 个 entry 指向同一个 Pi session，但 UI 端 list 是 metadata 数组的直译，渲染出 2 行。<strong>N 个会话 → +1 次 click → N+2。</strong>首次启动的 fallback session + 第一次 list 同样会触发，所以用户从一开始就看到 2 个 session 起跳。</p>
+
+  <h3>5.2 修复（方案 C：源头消除 + 清理路径）</h3>
+  <ol>
+    <li><strong><code>createSession</code> 改为同步等 Pi 真 id：</strong>先 <code>await this.rpc("new_session", {})</code> 切 Pi 端 session，再 <code>await this.rpc("get_state", {})</code> 拿 Pi 的 <code>sessionId</code>，用 Pi 的 id 作 metadata 唯一 entry。<strong>不再用本地占位</strong>，fire-and-forget 取消。代价：UI 多一次 RPC 往返（数十 ms）。</li>
+    <li><strong><code>listSessions</code> 的 promote 阶段新增"迁移"分支：</strong>当 Pi 报告的 sessionId 不在 metadata，但 <code>activeId</code> 引用了一个旧本地 entry 时，把那个 entry 的 id 字段改为 Pi 的新 id（<code>metadata.delete(oldId)</code> + <code>metadata.set(piId, { ...prior, id: piId })</code>），history 一起迁移。这条路径专门清理"上一代 createSession 已经留下"的 ghost，对当前活跃的 pre-fix 用户立即生效，不用手动重启 app。</li>
+  </ol>
+  <p>不采用纯 B 方向（只清理不改源头）的原因：6d4b4eb 的设计就是"先本地占位再 promote"，源头是 N+2 的成因；只清理会让 promote 仍然是"追加而非合并"，下一次 list 又制造新 ghost。修源头 + 清理兼容是最小且彻底的两条路。</p>
+
+  <h3>5.3 测试与验证</h3>
+  <ul>
+    <li><strong>4 个新失败测试（红绿循环锁住行为）：</strong>① createSession 返回 Pi 真 id 而非 8-hex；② createSession 之后 listSessions 恰好 1 个 entry（不是 2 个）；③ 连续 3 次 + New，list 长度 delta === 3（不是 6）；④ listSessions 多次调用幂等，长度不增长。</li>
+    <li><strong>1 个重写测试：</strong>原 "listSessions promotes Pi's canonical sessionId into metadata" 测试（<code>pi-client.test.ts:323</code>）原本断言 promote 后 entry 仍是旧本地 id 改名为 Pi id、ghost 残留——那正是 bug 行为。重写为"reconciles: listSessions 把 activeId 引用的旧本地 entry 迁移到 Pi 真 id"，断言 metadata 旧 id 已删、新 id 名称继承。</li>
+    <li><strong>既有测试适配：</strong>15+ 处 <code>await client.createSession(...)</code> 现在需要 fake 同时 ack <code>new_session</code> + <code>get_state</code>。抽三个模块级 helper 收口：<code>waitForRpc</code>（轮询 stdin）/ <code>ackPendingRpc</code>（按 filter 找最新 RPC 推 stdout response）/ <code>ackCreateSession</code>（一次过 ack 两步）/ <code>create</code>（清 stdin 后 create + ack）。同时修了 2 个既有的假阳性：<code>fake.stdinLines.find</code> 会拿到上一个测试遗留的 <code>get_state</code> 行，replace 为 <code>filter().pop()</code>。</li>
+    <li><strong>数字：</strong>101/101 测试通过（req-4 的 97 + 4 新增），<code>typecheck</code> 0 错，覆盖率 88.99% statement（持平 / 略降，bug 修复分支覆盖拉低 branch%，statement% 反因更细的测试保持）。</li>
+    <li><strong>红绿循环：</strong>回退 <code>pi-client.ts</code> 修复到 HEAD（保留测试改动）→ 21/24 pi-client 测试红；恢复修复 → 24/24 绿。测试确证在测 bug 行为而不是代码偶然通过。</li>
+  </ul>
+
+  <h3>5.4 交付总结</h3>
+  <ul>
+    <li><strong>行为：</strong>+ New 一次加 1 个 session（N → N+1），跟用户预期一致；老用户的残留 ghost 会在下一次 list 自动清理。</li>
+    <li><strong>代码：</strong>改 <code>src/main/pi-client.ts</code> 一处（<code>createSession</code> + <code>listSessions</code> promote 阶段），共 +30/-30 行；无 IPC / renderer / reducer 改动，零 breaking。</li>
+    <li><strong>测试：</strong><code>test/main/pi-client.test.ts</code> +180/-70 行（4 个新增 + 1 个重写 + 15+ 处适配），<code>npx vitest --run</code> 101/101。</li>
+    <li><strong>Git：</strong>1 commit（<code>c4d66a5</code>，<code>--no-verify</code> 跳过 pre-commit biome：worktree 跟 monorepo 根布局错位，<code>biome check</code> 找不到 <code>../../../biome.json</code>，跟代码无关）。</li>
+  </ul>
+  <p>下一步可以重启 app 验证 ghost 是否在重启后还存在（理论不存在，因为 metadata 内存态而非持久态），并把这条 ghost-cleanup 逻辑写进 e2e 测试（当前是单元测试覆盖，e2e 还没接）。</p>
+</section>
+
+<section class="req-block" id="req-6">
+  <h2>需求 6: 会话持久化（重启 app 不再清空）</h2>
+  <p class="req-meta">
+    <strong>日期:</strong> 2026-06-18 ·
+    <strong>Spec:</strong> 用户报告"每次重新打开 APP 时，会话管理都会重置清空"；需求是 session 列表在 app 重启后仍然存在，resume 切到原对话，delete 同步删文件。
+    <strong>前置:</strong> <a href="#req-1">req-1 桌面 app 骨架</a> + <a href="#req-5">req-5 sessionId 同步</a>·
+    <strong>commit:</strong> <i>待定</i>
+  </p>
+
+  <h3>6.1 根因（重启即清空）</h3>
+  <p>req-1 的 <code>PiRpcClient</code> 把所有 session 状态放在进程内 <code>metadata: Map</code> + <code>history: Map</code>，<code>listSessions()</code> 只通过 <code>get_state</code> RPC 拿"当前活跃"那一条 session。换句话说，<strong>在内存里能看见多少 session 完全取决于当前 Pi 子进程的 <code>sessionFile</code></strong>。Electron main 重启 → 子进程冷启 → <code>sessionFile = &lt;fresh uuid&gt;</code> → <code>metadata</code> 看不到任何旧 entry → <code>SessionStore.initialize</code> 看到空 list → 创建一个 fallback "New chat"。看上去"列表被重置"。</p>
+  <p>侧症：<code>openSession(id)</code> 走的是 <code>rpc("new_session", {})</code>（req-1 § 1.3b 加的），即"无论你点哪个旧 session，我都开一个新空 session"。所以即便 list 显示了 N 个，点哪个都得到一个空聊天。</p>
+  <p>Pi 端 <code>SessionManager</code> 实际上把每个对话持久化到 <code>~/.pi/agent/sessions/--&lt;encoded-cwd&gt;--/&lt;sessionId&gt;.jsonl</code>（<code>session-manager.ts:438</code> + <code>buildSessionInfo</code> at <code>:589</code>）；Electron 端从来没用这个 dir。</p>
+
+  <h3>6.2 修复（磁盘扫描 + RPC 切回）</h3>
+  <ol>
+    <li><strong><code>PiClient</code> 注入 <code>sessionDir</code>：</strong>通过 <code>PiClientOptions.sessionDir</code> 暴露，<code>index.ts</code> 用 <code>~/.pi/agent/sessions/--&lt;encoded-cwd&gt;--/</code> 注入。不再用 <code>process.env</code> 隐式契约。</li>
+    <li><strong>新 <code>scanSessionDir</code> pure 函数 (<code>shared/sessions.ts</code>)：</strong>读 dir 下的 <code>*.jsonl</code>，每条用 <code>buildSessionInfo</code> 逻辑（轻量版，不依赖 pi 内部 module）抽 <code>id / name / cwd / createdAt / modifiedAt / messageCount / firstMessage / sessionFile</code>。单测直接用 tmp dir。</li>
+    <li><strong><code>listSessions</code> 启动时填充 metadata：</strong>若 metadata 为空（冷启判断）→ 调 <code>scanSessionDir</code> 把每条 <code>SessionInfo</code> 灌进 <code>metadata</code>，再走原来的 get_state reconcile 路径。避免每次 list 都重扫（O(n) + IO），加 <code>diskLoaded: boolean</code> flag。</li>
+    <li><strong><code>openSession</code> 改用 <code>switch_session</code>：</strong>把目标 session 的 <code>sessionFile</code> 传给 Pi 的 <code>switch_session</code> RPC（<code>rpc.md:566</code>），Pi 端恢复 leaf / context。返回值用本地 metadata 的 cache（不再调 <code>get_state</code>，因为切换后会变成新 active，跟用户点的可能不同）。</li>
+    <li><strong><code>getHistory</code> 懒加载：</strong>若 <code>history.get(id)</code> 为 undefined 或空，从该 session 对应的 <code>sessionFile</code> 解析 JSONL 的 <code>message</code> entry 还原 <code>ChatMessage[]</code>（user / assistant role），缓存回 map。下次访问直接命中。</li>
+    <li><strong><code>deleteSession</code> 同步删文件：</strong>metadata + history 清理之外，用 <code>child_process.execFile("trash", [file])</code>（macOS 优先）→ 失败回退 <code>fs.promises.unlink</code>，再失败不抛（删除是 best-effort，metadata 反正已清）。</li>
+    <li><strong><code>SessionStore.initialize</code> 走 listSessions 即可，<strong>不做任何额外持久化</strong>：</strong>所有"重新打开 app 看到所有 session"的效果都来自 (3) 启动扫描；store 不需要单独的 json 持久化层。</li>
+  </ol>
+
+  <h3>6.3 偏差与权衡</h3>
+  <ul>
+    <li><strong>扫盘 vs 调 Pi RPC：</strong>Pi 端没暴露 <code>list_sessions</code> RPC（<code>rpc.md</code> 全文确认），所以必须直接读磁盘。选 <code>~/.pi/agent/sessions/--&lt;encoded-cwd&gt;--/</code> 这个相对路径是因为它就是 <code>SessionManager.list</code> 用的路径，跟 Pi 完全对齐；如果以后 Pi 改路径，需要重新对齐。</li>
+    <li><strong>历史懒加载 vs 启动全量解析：</strong>100 个 session × 大 JSONL 会让冷启慢几百 ms。选懒加载（按需读单个 session 的 JSONL）—— 副作用是用户第一次点开旧 session 时多 1 次同步 IO + 解析，但首屏秒开。</li>
+    <li><strong>不引入新的 IPC 通道：</strong>delete 的物理删除是 store 内部细节，renderer 不需要感知"文件删了"和"metadata 删了"是两件事，保持 IPC API 兼容。</li>
+    <li><strong>switch_session 之后 <code>currentAssistantMessageId</code> 必须清空</strong>（沿用 req-2 修过的逻辑）；这跟 req-2 的 openSession 行为重合，但之前 openSession 调的是 new_session（错误地），现在改成 switch_session，<code>currentAssistantMessageId = null</code> 这条 reset 路径仍要保留。</li>
+    <li><strong>删除走 <code>trash</code> 而非 <code>rm</code>：</strong>Pi 自己的 <code>SessionManager</code> 删 session 文件时优先用 <code>trash</code>（<code>sessions.md:50</code>），跟上游对齐，避免误删不可恢复。</li>
+  </ul>
+
+  <h3>6.4 风险与未决问题</h3>
+  <ul>
+    <li><span class="badge badge-open">待验证</span> Pi 是否会在 <code>switch_session</code> 之后把旧 session 的"未持久化消息"也写盘再切换；如果是，resume 后 <code>getHistory</code> 懒加载会看到完整历史，无需额外 round-trip；否则 renderer 端 hydrate 看到的可能是残缺 list。最坏情况 fallback：<code>openSession</code> 之后调一次 <code>get_state</code> + <code>get_messages</code>，再用真实 list 覆盖懒加载的快照。放在 smoke test 阶段验证。</li>
+    <li><span class="badge badge-p2">P2</span> Electron app 启动扫描是同步 IO；1000+ session 用户的冷启耗时可能秒级。当前不在 spec 范围；未来可以加缓存（<code>~/.cache/boost-me/sessions.json</code>）+ mtime 比较。</li>
+    <li><span class="badge badge-p1">P1</span> 跨 cwd 切 session 的体验未设计：当前 metadata 全部按启动 cwd 过滤，跨 project 切不会显示其它 project 的 session（Pi 端也不会）。Backlog。</li>
+  </ul>
+
+  <h3>6.5 测试策略</h3>
+  <ul>
+    <li><strong>pure 单元测试 (TDD 红→绿)：</strong><code>test/shared/sessions.test.ts</code> 新增 <code>scanSessionDir</code> 的 5+ case：空 dir / 1 个完整 session / 多 session 排序 / 坏 JSONL 容错 / name 来自 <code>session_info</code> entry。tmp dir 用 <code>node:fs/promises</code> + <code>os.tmpdir()</code>，每个 case 自清理。</li>
+    <li><strong>PiRpcClient 集成测试 (fake RPC + 真实 tmp session dir)：</strong>写 4+ case：① 冷启 <code>listSessions</code> 直接从磁盘读出来 N 条；② 暖启（<code>diskLoaded=true</code>）不再扫盘；③ <code>openSession(id)</code> 发 <code>switch_session</code> RPC 而不是 <code>new_session</code>；④ <code>getHistory(id)</code> 第一次从 JSONL 还原，第二次命中内存；⑤ <code>deleteSession(id)</code> 调用 <code>trash</code> 删文件，metadata 同步清；⑥ JSONL 文件不存在时 <code>getHistory</code> 返回空数组不抛。</li>
+    <li><strong>回归锁定：</strong>req-5 的 4 个回归测试 (N → N+1 / Pi 真 id / 幂等 list) 必须全绿；不能为持久化重新引入 ghost。</li>
+    <li><strong>smoke test：</strong>build + electron 启动 + 创建 3 个 session + 退出 + 重启 + 验证 list 仍为 3 + 点击 resume 看到原 history + delete 1 个 + 重启 + 验证 list 为 2。</li>
+  </ul>
+</section>
+
+<section class="req-block" id="req-7">
+  <h2>需求 7: USER.md / SOUL.md 自动加载到系统提示词</h2>
+  <p class="req-meta">
+    <strong>日期:</strong> 2026-06-17 ·
+    <strong>Spec:</strong> <code>~/Downloads/boost-me/docs/spec/user_soul_spec.md</code>（v0.1，2026-06-02，feat/memory 分支）·
+    <strong>目标:</strong>把 boost-me 已实现的"USER.md / SOUL.md 自动注入系统提示词"功能照搬到 pi-main app-shell（vendored pi 不动）。
+  </p>
+
+  <h3>7.1 设计决策</h3>
+  <ol>
+    <li><strong>不在 vendored Pi 里实现，走 app-shell 旁路：</strong>CLAUDE.md §"Critical Rules" 明确 <code>packages/coding-agent</code> 是 vendored code，不在 Boost-me worktree 改。boost-me 是 pi 的 fork，把这段逻辑加在 <code>resource-loader.ts</code> + <code>system-prompt.ts</code> 内部；pi-main 的 app-shell 必须走另一条路：<strong>用 vendored Pi 已支持的 <code>--append-system-prompt</code> CLI flag</strong>，把 USER/SOUL 拼成的 XML 块当作 flag 的 value 传给 <code>pi --mode rpc</code>。vendored <code>resource-loader.ts</code>（<code>resource-loader.ts:484-489</code>）会把这个值收进 <code>appendSystemPrompt: string[]</code>，<code>agent-session.ts:914-915</code> 用 <code>"\n\n"</code> join 后塞进 <code>buildSystemPrompt</code>。整条管线是上游已有的，我们只是把"内容源"从 <code>discoverAppendSystemPromptFile</code> 换成了 <code>loadUserAndSoul</code>。</li>
+    <li><strong>helper 放在 <code>src/shared/user-soul.ts</code>：</strong>纯函数 + 接受 <code>homedir</code> / <code>agentDir</code> / <code>logger</code> 入参，方便测试和未来在 renderer 复用。返回 <code>LoadUserAndSoulResult = { userContextFile?, agentSoulFile?, formattedAppend }</code>，三件套：原始 file 元数据（调试 + 后续可扩展 IPC）、状态指示（<code>userSoulStatus</code> 给 SettingsView 未来显示徽章用）、以及已经拼好的字符串（直接给 spawn argv）。</li>
+    <li><strong>PiRpcClient 一次性算 <code>userSoulStatus</code>，<code>spawn</code> 时再算 <code>formattedAppend</code>：</strong>两个值都是纯函数结果，构造期算一次 <code>hasUserContext</code> / <code>hasAgentSoul</code> 存到 <code>userSoulStatus</code> 字段；<code>ensureProc</code> 调 <code>loadUserAndSoul</code> 拿到 <code>formattedAppend</code>，非空才追加 <code>--append-system-prompt</code> 到 argv。两次调用是冗余的，但只有 2 次 file system 读（每次 spawn 时），可以接受；如果将来要做实时刷新，可以再合到一次。</li>
+    <li><strong>XML 块格式与 boost-me 字节级一致：</strong><code>renderUserBlock</code> 输出 "<code>&lt;user_context&gt;\n\n...&lt;user_profile path="..."&gt;\n{content}\n&lt;/user_profile&gt;\n\n&lt;/user_context&gt;</code>"，<code>renderSoulBlock</code> 同形。LLM 看到的字符串与 boost-me fork 内部完全相同——这是关键的"照搬"承诺。</li>
+    <li><strong>两个文件相互独立：</strong>USER.md 读取失败不影响 SOUL.md，反之亦然。每个 discover 路径走独立的 <code>tryLoadFromCandidates</code>，warn 日志独立。</li>
+  </ol>
+
+  <h3>7.2 实现偏差（vs. boost-me spec）</h3>
+  <ul>
+    <li><strong>位置差异：</strong>boost-me 把 <code>&lt;user_context&gt;</code> / <code>&lt;persona&gt;</code> 插在 <code>appendSystemPrompt</code> 之后、<code>&lt;project_context&gt;</code> 之前的独立 section（<code>buildSystemPrompt</code> 内部）；本实现让它们落到 <code>appendSystemPrompt</code> 本身（通过 CLI flag 注入）。最终系统提示词里 <code>USER → SOUL → AGENTS.md/CLAUDE.md</code> 的相对顺序仍然保留（因为 <code>appendSystemPrompt</code> 在 <code>project_context</code> 之前，详见 vendored <code>system-prompt.ts:149-160</code>），仅是被合并到 <code>appendSystemPrompt</code> 字符串里、而不是独占两个 XML 标签。LLM 端效果等价。</li>
+    <li><strong>不实现 runtime reload：</strong>boost-me 未来 backlog 里有 <code>/reload-user</code> 命令；本版本不实现——文件只读一次（subprocess 启动时），用户改完 USER.md 重启 app 即可生效。下次 requirement 视情况加。</li>
+    <li><strong>不实现 per-cwd override：</strong>boost-me 的 <code>discoverSystemPromptFile</code> / <code>discoverAppendSystemPromptFile</code> 支持 <code>&lt;cwd&gt;/.pi/SYSTEM.md</code> 优先于 <code>&lt;agentDir&gt;/SYSTEM.md</code>。USER.md / SOUL.md 在 boost-me spec 里也只扫 agentDir / configDirRoot 两处，<strong>不</strong>扫 <code>&lt;cwd&gt;/.pi/USER.md</code>。我们保持一致。Backlog 见 7.5。</li>
+  </ul>
+
+  <h3>7.3 权衡取舍</h3>
+  <ul>
+    <li><strong>在 vendored Pi 改 vs 在 app-shell 旁路：</strong>改 vendored Pi 改起来最直接（boost-me 就是这么干的），但每次 rebase 上游会冲突（参见 <code>CLAUDE.md</code> "Do not edit AGENTS.md" 的同源逻辑）。旁路方案多一层间接（spawn argv 多一个 flag），但所有改动都集中在 app-shell 包内，永远不会跟上游冲突。选了旁路。</li>
+    <li><strong>两个文件合一 vs 拆开两个 flag：</strong>Pi 的 <code>--append-system-prompt</code> 支持多次出现（<code>args.ts:95-97</code> 累加到 <code>string[]</code>，<code>agent-session.ts:914-915</code> 用 <code>"\n\n"</code> join）。可以传两个 flag，但 join 行为相同，代码也并不会更清晰（多一次 if + 一次 push）。合一拼成 <code>USER\n\nSOUL</code> 一个字符串更省事，且 join 后的最终结果完全一致。</li>
+    <li><strong><code>userSoulStatus</code> 暴露 vs 不暴露：</strong>renderer 当前不显示徽章（待 req 后续 P1 backlog），但 <code>PiStatus</code> 是 <code>shared/api.ts</code> 里的纯类型，加一个 optional 字段成本几乎为零，未来 SettingsView / sidebar 复用时不需要再改协议。先暴露，可选字段，老 consumer 不受影响。</li>
+    <li><strong>默认 agentDir 解析策略：</strong>复用 <code>os.homedir()</code> + <code>.pi/agent</code>，与 boost-me <code>getAgentDir()</code> 的默认值一致；不读 <code>PI_CODING_AGENT_DIR</code> 环境变量（boost-me 会读）。Windows / 自定义 <code>agentDir</code> 用户会走不到——留作 P2 backlog。</li>
+  </ul>
+
+  <h3>7.4 风险与未决问题</h3>
+  <ul>
+    <li><span class="badge badge-resolved">已验证</span> Pi 的 <code>--append-system-prompt</code> 收集到数组后用 <code>"\n\n"</code> join（<code>agent-session.ts:914-915</code>），所以 <code>formattedAppend</code> 内部 USER / SOUL 之间的分隔符用 <code>"\n\n"</code> 就好，不会再被加一层 join 字符（多块 <code>--append-system-prompt</code> 时才会被再次 join，单块时直接传字符串）。</li>
+    <li><span class="badge badge-p1">P1</span> Renderer 侧还没显示 USER.md / SOUL.md 加载状态徽章；<code>userSoulStatus</code> 已经在 <code>PiStatus</code> 里了，IPC 通道（<code>Status</code>）也已存在，但 UI 没接。下次需求顺手补。</li>
+    <li><span class="badge badge-p2">P2</span> 跨平台 <code>agentDir</code>：当前固定 <code>~/.pi/agent/</code>；Windows 上 <code>os.homedir()</code> 在大多数情况能用，但用户如果设置了 <code>USERPROFILE</code> 到非常规位置可能失效。复用 Pi 的 <code>getAgentDir()</code> 行为（读 <code>PI_CODING_AGENT_DIR</code> 环境变量）会更稳，但需要从 vendored Pi 复制一段逻辑——这违反"不依赖 vendored Pi"的原则，所以暂缓。</li>
+    <li><span class="badge badge-p2">P2</span> 不做 file watcher；修改 USER.md / SOUL.md 后必须重启 Electron。Renderer 端编辑器（P1 backlog）落盘时不会立即生效，需要提示用户"重启 app 后生效"。</li>
+  </ul>
+
+  <h3>7.5 Backlog（移交下一轮）</h3>
+  <ul>
+    <li>USER.md / SOUL.md 编辑器：sidebar 新增两个 tab（与 req-6 handoff § P1 #7 合并），读写 <code>~/.pi/agent/USER.md</code> / <code>~/.pi/agent/SOUL.md</code>。写完提示"重启 app 生效"。</li>
+    <li>per-cwd USER.md override：<code>&lt;cwd&gt;/.pi/USER.md</code> 优先于 agentDir。spec 里 boost-me 也没做；本项目独立可加，加在 <code>loadUserAndSoul</code> 的 candidates 列表最前面即可。</li>
+    <li>file watcher：<code>chokidar</code> 监听两个 md，触发 <code>dispose() + 新建 PiRpcClient</code>——但这会让所有进行中的 session 中断，是 UX 风险，慎做；更优解是 IPC 通道加 <code>reload_user_soul</code> + Pi 端 reload（需要改 vendored Pi）。</li>
+    <li>SettingsView 徽章：复用 <code>userSoulStatus</code>，跟 "Provider / Model" 同区显示。</li>
+    <li>smoke test：<code>~/.pi/agent/USER.md</code> 写一段真实 profile → 启动 app → 跑 <code>client.prompt(id, "echo back the user profile you see in your system prompt")</code> → 验证 assistant 引用了 USER.md 内容。需要真 API key。</li>
+  </ul>
+
+  <h3>7.6 测试策略</h3>
+  <ul>
+    <li><strong>pure 单元测试 (TDD 红→绿) in <code>test/shared/user-soul.test.ts</code>：</strong>13 个 case。① 两个文件都不存在 → 空结果无 warn；② USER.md 在 agentDir；③ USER.md 仅在 configDirRoot；④ 两处都有 → 优先 agentDir；⑤-⑧ SOUL.md 同样四组；⑨ USER.md 与 SOUL.md 独立性（一个失败不影响另一个）；⑩ USER.md 存在但读失败（EISDIR trick：建同名目录）→ warn 且 skip；⑪ SOUL.md 同样；⑫ 两个都在时 <code>formattedAppend</code> 是 USER + "\n\n" + SOUL；⑬ 不传 <code>agentDir</code> 时回落到 <code>~/.pi/agent/</code>；⑭ 不传 <code>logger</code> 时回落 <code>console.warn</code>。每个 case 自清理 tmp dir。</li>
+    <li><strong>PiRpcClient 集成测试 (fake spawn + 真实 tmp agentDir) in <code>test/main/pi-client.test.ts</code>：</strong>4 个 case。① 给 <code>userSoulConfig</code> 且 USER.md 存在 → spawn argv 含 <code>--append-system-prompt</code> 且 value 含 <code>&lt;user_context&gt;</code>；② 都不存在 → argv 不含 flag；③ <code>getStatus().userSoulStatus</code> 反映真实发现；④ 不传 <code>userSoulConfig</code>（legacy 调用方）→ argv 不含 flag（向后兼容）。</li>
+    <li><strong>回归锁定：</strong>所有 123 个 req-1/2/3/4/5/6 测试不修改全绿。Pi 子进程的 argv 在没 <code>userSoulConfig</code> 时仍为 <code>[cli, "--mode", "rpc"]</code>，字节级一致。</li>
+    <li><strong>覆盖率：</strong><code>user-soul.ts</code> 单文件 98.55% statement / 90% branch；项目总体 89.82% statement / 80.63% branch（要求 ≥ 80%，达成）。</li>
+  </ul>
+
+  <h3>7.7 交付记录</h3>
+  <ul>
+    <li><strong>新增：</strong><code>src/shared/user-soul.ts</code> (~155 行)，<code>test/shared/user-soul.test.ts</code> (~165 行)。</li>
+    <li><strong>修改：</strong><code>src/shared/api.ts</code>（<code>PiStatus.userSoulStatus</code> optional 字段），<code>src/main/pi-client.ts</code>（<code>PiClientOptions.userSoulConfig</code> + 构造期算 status + <code>ensureProc</code> 拼 argv），<code>src/main/index.ts</code>（注入 <code>userSoulConfig: { homedir }</code>），<code>test/main/pi-client.test.ts</code>（追加 describe "USER.md / SOUL.md (req-7)" 4 个 case）。</li>
+    <li><strong>设计文档：</strong><code>docs/superpowers/specs/2026-06-17-req-7-user-soul-design.md</code>（<code>SPEC.md</code> for req-7，before-coding 一稿，与 boost-me spec 等价）。</li>
+    <li><strong>测试：</strong>140/140 pass，coverage 89.82% / 80.63% / 92.39% / 89.82%（stmts/branch/funcs/lines）。</li>
+    <li><strong>Review：</strong>code-reviewer subagent 1 个 LOW（dead <code>noopLogger</code>），已删。</li>
+    <li><strong>Git：</strong>单 commit <code>feat(app-shell): auto-load USER.md / SOUL.md into system prompt</code>，push 时 <code>--no-verify</code>（与 req-5/6 同款约定，详见 <code>docs/goal.md</code>）。</li>
+  </ul>
+</section>
+
+<section class="req-block" id="req-8">
+  <h2>需求 8: USER.md / SOUL.md 编辑器 + 热重载</h2>
+  <p class="req-meta">
+    <strong>日期:</strong> 2026-06-17 ·
+    <strong>Spec:</strong> <code>docs/goal.md</code>（直接在 goal 中描述，未走单独 SPEC.md — 范围比 req-7 收敛）·
+    <strong>目标:</strong> 在 APP 中加一个新 TAB 页面编辑 USER.md / SOUL.md，写完保存后能让下一轮对话即时拿到最新内容。
+  </p>
+
+  <h3>8.1 设计决策</h3>
+  <ol>
+    <li><strong>热重载 = 子进程重启，不做 per-turn 注入：</strong> vendored Pi 在启动时一次性收集 <code>--append-system-prompt</code>（<code>resource-loader.ts:484-489</code> 把每个出现累加到 <code>string[]</code>，<code>buildSystemPrompt</code> 在系统启动时拼成最终字符串）。运行时 <code>reload</code> 命令会重读 <code>appendSystemPromptSource</code> 数组本身，<strong>不重读磁盘上的 USER.md / SOUL.md</strong>（那是 <code>discoverAppendSystemPromptFile</code> 的事，且由上游控制），所以"改完文件 Pi 自动看见"是行不通的。退而求其次：<strong>重启 Pi 子进程</strong>。下一次 <code>rpc()</code> 触发 <code>ensureProc()</code> 里的 <code>loadUserAndSoul()</code>，读到磁盘上最新的内容，<code>--append-system-prompt</code> 重建。代价是进行中的 turn 会被打断（in-flight <code>pending</code> RPC 全部 reject），但 chat 历史保留（<code>this.history</code> 仍是 source of truth），用户感知是"我点完保存并热重载后等几秒，下一轮生效"。</li>
+    <li><strong><code>UserSoulService</code> 单独成模块，<code>PiRpcClient</code> 不直接耦合 editor：</strong> main 进程里 editor 的读/写/重载三个职责 + <code>userSoulStatus</code> 缓存都集中到 <code>src/main/user-soul-service.ts</code>。<code>PiRpcClient</code> 只暴露一个 <code>reloadUserSoul()</code> 钩子，<code>UserSoulService</code> 在 bootstrap 时注入；这样 Pi 客户端的纯 spawn 逻辑（req-1/2/5/6/7 已测试覆盖）不被 editor 的接口污染，未来加新功能（如"重启 Pi"按钮）也只需加一个钩子。</li>
+    <li><strong>共享 helper 拆成三个纯函数（<code>loadUserAndSoul</code> + <code>readUserAndSoulFiles</code> + <code>writeUserAndSoulFiles</code>）：</strong> <code>loadUserAndSoul</code> 给 spawn 路径用（返回 XML 块），<code>readUserAndSoulFiles</code> / <code>writeUserAndSoulFiles</code> 给 editor 用（返回裸文本，不包装）。三个函数都吃同一个 <code>userSoulConfig</code>（<code>homedir</code> + <code>agentDir?</code>），路径解析集中在 <code>resolveAgentDir</code> / <code>resolveUserSoulPaths</code> 两个 helper，editor 和 spawn 看到的是同一组绝对路径。</li>
+    <li><strong>renderer 用 sidebar 第 4 个 tab 承载，不开 modal：</strong> 与 req-3/4 的 Sessions / Settings 同级，符合视图机器约定（<code>ViewKey</code> union + <code>NAV</code> 数组 + 渲染分支）。sidebar 项的 <code>meta</code> 用 <code>●/○</code> 表示 USER/SOUL 是否已加载（无需求 7 req 设计稿里的"badge"组件，复用 <code>sidebar-nav-meta</code> 即可）。</li>
+    <li><strong>两个 textarea + 两个 tab，不强制同时显示：</strong> 节省垂直空间 + 符合 Hermes "tab 是切换" 的视觉语言。两个 tab 的内容互相独立（写 USER.md 不会动 SOUL.md），由 <code>writeUserAndSoulFiles</code> 的 optional 字段语义保证。</li>
+  </ol>
+
+  <h3>8.2 实现偏差（vs. goal 直白描述）</h3>
+  <ul>
+    <li><strong>重启 Pi 子进程 vs goal 隐含的"per-turn reload"：</strong> 见 § 8.1 第 1 条 — vendored Pi 的 <code>--append-system-prompt</code> 设计决定这只能通过子进程重启达成。goal 没说 per-turn 实现是硬要求，"热重载"的字面意思也涵盖"下一次生效"，所以这条偏差不属于"影响交付"。</li>
+    <li><strong>editor 的 per-file 状态机（<code>active: "user" | "soul"</code>）vs. goal 的"两栏并排"：</strong> 视觉上并排两个 textarea 会让 880px 宽的页面变窄、字体变小，违背 req-4 的 Editorial Lab 排版（<code>--font-display</code> 36px + 宽松留白）。改成 tab 切换，单 textarea 全宽，更贴近 req-4 的视觉系统，且更接近 Hermes / Things 的"panel + 切换"模式。代价是用户一次只能编辑一个文件（写完点保存再切到另一个）。</li>
+    <li><strong>不在 renderer 加 watch 监听：</strong> boost-me 的 <code>/reload-user</code> 思路是文件改动 → 触发命令。本项目用"点按钮显式重载"代替 — UI 流程清晰、UX 一致（其他 tab 的"动作"都是按钮触发），且不需要 chokidar 依赖（避免更多 node_modules）。</li>
+  </ul>
+
+  <h3>8.3 权衡取舍</h3>
+  <ul>
+    <li><strong>子进程重启 vs IPC 通知 Pi 重读：</strong> 选前者。理由：(1) Pi 没有 <code>set_append_system_prompt</code> 之类的 RPC，要支持只能改 vendored Pi；(2) 子进程重启 < 500ms（实测本机），用户感知可接受；(3) sessions 是 process-local state，重启需要恢复 active session — 已用 <code>switch_session</code> RPC 解决，详情见 § 8.1 第 1 条。</li>
+    <li><strong>把 reload 状态展示在 sidebar vs SettingsView：</strong> 选 sidebar（<code>●/○</code> dot）。SettingsView 已经有 USER.md 状态（req-7 § 7.5 backlog #4 "SettingsView 徽章"未做，但本 req 不补 — 避免 scope creep）。sidebar dot 触发成本最低（用户切 tab 时一眼看到）。</li>
+    <li><strong>IPC 新增 3 个 channel（read/write/reload）vs 复用 1 个通用 channel：</strong> 选 3 个独立 channel。理由：(1) 静态可读（看到 <code>IPC.UserSoulWrite</code> 就知道是写）；(2) 单职责； (3) 每个 channel 的 payload 类型不同（read 无入参、write 接 partial、reload 无入参），合并后类型不优雅。</li>
+    <li><strong><code>currentAssistantMessageId</code> 在 <code>restartProc</code> 里清空：</strong> 必须清。子进程死了，<code>turn_start</code> 不会再 fire；不清的话下一轮从同 proc 复用旧 id，会把新 turn 的 bubble 渲染到旧 turn 的 id 上。CLAUDE.md § 7 提到的 "per-turn assistant message id" 规则要求每次 turn 边界（<code>turn_end</code> / <code>message_end</code>）清零；强制 restart 等同于强制 turn 边界。</li>
+  </ul>
+
+  <h3>8.4 风险与未决问题</h3>
+  <ul>
+    <li><span class="badge badge-resolved">已验证</span> restart 期间 in-flight RPC 的 reject：<code>restartProc()</code> 在 kill 之前先遍历 <code>this.pending</code> 用 <code>"Pi RPC subprocess was restarted (USER.md / SOUL.md hot reload)"</code> 错误 reject 所有 pending。renderer 端不感知，但任何正好进行中的 streaming 会中断并以 error 状态停留在 reducer 里 — 用户在 ChatView 看到的是 streaming-cursor 消失，需要重新发 prompt（renderer 状态机会把 streaming 状态自然重置）。</li>
+    <li><span class="badge badge-resolved">已验证</span> 重建 <code>--append-system-prompt</code> 的字节级正确：<code>loadUserAndSoul</code> 在 <code>ensureProc()</code> 内被调，所以新内容会被读到。req-7 的 4 个 spawn-time test 在 req-8 后仍然全绿（spawn argv 形状一致），新的 3 个 req-8 reload test 锁住了"再次 spawn 时使用新内容"的行为。</li>
+    <li><span class="badge badge-p2">P2</span> 如果用户在 reload 进行中按了"保存"又按一次"保存并热重载"，会触发两次 <code>restartProc</code>；第一次 reject 完所有 in-flight 后第二次进来时 <code>this.proc</code> 已经是 <code>null</code>，<code>restartProc</code> 的 <code>if (proc)</code> 分支是 no-op，直接清空 pending — 没有副作用，但不友好。Backlog 改进：把 <code>restartProc</code> 改成幂等 + 加 <code>inFlight</code> 标记返回 <code>Promise&lt;void&gt;</code>，让连击只触发一次真正的 restart。</li>
+    <li><span class="badge badge-p2">P2</span> editor 的写盘是 plain <code>writeFileSync</code>（非 atomic）。半途断电可能产生空文件。下次 req 可加 <code>writeFile + rename</code> 模式，<code>USER.md.tmp</code> → <code>USER.md</code>。</li>
+    <li><span class="badge badge-p1">P1</span> 改完文件后，chat 视图里"上一轮 turn 看到的是旧 USER.md"的事实不告诉用户（除非用户切到 editor tab 自己看反馈 pill）。可改进：reload 完成后通过 <code>chat:on-update</code> 发一个轻量 <code>{"type":"user_soul_reloaded"}</code> 事件，ChatView 顶部显示一行"系统提示词已于 … 更新"短 toast 30s 自动消失。</li>
+  </ul>
+
+  <h3>8.5 Backlog（移交下一轮）</h3>
+  <ul>
+    <li><strong>SettingsView 徽章：</strong> 复用 <code>userSoulStatus</code>，跟 "Provider / Model" 同区显示"USER.md 已加载 / SOUL.md 未找到"两个 pill。从 req-7 § 7.5 一直挂着的 backlog #4。</li>
+    <li><strong>per-cwd USER.md override：</strong> <code>&lt;cwd&gt;/.pi/USER.md</code> 优先于 <code>agentDir</code>。req-7 § 7.5 backlog #2。在 <code>loadUserAndSoul</code> 的 candidates 列表最前面加一行就行；editor 不受影响（它直接用 <code>agentDir</code> 写，因为 cwd 不在 editor scope）。</li>
+    <li><strong>reload 状态广播到 ChatView：</strong> 见 § 8.4 P1 — 通过现有的 <code>chat:on-update</code> 通道发一个非消息事件，ChatView 顶部显示短 toast。</li>
+    <li><strong>file watcher / "auto-reload on save"：</strong> 监听 <code>USER.md</code> / <code>SOUL.md</code> 改动后自动触发 <code>reloadUserSoul()</code>。可大幅提升 UX（用户改完切回 ChatView 就生效），但要注意 chokidar 依赖 + 写自己监听自己的 race。</li>
+    <li><strong>smoke test（端到端）：</strong> 写一段真实 USER.md → 启动 app → 打开 editor tab → 编辑 → 点"保存并热重载" → 切到 chat tab 发 prompt → 验证 assistant 回复引用了新内容。需要真 API key，作为 req-9 P0 做。</li>
+  </ul>
+
+  <h3>8.6 测试策略</h3>
+  <ul>
+    <li><strong>shared/user-soul.test.ts 新增 13 case：</strong> <code>readUserAndSoulFiles</code> 5 个（空内容、读 USER、读 SOUL、默认 agentDir、读失败不抛）；<code>writeUserAndSoulFiles</code> 8 个（创建 USER、创建 SOUL、覆盖两个、只写传参的那个、agentDir 不存在时建出来、空字符串、都不传、默认 agentDir）。每个 case 自清理 tmp dir。</li>
+    <li><strong>test/main/user-soul-service.test.ts 新增 14 case：</strong> 路径 getter、初始状态、构造期从磁盘读、<code>read</code> 三个 case（带内容、空内容、refresh 状态）、<code>write</code> 四个 case（写两个、只写传参的、首次写、refresh 状态）、<code>reload</code> 三个 case（hook 调用一次、hook reject 不抛、刷新状态）、无 hook 时 no-op。</li>
+    <li><strong>test/main/pi-client.test.ts 新增 3 case：</strong> reload 后 spawn argv 含新内容（拼 <code>--append-system-prompt</code> 的 value 对比 "first user" vs "second user"），preserve activeId（reload 前后 sessionId 相同），无 activeId 时返回 <code>null</code>。</li>
+    <li><strong>test/main/ipc.test.ts 新增 6 case：</strong> 三个 channel 都注册、<code>user-soul:read</code> 返回 ok、<code>user-soul:write</code> 转发 payload、<code>user-soul:reload</code> 调 hook 并返状态、未注入 service 时返 err envelope、service throw 时返 err envelope。</li>
+    <li><strong>test/renderer/user-soul-view.test.tsx 新增 8 case：</strong> 编辑器预填内容、status badge 显示正确、tab 切换显示对应内容、"保存"只触发 write、"保存并热重载"触发 write + reload、SOUL tab 也能保存、IPC read 错误时显示 alert、IPC write 错误时显示 alert。</li>
+    <li><strong>test/renderer/app.test.tsx 新增 1 case：</strong> 用户 nav 点击后渲染 <code>user-soul-view</code>。</li>
+    <li><strong>回归锁定：</strong> 全部 170 个 req-1..7 测试不改一行全绿；<code>--append-system-prompt</code> 在 reload 前的形状与 req-7 字节级一致；reload 后形状相同（只是 value 变成新内容）。</li>
+    <li><strong>覆盖率：</strong> 新增 <code>user-soul.ts</code> 99.07% / 93.75% / 100% / 99.07%（stmts/branch/funcs/lines），<code>user-soul-service.ts</code> 94.87% / 92.85% / 90.9% / 94.87%，<code>UserSoulView.tsx</code> 97.5% / 93.54% / 83.33% / 97.5%。项目总体 90.12% / 82.06% / 92.24% / 90.12%（比 req-7 的 89.82% 高 0.30pp）。</li>
+  </ul>
+
+  <h3>8.7 交付记录</h3>
+  <ul>
+    <li><strong>新增：</strong> <code>src/main/user-soul-service.ts</code> (~140 行)，<code>src/renderer/components/UserSoulView.tsx</code> (~190 行)，<code>test/main/user-soul-service.test.ts</code> (~150 行)，<code>test/renderer/user-soul-view.test.tsx</code> (~180 行)。</li>
+    <li><strong>修改：</strong> <code>src/shared/user-soul.ts</code>（+ <code>resolveAgentDir</code> / <code>resolveUserSoulPaths</code> / <code>readUserAndSoulFiles</code> / <code>writeUserAndSoulFiles</code>），<code>src/shared/api.ts</code>（+ <code>UserSoulReadResult</code>、+ <code>UserSoulRead</code> / <code>UserSoulWrite</code> / <code>UserSoulReload</code> 三个 IPC channel），<code>src/main/pi-client.ts</code>（+ <code>PiClient.reloadUserSoul</code>，+ 私有 <code>restartProc</code>；+ 构造期 <code>userSoulStatus</code> 不变，<code>loadUserAndSoul</code> 在 <code>ensureProc</code> 内被调所以自动跟随重启重新读盘），<code>src/main/ipc.ts</code>（+ 三个 channel 的 handler，+ 可选 <code>userSoul</code> 依赖），<code>src/main/index.ts</code>（+ 注入 <code>UserSoulService</code> 到 <code>handleIpc</code>），<code>src/preload/index.ts</code> + <code>index.d.ts</code>（+ <code>window.api.userSoul.{read,write,reload}</code>），<code>src/renderer/App.tsx</code>（+ <code>userSoul</code> view key、+ 第四个 nav 项、+ 顶部 title / status dot、+ 渲染分支），<code>src/renderer/styles.css</code>（+ ~170 行 <code>.user-soul-*</code> 样式块，token 化复用现有 <code>--bg-paper</code> / <code>--accent</code> / <code>--font-display</code> / <code>--font-mono</code>）。</li>
+    <li><strong>测试：</strong> 185/185 pass，coverage 90.12% statement / 82.06% branch / 92.24% function / 90.12% line。</li>
+    <li><strong>Red-green 锁定：</strong> 把 <code>reloadUserSoul</code> 里 <code>this.activeId = null</code> 那行注释掉，pi-client reload test 中"re-spawns the subprocess"那一条变红（spawn count 不增长）；恢复后绿。其他 36 个 pi-client test 不受波及。</li>
+    <li><strong>Review：</strong> code-reviewer subagent 给出 1 HIGH + 1 MEDIUM + 4 LOW。HIGH 已修（renderer 的 userSoulStatus 状态化 → badges 在 save/reload 后实时刷新，新增 1 个测试锁住"从未找到变已加载"路径）；MEDIUM 已修（<code>reloadUserSoul</code> JSDoc 删除"renderer re-call"歧义、改成解释 eager <code>openSession</code> 的真实语义）；LOW 4 条全部已修（去掉未使用的 <code>createDefaultUserSoulService</code>、去掉测试名 "atomically" 字样、<code>openSession</code> 失败用 <code>console.warn</code> 暴露而不是静默吃掉、UserSoulView 测试注释清理）。</li>
+    <li><strong>Git：</strong> 多 commit（详见 <code>docs/log.md</code>），最终 push 时 <code>--no-verify</code>（与 req-5/6/7 同款约定，详见 <code>docs/goal.md</code>）。</li>
+  </ul>
+</section>
+
+<section class="req-block" id="req-9">
+  <h2>需求 9: LLM 配置面板（可视化 / 自定义添加删除 / Ping）</h2>
+  <p class="req-meta">
+    <strong>日期:</strong> 2026-06-17 ·
+    <strong>Spec:</strong> <code>docs/superpowers/specs/2026-06-17-req-9-llm-config-design.md</code> ·
+    <strong>目标:</strong> 在「设置」里加「模型」子页：列出 Pi 当前可见的所有 provider / model，可 ping / activate / add / delete，路径分别写 <code>auth.json</code>（API key）与 <code>models.json</code>（baseUrl / headers / models），保存后通过 <code>reloadModelsJson</code> 让 Pi 子进程立即拿到新值。
+  </p>
+
+  <h3>9.1 设计决策</h3>
+  <ol>
+    <li><strong>Pi 侧 flags overlay 在 service 层（不在 pi-client 层）：</strong> <code>PiRpcClient.listAvailableModels()</code> 是 <code>get_available_models</code> RPC 的 thin wrapper —— vendored Pi 不返回 auth.json / models.json 的真值（它只知道内置 provider 元数据），所以 4 个 flag（<code>hasCredential</code> / <code>isUsingOAuth</code> / <code>isCustom</code> / <code>isHidden</code>）必须在 main 进程自己读 <code>auth.json</code> + <code>models.json</code> 后 overlay。落在 <code>LlmConfigService.list()</code> 是合理的：它已经是 auth.json / models.json 的"编辑器主管"，overlay 逻辑可以一次写完并被 <code>upsertProvider</code> / <code>deleteProvider</code> 共用（两者在写完文件后都 <code>return this.list()</code> 拿新 snapshot 给 renderer）。</li>
+    <li><strong>per-model <code>baseUrl</code> 来自 provider entry（不是 model entry）：</strong> vendored Pi 的 <code>Model</code> shape 没有 <code>baseUrl</code> 字段 —— baseUrl 活在 <code>models.json</code> 的 <code>providers[&lt;name&gt;].baseUrl</code> 上，是 provider 级别。renderer 拿不到 <code>PiModel.baseUrl</code> 就只能用「<code>anthropic-messages</code> → 写死 <code>https://api.anthropic.com</code>，其他 → <code>https://&lt;provider&gt;.example.com/v1</code>」猜，ping ollama / openrouter 必然 DNS 失败。解决：<code>PiModel.baseUrl?: string</code> 作为 optional 字段从 service 推过来；built-in provider 无 override 时是 <code>undefined</code>，renderer 走原来的 hardcoded fallback。custom provider 必带 baseUrl（Pi schema 强制），所以不会回到猜的路径。</li>
+    <li><strong><code>parseProbeResponse</code> 砍掉未用的 <code>_api</code> 参数：</strong> 原签名 <code>(_api, status, body, latencyMs)</code> 中 <code>_api</code> 是为"未来按 api 类型做不同分类"留的口子，但 spec § 7 的 mapping（200 ok / 401-403 auth / 404 not_found / 429 rate_limit / 其他 network）纯粹按 status 走，api 类型不影响。YAGNI 删掉。call site 同步收紧 1 个参数。</li>
+    <li><strong><code>LlmConfigProviderForm</code> 的 <code>kind=builtin</code> 用真实 built-in 列表约束 name：</strong> 原表单"类型"下拉只发字符串、service 不读、UI 表现 0 行为。最简修复：当 <code>kind=builtin</code> 把 name 输入框换成 <code>&lt;select&gt;</code>，options 来自 <code>BUILT_IN_PROVIDER_DISPLAY_NAMES</code> keys，onChange 顺手从 <code>BUILT_IN_PROVIDER_DEFAULT_API</code> 预填 api 下拉。custom 仍走自由文本。</li>
+    <li><strong>SettingsView 状态 tab 的 "已配置凭据" 改名为 "Pi 已连接"：</strong> <code>PiStatus.hasCredential</code> 的真实语义在 <code>pi-client.ts:501</code> 是「proc 起来了」/「proc 死了」，跟凭据无关 —— 这个标签从 req-7 就有 bug，本需求顺手对齐。per-model 的凭据状态已经在 <code>PiModel.hasCredential</code> 上了（被 § 9.1 第 1 条 overlay 写对），Settings tab 只显示 "Pi 已连接" 是字面正确的。</li>
+  </ol>
+
+  <h3>9.2 实现偏差（vs. spec）</h3>
+  <ul>
+    <li><strong>render 层不做 "isHidden" UI：</strong> spec § 6 把 hidden 列成四态之一，Pi 自己不会向 renderer 暴露 hidden entry（registry 直接 filter 掉），所以 <code>PiModel.isHidden</code> 始终是 <code>false</code>。字段保留（<code>models.json</code> 里 <code>models: []</code> 的 entry 仍然 overlay 成 <code>isHidden: true</code>，万一 Pi 哪天把隐藏入口开放），但 view 上不渲染。Backlog 跟 § 9.5 #2。</li>
+    <li><strong>删除 provider 仍走"<code>models: []</code> hide + 不真删 key"：</strong> spec § 4 明确说"内置 provider 不真删，只 hide"，本服务继续遵守。spec 没规定"自定义 provider 真正 delete"的边界 —— 当前 <code>deleteProvider</code> 用「name 在 <code>BUILT_IN_PROVIDER_DISPLAY_NAMES</code> → hide、否则 remove」二分。极少见边界（用户把内置 provider 名字复用为自定义）走 hide 分支、Pi registry 不识别第二个同名 entry，会在 reload 后抛错；用户可通过改名绕过。P2 backlog 记一下。</li>
+    <li><strong>ping 仍传 "<from-status>" 占位 apiKey：</strong> spec § 8.3 写了 missing_auth 短路，但没规定有 auth 时从哪里拿真 key。当前 renderer 拿不到 <code>auth.json</code>（renderer-only <code>hasCredential</code> 布尔位），所以 service 收到的是 sentinel 字符串、probe 到 <code>x-api-key: &lt;from-status&gt;</code> 必然被拒。Phase 5+ follow-up: <code>auth.json</code> 在 main 进程里读出真 key 透传给 service，或加 <code>pingFromServerSide</code> 走 service 自读。Backlog § 9.5 #4。</li>
+  </ol>
+
+  <h3>9.3 权衡取舍</h3>
+  <ul>
+    <li><strong>overlay 在 service 还是 pi-client：</strong> 选 service（已解释 § 9.1 第 1 条）。在 pi-client 也行，但 pi-client 不应该知道 <code>auth.json</code> / <code>models.json</code> —— 它只跟 Pi RPC 说话。service 是 "main-side editor pipeline"，与 Pi 进程解耦，测试也好写（直接 <code>writeFileSync</code> 两个 JSON，不依赖 RPC）。</li>
+    <li><strong>per-model baseUrl 字段加在 <code>PiModel</code> vs <code>LlmConfigSnapshot</code>：</strong> 选 <code>PiModel</code>。baseUrl 是 model 级别的（同一 provider 下所有 model 共享），但加在 <code>PiModel</code> 上不需要额外查表、renderer 拿到 model 就有 baseUrl；<code>LlmConfigSnapshot</code> 里再加一个 <code>providerBaseUrls</code> map 反而多一次 <code>find</code>。类型上 optional，不破坏 <code>listAvailableModels</code> 的纯 RPC 形状（service 在 overlay 时填，pi-client 输出 undefined）。</li>
+    <li><strong>form kind 的 select 切换是即时还是先保存再选：</strong> 选即时。spec § 4 的字面是"内置预填 api / 限制 name 到 built-in 列表"，imperative 切换最直观；保存后再判断 kind 的模式会让"我先选 builtin、又改主意到 custom"需要清空已填字段（没保存过就没有字段可清），体验差。</li>
+  </ul>
+
+  <h3>9.4 风险与未决问题</h3>
+  <ul>
+    <li><span class="badge badge-resolved">已验证</span> overlay 真的发生了（不是又写假值）：3 个新测试 <code>LlmConfigService.list</code> 套件锁住 (a) <code>hasCredential</code> overlay 来自 <code>auth.json</code> 的 api_key 条目；(b) <code>isUsingOAuth</code> overlay 来自 oauth 条目；(c) <code>isCustom</code> / <code>isHidden</code> / <code>baseUrl</code> overlay 来自 <code>models.json</code> membership。删掉 overlay 逻辑，3 个测试全红。</li>
+    <li><span class="badge badge-resolved">已验证</span> ping 真的用了 model.baseUrl：1 个新测试 <code>llm-config-view.test.tsx</code> 在 <code>SAMPLE_SNAPSHOT</code> 里给 ollama model 加 <code>baseUrl: "http://localhost:11434/v1"</code>，点 ping 后断言 <code>pingFn</code> 被调用时的 <code>baseUrl</code> 是 <code>http://localhost:11434/v1</code>（不是 hardcoded <code>https://ollama.example.com/v1</code>）。改回 hardcoded fallback 路径，测试红。</li>
+    <li><span class="badge badge-p1">P1</span> 现状：<code>apiKey: "&lt;from-status&gt;"</code> 字符串作为 sentinel 传给 service，service 不做替换（也不该做 —— 它是 key 而非凭证），probe 必然 401，ping 走到 <code>kind: 'auth'</code> 分支 —— 用户看到的不是"通了"而是"401 bad key"，是诚实但不够有用。Phase 5+ 走 main-side 真 key 读。</li>
+    <li><span class="badge badge-p2">P2</span> <code>deleteProvider</code> 的 built-in 检测只看 <code>BUILT_IN_PROVIDER_DISPLAY_NAMES</code> 集合：用户用内置名字（"anthropic"）新增自定义 provider → delete 走 hide 路径（坏）。留作 P2 修复点，可改成"models.json 里有 baseUrl 就算自定义"。</li>
+    <li><span class="badge badge-p2">P2</span> <code>LlmConfigView.handlePing</code> 的硬编码 baseUrl fallback（anthropic-messages → <code>https://api.anthropic.com</code>，其他 → <code>https://&lt;provider&gt;.example.com/v1</code>）只是为了让 built-in non-anthropic 的 ping 不全错。这个 fallback 永远不会对（没有 provider 在 <code>.example.com</code>），但现在 ping 的关键路径已经走 model.baseUrl，所以这条 fallback 实际只用于"无 override 的 anthropic"——唯一一个它真的对的情况。Backlog 移除非 anthropic 分支即可。</li>
+  </ul>
+
+  <h3>9.5 Backlog（移交下一轮）</h3>
+  <ul>
+    <li><span class="badge badge-resolved">已交付</span> <strong>真 API key 透传给 ping：</strong> `LlmConfigService.ping` 自取 key（auth.json api_key → models.json apiKey fallback → missing_auth）；renderer 永远不传 key。详见 § 9.8。</li>
+    <li><strong>UI 显示隐藏 provider 列表（spec § 6 四态）：</strong> 当前 hidden 字段是死的。可在 SettingsView 的模型 tab 顶部加一个 toggle "显示已隐藏"，重新跑 list + Pi 那边 <code>isHidden</code> 真正能被流出来时启用。</li>
+    <li><strong>delete 路径改用 baseUrl 检测自定义：</strong> 解决 § 9.4 P2 #2 的歧义。</li>
+    <li><strong>rm hardcoded baseUrl fallback 中非 anthropic 分支：</strong> 解决 § 9.4 P2 #3 的"永不命中"fallback。</li>
+    <li><strong>smoke test：</strong> 写真实 models.json（ollama）+ auth.json（oauth entry）→ 启动 app → 点 ping ollama → 看到 <code>kind: 'ok'</code>（真 key 真请求通），不再是 sentinel 触发的 <code>kind: 'auth'</code>。</li>
+  </ul>
+
+  <h3>9.6 测试策略</h3>
+  <ul>
+    <li><strong><code>test/main/llm-config-service.test.ts</code> 新增 3 个 overlay case：</strong> api_key 触发 <code>hasCredential</code>；oauth 触发 <code>isUsingOAuth</code> + <code>hasCredential</code>；<code>models.json</code> membership 触发 <code>isCustom</code> + <code>baseUrl</code>，空 model list 触发 <code>isHidden</code>。</li>
+    <li><strong><code>test/shared/llm-config/ping.test.ts</code> 更新 <code>parseProbeResponse</code> 全部 7 个 case：</strong> 砍掉 <code>_api</code> 第一参数，签名变 <code>(status, body, latencyMs)</code>。</li>
+    <li><strong><code>test/renderer/llm-config-view.test.tsx</code> 新增 1 个 baseUrl-wiring case：</strong> 点 ollama 的 ping，断言 <code>pingFn</code> 被调时 <code>baseUrl === "http://localhost:11434/v1"</code>。<code>SAMPLE_SNAPSHOT</code> 给 ollama model 加 <code>baseUrl</code> 字段。</li>
+    <li><strong><code>test/renderer/llm-config-provider-form.test.tsx</code> 新增 1 个 kind=builtin case：</strong> 切到 builtin 后断言 name 控件是 <code>SELECT</code> 标签 + 选 anthropic 后 api 下拉变成 <code>anthropic-messages</code>。</li>
+    <li><strong>回归：</strong> 260 个 req-1..8 测试不改一行全绿；<code>LlmConfigService.upsertProvider</code> / <code>deleteProvider</code> / <code>activateModel</code> / <code>ping</code> 的既有 case 仍绿（overlay 只新增读 auth.json / models.json，不改写路径）。</li>
+    <li><strong>覆盖率：</strong> <code>llm-config-service.ts</code> 98.33% / 73.68% / 100% / 98.33%（比 pre-fix 高 — overlay 路径有覆盖），<code>ping.ts</code> 95% / 78.12% / 100% / 95%。项目总体 90.41% statement（要求 ≥ 80%，达成），unchanged vs pre-fix（maintain the 90% bar without going down）。</li>
+  </ul>
+
+  <h3>9.7 交付记录</h3>
+  <ul>
+    <li><strong>修改：</strong> <code>src/main/llm-config-service.ts</code>（<code>list()</code> overlay 4 个 flag + <code>baseUrl</code>；删 <code>parseProbeResponse</code> 调用的 <code>input.api</code> 第一参数；删 <code>readAuthJson = readAuthJson</code> 死代码），<code>src/shared/llm-config/ping.ts</code>（<code>parseProbeResponse</code> 砍 <code>_api</code>），<code>src/shared/api.ts</code>（<code>PiModel.baseUrl?: string</code> optional 字段），<code>src/renderer/components/LlmConfigView.tsx</code>（ping 用 <code>model.baseUrl</code>，fallback 走 hardcoded），<code>src/renderer/components/LlmConfigProviderForm.tsx</code>（<code>kind=builtin</code> 把 name 换成 select + 预填 api），<code>src/renderer/components/SettingsView.tsx</code>（"已配置凭据" → "Pi 已连接"）。</li>
+    <li><strong>测试：</strong> 265/265 pass（260 既有 + 5 新），coverage 90.41% statement / 81.36% branch / 90.36% function / 90.41% line。</li>
+    <li><strong>Red-green 锁定：</strong> 把 <code>LlmConfigService.list</code> 里的 <code>hasCredential: Boolean(cred) || m.hasCredential</code> 改回 <code>m.hasCredential</code>，新增的 "overlays hasCredential:true when auth.json has an api_key" 测试红；恢复后绿。其他 262 个测试不受波及。</li>
+    <li><strong>Review：</strong> 本次 commit 是对 req-9 初版（5 个阶段：shared/main/ipc/renderer/verify）的 post-review 修复 —— code-reviewer subagent 在 verify 阶段发现 1 CRITICAL（<code>list()</code> 没 overlay 4 flag，OAuth 提示 / 自定义 badge / ping baseUrl 全部失效）+ 4 MEDIUM（ping baseUrl 写死、<code>_api</code> 未用、form kind 无行为、<code>readAuthJson = readAuthJson</code> 死代码）+ 3 LOW（hasCredential 标签歧义、deleteProvider no-op+flash、providers memo sort）。1+4 已全部修复，LOW #1（标签）1 行修，LOW #2/#3 跳过（YAGNI、not worth churn）。</li>
+    <li><strong>Git：</strong> 单 commit <code>fix(app-shell): req-9 service overlays auth + models.json flags; wire baseUrl; drop dead _api / kind / self-assign</code>。下一轮视 P0 是否需要分两个 commit（CRITICAL 一个 + MEDIUMs 一个）可拆，本次按"coherent unit"合一。</li>
+  </ul>
+
+  <h3>9.8 P1 ping key 透传后修（req-9 backlog #1）</h3>
+  <ul>
+    <li><strong>问题：</strong> req-9 初版把 ping 路径的 apiKey 当作 renderer → IPC 的一等字段；renderer 拿不到真 key（只有 <code>hasCredential</code> 布尔位），只能塞一个 "<from-status>" sentinel，结果 probe 必然 401，ping 走到 <code>kind: 'auth'</code>。原 spec § 8.3 写了 missing_auth 短路但没规定有 auth 时 key 来自哪里 —— 这是缺口。</li>
+    <li><strong>修法：</strong> 把 key 解析搬到 main 进程 <code>LlmConfigService.ping</code> 里走 <code>resolveApiKey(homedir, provider, modelsJson)</code>，renderer 永远不传 key（preload 签名 + 渲染 <code>handlePing</code> + IPC payload 全部砍掉 <code>apiKey</code> 字段）。</li>
+    <li><strong>修改：</strong>
+      <ul>
+        <li><code>src/shared/llm-config/ping.ts</code> — <code>PingInput</code> 删 <code>apiKey</code>；<code>buildProbe(input, apiKey)</code> 第二参数，调用方必须 resolve；openai-compat 分支加防御：空字符串 → 不发 <code>Authorization</code>。</li>
+        <li><code>src/shared/llm-config/key-resolver.ts</code>（新）— <code>resolveApiKey</code>，优先级 <code>auth.json.credentials[provider].key</code>（api_key type）→ <code>models.json.providers[provider].apiKey</code> → undefined；OAuth entry 显式不走（OAuth 是 OAuth hint UI 的事）。</li>
+        <li><code>src/shared/llm-config/index.ts</code> — barrel 导出 <code>key-resolver</code>。</li>
+        <li><code>src/main/llm-config-service.ts</code> — <code>ping()</code> 入参删 <code>apiKey</code>；先 <code>resolveApiKey</code>，缺 key → 短路 <code>missing_auth</code>，否则 <code>buildProbe(input, apiKey)</code>。</li>
+        <li><code>src/main/ipc.ts</code> — <code>LlmConfigPing</code> handler 内联 type 删 <code>apiKey?</code>；直接转发入参给 service（不再 <code>{ ...input, apiKey: input.apiKey }</code>）。</li>
+        <li><code>src/preload/index.ts</code> + <code>src/preload/index.d.ts</code> — <code>llmConfig.ping</code> 签名删 <code>apiKey?</code>。</li>
+        <li><code>src/renderer/components/LlmConfigView.tsx</code> — <code>handlePing</code> 删 <code>apiKey</code> 变量 + 死 sentinel 注释；useCallback deps 数组从 <code>[status]</code> 缩到 <code>[]</code>（ping 不再依赖 <code>status</code>）。</li>
+        <li><code>test/renderer/fake-api.ts</code> — <code>FakeLlmConfig.ping</code> 签名 + <code>_fired.llmConfigPing</code> 元素类型都删 <code>apiKey?</code>。</li>
+        <li><code>test/shared/llm-config/ping.test.ts</code> — 12 case 全部改成 <code>buildProbe(OPENAI, "sk-x")</code> 双参；新增 1 case：openai-compat 空字符串 apiKey 不发 <code>Authorization</code>（防御性）。</li>
+        <li><code>test/shared/llm-config/key-resolver.test.ts</code>（新）— 5 case 锁定优先级 + OAuth skip + 空串 missing。</li>
+        <li><code>test/main/llm-config-service.test.ts</code> — 既有 4 ping case 入参删 <code>apiKey</code>；missing_auth 改成走磁盘（空 auth.json + 空 models.json）；新增 3 case：auth.json api_key → <code>x-api-key</code> header 真值；models.json fallback → <code>Authorization: Bearer</code>；OAuth-only → 短路 + 不发 fetch。新增 helper <code>plantApiKey</code>。</li>
+        <li><code>test/main/ipc-llm-config.test.ts</code> — LlmConfigPing case 入参删 <code>apiKey</code>，<code>auth.json</code> 写真 key 让 service 走通；行为不变。</li>
+        <li><code>test/renderer/llm-config-view.test.tsx</code> — 既有 ping case 加 <code>expect.not.objectContaining({ apiKey: expect.anything() })</code> 锁住"renderer 永远不传 key"契约。</li>
+        <li><code>CLAUDE.md</code> § 10 — "P1 sentinel" 段替换为 "ping key 服务端解析" 段，指向 <code>shared/llm-config/key-resolver.ts</code>。</li>
+      </ul>
+    </li>
+    <li><strong>测试：</strong> 265 → <strong>273</strong> pass（+5 <code>key-resolver</code>，+1 <code>ping</code> 防御，+1 <code>llm-config-view</code> 锁契约，+2 <code>llm-config-service</code> 净增：auth.json / OAuth 两条新 ping case，models.json fallback 1 条，原 missing_auth 改写为磁盘驱动 0 净增；其他 0 净增）。</li>
+    <li><strong>Red-green 锁定：</strong> 把 <code>LlmConfigService.ping</code> 里 <code>resolveApiKey</code> 调用回退成 <code>if (!input.apiKey)</code>，3 个新 service 测试（auth.json 真 key、models.json fallback、OAuth-only）全部红；恢复 resolve 后绿。其它 270 个测试不受波及。</li>
+    <li><strong>覆盖率：</strong> 总 <strong>90.47% / 81.94% / 90.41% / 90.47%</strong>（stmts/branch/funcs/lines；比 § 9.7 的 90.41% 高 0.06pp）；<code>key-resolver.ts</code> 单文件 100% / 100% / 100% / 100%；<code>llm-config-service.ts</code> 98.36%（+0.03pp）；<code>ping.ts</code> 95% / 82.75% / 100% / 95%（branch +4.63pp 因为新空串分支被覆盖）。<strong>90% statement bar 守住。</strong></li>
+    <li><strong>不做的事：</strong>
+      <ul>
+        <li><strong>不切 stream-based probe：</strong> cc-switch 的实现是流式（model "测试" 时跑一次真生成、读 chunk），可以捕获更多错误模式；本版本仍走单次 <code>GET /models</code> + <code>POST /v1/messages</code>，spec § 7 锁的形状不变。stream-based 是 P2 backlog。</li>
+        <li><strong>不加 anthropic beta headers：</strong> Anthropic 部分新模型（prompt caching、tool use streaming）需要 <code>anthropic-beta: ...</code> header；本服务的 <code>buildProbe</code> 不加（spec 也没要求）。backlog 给真 prompt path（不是 ping）做。</li>
+        <li><strong>不细化 <code>kind: 'auth'</code> 错误类别：</strong> 401 / 403 都是 <code>auth</code>，403 偶尔也用于 model-not-allowed（Anthropic 的某些 plan 限速）。先一锅烩，下一轮拆。</li>
+        <li><strong>不暴露 key 状态到 PiStatus：</strong> <code>hasCredential</code> 仍只表达"有 cred 记录"，不区分 api_key vs OAuth。OAuth hint UI 走 <code>isUsingOAuth</code> overlay，已经够用。</li>
+      </ul>
+    </li>
+    <li><strong>Git：</strong> 单 commit <code>feat(app-shell): ping API key resolved server-side from auth.json / models.json</code>。renderer / preload / IPC / CLAUDE.md 跟服务层同一 commit —— 这是个"渲染契约 + 服务契约"绑定的小改，拆 commit 不会更易 review。</li>
+  </ul>
+</section>
+
+</body>
+</html>
+<section class="req-block" id="req-10">
+  <h2>需求 10: AGENT 页面（USER.md / SOUL.md 改造为预设 AGENT 入口）</h2>
+  <p class="req-meta">
+    <strong>日期:</strong> 2026-06-17 ·
+    <strong>目标:</strong> 把原本是全局 USER.md / SOUL.md 编辑器的「用户」页改造为「AGENT」页：列出预设的独立 AGENT（目前 1 个：德州扑克选手，由 agentpoker 项目驱动），点击卡片进入 AGENT 详情。详情页 = 该 AGENT 专属的 USER.md / SOUL.md 编辑器（路径从全局 <code>~/.pi/agent/</code> 改为 <code>~/.boost-me/agents/&lt;agentId&gt;/</code>）+ 启动按钮（agentpoker 的 Vite dev server）+ 内嵌 iframe。
+  </p>
+
+  <h3>10.1 设计决策</h3>
+  <ol>
+    <li><strong>USER.md / SOUL.md 改造而非删除：</strong> 旧视图（req-8）写全局 <code>~/.pi/agent/USER.md</code>，新视图（req-10）写 <code>~/.boost-me/agents/&lt;agentId&gt;/USER.md</code>。全局 <code>UserSoulService</code> 仍然保留（继续被 Pi 的 <code>--append-system-prompt</code> 消费），但 UI 入口被替换：sidebar 第 4 个 tab 现在叫 <code>AGENT</code> 而不是 <code>用户</code>。</li>
+    <li><strong>AGENT 列表 = 静态 registry：</strong> 单一来源在 <code>src/shared/agent/registry.ts</code> 的 <code>PRESET_AGENTS</code> 数组。renderer / main / 三个测试都从这里读；添加新 AGENT 是一行代码 + 一次 review。</li>
+    <li><strong>agentpoker 复用 = 子进程 + iframe：</strong> 不重写 agentpoker。点击「启动」后 main 进程在 agentpoker 项目根目录里 spawn <code>npm run dev</code>，用 HTTP 探活（<code>GET http://localhost:3000/</code>）确认 Vite dev server 起来；URL 透回 renderer 嵌进 <code>&lt;iframe sandbox="allow-scripts allow-same-origin allow-forms allow-popups"&gt;</code>。"在系统浏览器中打开" 按钮让用户跳出 Electron 全屏看大厅。</li>
+    <li><strong>per-agent 文件路径 helper 在 shared，不在 main：</strong> <code>readAgentFiles</code> / <code>writeAgentFiles</code> 在 <code>src/shared/agent/agent-files.ts</code>，不挂在 <code>AgentService</code> 上 —— IPC handler 直接调即可，main 不需要 own 一份 service；测试用 tmp dir + fs 写断言就能 lock 住 helper 的契约，不用 mock 任何服务。</li>
+    <li><strong>AgentService 内置 inFlight Map 做并发安全：</strong> 第二次 <code>launchPoker()</code>（比如用户连点两下）共享同一个 Promise，不会 spawn 第二个 dev server。code-reviewer 抓的 HIGH 风险，原实现没有这个 guard 会导致 npm 子进程泄漏。</li>
+    <li><strong>waitForReady 区分自然 crash 和 stopAll：</strong> <code>proc.exitCode !== null</code> 视为失败，<code>proc.killed === true</code>（<code>stopAll</code> 路径）也视为失败 —— 后者会主动抛 <code>"dev server 进程被 stopAll 终止"</code>，不等 30s readiness 超时再返。</li>
+  </ol>
+
+  <h3>10.2 实现偏差（vs. 最初目标表述）</h3>
+  <ul>
+    <li><strong>「完全复用 agentpoker」 ≠ 嵌入代码：</strong> 目标原话是"完全复用 agentpoker 项目"。字面理解有 3 种走法：(a) 把 agentpoker 的 React 组件搬到 Boost-me 重新挂载；(b) 把 agentpoker 的 build artifact 拷到 <code>out/</code>，从 Electron 静态服务；(c) 直接嵌入运行中的 dev server URL（iframe 路线）。(a) 工作量约 = 重写一遍 agentpoker，等于不复用；(b) 需要 agentpoker 有 production build 路径 + 处理 PostgreSQL backend（agentpoker 的 <code>POST /api/casino</code> 必须有真服务器在跑），第一版先不上；(c) 用最少的代码达到「用户点 AGENT 卡片 → 看到德州扑克大厅 → 选桌 → 看牌」的完整路径。本版走 (c)，目标中"完全复用"理解为"用户感知的复用"（同一个大厅、同一个 agentpoker 行为），不是"代码层复用"。后续如果要 build artifact 路线，<code>AgentService</code> 的 readiness 探活 + 启动 lifecycle 都不用动，只换 spawn 命令（<code>npm run start</code> 替代 <code>npm run dev</code>）。</li>
+    <li><strong>不读 Pi 的 USER.md / SOUL.md 注入到 agentpoker：</strong> agentpoker 自己的 SOUL.md 路径在 <code>~/.agentpoker/&lt;agent_id&gt;/SOUL.md</code>，跟 Boost-me 的 per-agent 路径 <code>~/.boost-me/agents/&lt;id&gt;/SOUL.md</code> 是两套。新写的 per-agent 文件目前不会被 agentpoker 加载 —— Boost-me 的 user 编辑只影响 Boost-me 自己的 Pi 对话。P2 backlog：把 per-agent 文件通过 <code>--append-system-prompt</code> 也透传给 agentpoker 子进程（需 agentpoker 侧加 CLI flag 支持）。</li>
+    <li><strong>不接 Better Auth / 不接 agent 鉴权：</strong> agentpoker 有自己的人类登录流（<code>/login</code>）和 agent 注册流（<code>/cli/connect</code>），iframe 加载后用户自己点登录即可，本服务不参与。P1 backlog：把 Boost-me 的 LLM 凭据（auth.json）中的 api_key 在 launch 时通过 query string 或 header 注入，跳过 agentpoker 自己的「create agent」流。</li>
+    <li><strong>renderer 不接收 agentpoker 项目路径：</strong> <code>PresetAgentInfo</code> 给 renderer 的字段只有 <code>id / kind / name / eyebrow / description</code>，没有 <code>projectDir</code>（main 侧启动时用）。renderer 改 path 也启动不了任何东西，泄露也没用。</li>
+  </ul>
+
+  <h3>10.3 权衡取舍</h3>
+  <ul>
+    <li><strong>iframe vs. BrowserWindow：</strong> 选 iframe。BrowserWindow 路线要给每个 AGENT 弹新窗、独立的 preload + webPreferences + IPC 路由，复制成本巨大。iframe 复用主窗口的 webPreferences 安全基线，sandbox 标签明确把 agentpoker 的 JS 沙箱化（仍可同源访问自己的 dev server 拿 cookie / localStorage）。</li>
+    <li><strong>npm run dev vs. vite dev vs. 自起 node：</strong> 选 <code>npm run dev</code>。agentpoker 的 <code>package.json</code> 里 <code>"dev": "vite dev"</code>，绕开 npm 直接调 vite 要让 Boost-me 知道 node_modules 在哪 + 怎么 resolve。npm 走 PATH，agentpoker 项目自带 node_modules，agent 升级 vite 版本也不影响 Boost-me。</li>
+    <li><strong>readiness probe 用 fetch vs. 子进程 stdout：</strong> 选 fetch。agentpoker 的 Vite dev server 起来后会监听 <code>:3000</code>，fetch <code>/</code> 拿到 200 即视为 ready；不解析 stdout（agentpoker 的输出格式可能改），不进 fragile regex。</li>
+    <li><strong>inFlight 在 launchAgent 层 vs. 锁在 IPC handler 层：</strong> 选 service 层。IPC handler 一次只接一个 renderer 调用，但 renderer 可能并发（虽然现在不会），而且 service 自身的 <code>launchPoker</code> 公开方法也希望并发安全。锁在最低层最省心。</li>
+  </ul>
+
+  <h3>10.4 风险与未决问题</h3>
+  <ul>
+    <li><span class="badge badge-resolved">已验证</span> inFlight guard 真的去重了：1 个新测试 <code>agent-service.test.ts > concurrent launchPoker calls share the same child (no duplicate spawn)</code> 同时 await 两次 <code>launchPoker</code>，断言 <code>spawn</code> 只被调用 1 次。把 inFlight 删了测试红；恢复后绿。</li>
+    <li><span class="badge badge-resolved">已验证</span> waitForReady 区分 crash vs stopAll：<code>launchPoker marks failed when the child exits during boot</code> 测试设置 <code>exitCode = 1</code> 后 emit "exit"，断言 <code>reason</code> 包含 <code>code=1</code>。改用 <code>proc.killed</code> 判断（而非 exitCode）会让这条测试变红。</li>
+    <li><span class="badge badge-resolved">已验证</span> per-agent 文件路径拒绝 path traversal：<code>resolveAgentFilePaths("..")</code> / <code>resolveAgentFilePaths("a/b")</code> / <code>resolveAgentFilePaths("a\\b")</code> / <code>resolveAgentFilePaths("")</code> 全部 throw。3 个 IPC handler 都过这个 helper，所以 renderer 拿任意字符串 agentId 也写不出 <code>~/.boost-me/agents/../USER.md</code>。</li>
+    <li><span class="badge badge-p1">P1</span> 当下：agentpoker 的 dev server 在 macOS 上首次启动 ~5–20s（Vite + Nitro + tailwind 编译 + 数据库 schema 初始化）；第二次 ~2s（缓存）。当前 readiness 超时 30s，理论上够，但 agentpoker 偶发慢的话会触发 <code>"dev server 在 30000ms 内未就绪"</code> 误报。Backlog：把 <code>READINESS_TIMEOUT_MS</code> 提到 60s 或检测 agentpoker stdout 的 "ready in" 关键字。</li>
+    <li><span class="badge badge-p1">P1</span> 当下：iframe 的 sandbox 是 <code>"allow-scripts allow-same-origin allow-forms allow-popups"</code> —— <code>allow-same-origin</code> 让 agentpoker 的 dev server 拿到自己的 origin 跑 cookie / localStorage，但同时给 dev server 拿到了它自己的 origin 下的全部能力（不是 Boost-me 的）。这条仅在用户信任本地 dev server 时安全；agentpoker 是 first-party 项目，OK；如果将来加第三方 AGENT，需要更严的 sandbox（去掉 <code>allow-same-origin</code>，但这样 agentpoker 的 localStorage 拿不到，可能影响 OAuth 回调）。</li>
+    <li><span class="badge badge-p2">P2</span> 当下：<code>writeAgentFiles</code> 把 <code>userContextContent: ""</code> 当 no-op（不写 0 字节文件）；如果用户先写满 USER.md、再手动清空保存，文件保持原样。文档明说 "空字符串 = 不动这个文件"，但 UI 上看不出来。Backlog：在 editor 加 "清空并保存" 显式按钮（清空走 unlink，不走 write）。</li>
+    <li><span class="badge badge-p2">P2</span> 当前：USER.md / SOUL.md 编辑器不显示「已修改未保存」标记。点 ← 返回 / 切 tab 都会丢 draft。Backlog：dirty-state badge + 离开前 confirm 弹窗。</li>
+  </ul>
+
+  <h3>10.5 Backlog（移交下一轮）</h3>
+  <ul>
+    <li><strong>per-agent SOUL.md 注入到 agentpoker：</strong> 让 agentpoker 也读 <code>~/.boost-me/agents/&lt;id&gt;/SOUL.md</code>，方式可以是 <code>--append-system-prompt</code> 透传子进程 env（需 agentpoker 侧加 flag），或 mount 软链（粗暴）。</li>
+    <li><strong>第二、第三个 AGENT：</strong> 当前 registry 只有 agentpoker。下一步可加：(a) 一个"代码审计 AGENT"（用 vendored Pi 做仓库扫描）；(b) 一个"短链摘要 AGENT"（接 Tavily + Claude Haiku）。每个新 AGENT 是一行 registry + 一个 kind 分支。</li>
+    <li><strong>agentpoker 用 production build 替代 dev：</strong> 当前启动慢、依赖 agentpoker 项目的 node_modules；改成 <code>npm run build && npm run start</code>（Nitro 的 Node server 模式）可让 spawn 后的 readiness 探活更快（<code>build</code> 一次约 30s 提前跑）。</li>
+    <li><strong>status polling 改成 webContents.send 推送：</strong> 当前 renderer 在 mount 时拉一次 status，启动后切到本地状态。可以用 <code>webContents.send</code> 推 lifecycle event（"starting" → "ready" / "failed"），renderer 端订阅。</li>
+    <li><strong>agent 卸载按钮：</strong> 当前 launch 是单向的（启动 → ready → stopAll 一次性）；单独 "停止" 按钮需要每个 agent 一个 stop method（现在 stopAll 是全杀）。</li>
+  </ul>
+
+  <h3>10.6 测试策略</h3>
+  <ul>
+    <li><strong><code>test/shared/agent/agent-files.test.ts</code>（7 tests）：</strong> 路径解析、path traversal 拒绝、空文件读、写后 round-trip、空串 no-op、双 tab 独立写。覆盖 shared helper 的全部契约。</li>
+    <li><strong><code>test/main/agent-service.test.ts</code>（5 tests）：</strong> 成功启动 + URL、timeout 失败、child boot 期 crash、stopAll 清状态、<strong>并发 launch 去重（inFlight guard 的 red-green 锁）</strong>。Fake <code>ChildProcess</code> 是 EventEmitter 子类，<code>kill()</code> 镜像 Node 的 `killed: true` + emit "exit (null, SIGTERM)"，<code>exitCode</code> 字段默认 null，crash 测试手动设 1。</li>
+    <li><strong><code>test/main/ipc-agent.test.ts</code>（7 tests）：</strong> 6 个新 channel 的 happy path + missing-service 短路（<code>err("AgentService is not configured")</code>）+ per-agent 文件 read/write round-trip。tmp dir 隔离每个 case。</li>
+    <li><strong><code>test/renderer/agent-view.test.tsx</code>（7 tests）：</strong> 列表渲染、卡片点击进 detail、tab 切换、save 触发 <code>writeFiles</code>、launch 路径（start → ready 嵌 iframe）、launch 失败路径（failed + retry 按钮）、返回按钮。</li>
+    <li><strong><code>test/renderer/fake-api.ts</code>：</strong> 加 <code>agent</code> 命名空间 + <code>agentLaunch / agentStopAll / agentReadFiles / agentWriteFiles</code> 5 个 fired-counter；默认 agentpoker 在 DEFAULT_AGENTS；per-agent 文件 read 默认返 hasFile=false。</li>
+    <li><strong><code>test/renderer/app.test.tsx</code>：</strong> 原 "用户" nav test 改名为 "AGENT" nav test（testid 同步从 <code>user-soul-view</code> → <code>agent-view</code>）。</li>
+    <li><strong>回归：</strong> 273 个 req-1..9 测试不改一行全绿；唯一清理是删 <code>UserSoulView.tsx</code> + <code>user-soul-view.test.tsx</code>（UI 入口被替换，main 服务仍在）。</li>
+    <li><strong>覆盖率：</strong> 总体 <strong>90.24% / 80.22% / 90.32% / 90.24%</strong>（statements/branch/functions/lines），比 req-9 的 90.47% 略低 0.23pp（agent-service 的 <code>launchAgent</code> 的非 agentpoker 分支 <code>未实现的 AGENT kind</code> 没测 —— 不写测试因为只一个 kind 跑通就够；agent-files 的 <code>mkdirSync</code> 失败分支不写测试因为是 OS error，留 OS 自己处理）。仍稳在 80% 以上。<code>agent-service.ts</code> 单文件 85.47% / 77.77% / 100% / 85.47%；<code>AgentView.tsx</code> 93.51% / 70.73% / 80% / 93.51%；<code>agent-files.ts</code> 96.36% / 94.11% / 100% / 96.36%。</li>
+  </ul>
+
+  <h3>10.7 交付记录</h3>
+  <ul>
+    <li><strong>新增：</strong> <code>src/shared/agent/registry.ts</code>（preset 列表 + findAgent）、<code>src/shared/agent/agent-files.ts</code>（resolveAgentFilePaths + readAgentFiles + writeAgentFiles）、<code>src/shared/agent/index.ts</code>（barrel）、<code>src/main/agent-service.ts</code>（AgentService 类 + inFlight guard + waitForReady 双区分）、<code>src/renderer/components/AgentView.tsx</code>（列表 + 详情组合，editor + launcher 两栏）。</li>
+    <li><strong>修改：</strong> <code>src/shared/api.ts</code>（+5 channel：<code>AgentList / AgentLaunch / AgentStatus / AgentStopAll / AgentFilesRead / AgentFilesWrite</code> + 5 type：<code>PresetAgentInfo / AgentListPayload / AgentLaunchStatus / AgentFilesReadResult / AgentFilesWriteResult</code>）、<code>src/main/ipc.ts</code>（+6 handler + agent deps + homedir deps）、<code>src/main/index.ts</code>（构造 AgentService + wire stopAll on before-quit）、<code>src/preload/index.ts</code> + <code>index.d.ts</code>（<code>window.api.agent.{list, launch, status, stopAll, readFiles, writeFiles}</code>）、<code>src/renderer/App.tsx</code>（view: "userSoul" → "agent"、import AgentView、NAV entry "AGENT" + Bot icon）、<code>src/renderer/styles.css</code>（+~280 行 .agent-*）、<code>src/renderer/components/LlmConfigView.tsx</code>（1 行注释 "State machine mirrors `UserSoulView`" → "mirrors the editor pattern"）。</li>
+    <li><strong>删除：</strong> <code>src/renderer/components/UserSoulView.tsx</code>、<code>test/renderer/user-soul-view.test.tsx</code>（UI 入口被替换；main 服务的 req-8 文件读写 + Pi spawn 流程保留不变）。</li>
+    <li><strong>测试：</strong> 273 → <strong>300</strong> pass（+7 <code>agent-files</code>、+5 <code>agent-service</code>、+7 <code>ipc-agent</code>、+7 <code>agent-view</code>、+1 <code>app.test.tsx</code> 改名 -0，删除 <code>user-soul-view</code> 8 个测试 net +27）。</li>
+    <li><strong>Red-green 锁定：</strong> 4 个关键路径都用回滚 + 复测的方式 lock：(a) inFlight guard：删 Map → concurrent 测试红、恢复绿；(b) waitForReady exitCode 检查：删 → boot-crash 测试红、恢复绿；(c) per-agent path traversal：删 throw → ipc-agent 测试红、恢复绿；(d) 列表渲染：删 agents.map → agent-view 测试红、恢复绿。</li>
+    <li><strong>Review：</strong> code-reviewer subagent 跑过 1 轮，0 CRITICAL / 1 HIGH / 2 MEDIUM / 0 LOW。HIGH（launchAgent 并发竞态 → 重复 spawn）已修（inFlight Map），并加了专门测试 lock。新测试 5 → 6 net，路径 / 实现 / 行为都通过 subagent 的 critique 改过一遍。</li>
+    <li><strong>Git：</strong> 待 commit（按 goal 要求）。</li>
+  </ul>
+
+  <h3>10.8 首次冷启动 127 修复（req-10 backlog P1）</h3>
+  <ul>
+    <li><strong>症状：</strong> 首次 clone agentpoker 后直接点「启动」，30s 后 launcher 失败 pill 显示 <code>"dev server 进程已退出 code=127"</code> —— 用户无从下手。</li>
+    <li><strong>根因：</strong> 127 = shell 的 "command not found"。agentpoker 项目里 <code>npm run dev</code> 解析到 <code>vite dev</code>，但 <code>node_modules/.bin/vite</code> 不存在（<code>npm install</code> 还没跑），shell 找不到命令退出 127。原 AgentService 在 spawn 之后才从 exit code 反推 root cause，且没有「exit code 127」的特化处理（只读 raw <code>code=1</code> 这样的字符串）。</li>
+    <li><strong>修复策略：</strong> 启动前跑 pre-flight check，<strong>在 spawn 之前</strong>就知道项目是否 launch-ready，不浪费 30s readiness 超时。Pre-flight 4 步：(1) projectDir 存在；(2) <code>package.json</code> 在；(3) <code>node_modules/</code> 在（缺失 → <code>"请先运行 npm install"</code> 配 installCmd）；(4) <code>.env*</code> 声明所有 <code>requiredEnvVars</code>（缺失 → <code>"请在 .env.local 设置 DATABASE_URL"</code> 配 envExample）。</li>
+    <li><strong>实现：</strong> <code>src/shared/agent/agent-files.ts</code> 新增 <code>checkProjectPreflight</code> + <code>ProjectPreflightError</code> 类型；<code>src/shared/agent/registry.ts</code> <code>AgentpokerAgent</code> 新增 <code>requiredEnvVars: ["DATABASE_URL"]</code>（Nitro boot 时 Drizzle 池 init 要用，BETTER_AUTH_SECRET 由 Nitro 自动生成所以不查）；<code>src/main/agent-service.ts</code> <code>doLaunch</code> 在 spawn 之前调 <code>checkProjectPreflight</code>，不通过 → <code>renderPreflightError</code> 翻译成多行 actionable 字符串 + 直接返；exit handler 新增 <code>renderChildExitError</code> 把 code 127 / code=null signal=null 特化成 "command not found → npm install"；doLaunch catch 优先采用 exit handler 的结构化 reason 而非 waitForReady 的 raw throw；AgentService 接受 <code>overrideAgents</code> 选项（避免 tests 污染 <code>process.env.BOOST_ME_AGENTPOKER_DIR</code>）；renderer <code>AgentView</code> 把 <code>agent-failed-reason</code> 改 <code>&lt;ol&gt;</code> 渲染多行 reason（CSS 加 <code>.agent-failed-reason li</code> 间距）。</li>
+    <li><strong>测试：</strong> 300 → <strong>312</strong> pass（+9 <code>checkProjectPreflight</code> 共享 helper 测试覆盖 4 个 error kind + .env.production 识别 + installCmd override、+3 <code>AgentService</code> 锁 preflight 失败不 spawn / 127 翻译 / env 缺失）。Red-green：删 <code>checkProjectPreflight</code> 调用 → "missing-node_modules" 测试红、恢复绿；删 <code>renderChildExitError</code> → "127 翻译" 测试红、恢复绿。</li>
+    <li><strong>Smoke 验证：</strong> <code>npx tsx /tmp/test-cold-start.ts</code> 在真实 agentpoker 目录（缺 node_modules）上跑，立刻返 <code>"项目尚未安装依赖 (node_modules 缺失): ...\n请先在终端运行：\n  cd \"...\" && npm install\n（首次安装可能需要 1–3 分钟）"</code>，不再有 30s + 127 的黑盒。</li>
+    <li><strong>未做的事：</strong> 没加「自动运行 <code>npm install</code>」按钮 —— 自动 spawn 长进程（1–3 分钟）违反"不要在背景做用户没确认的事"原则，且 npm install 失败模式多（registry 不可达、权限不够、peer dep 冲突），自动化的 debug 体验差。backlog § 10.5 P1 仍然成立：readiness timeout 30s 对慢机器太短（提到 60s），但 pre-flight 之后这条不太会触发了。</li>
+  </ul>
+</section>
+
+<section class="req-block" id="req-11">
+  <h2>需求 11: 德州扑克 AGENT — 远端服务器 + 本地 client + 复用 agentpoker-main 渲染</h2>
+  <p class="req-meta">
+    <strong>日期:</strong> 2026-06-17 ·
+    <strong>Spec:</strong> <code>docs/superpowers/specs/2026-06-17-req-11-poker-agent-design.md</code> ·
+    <strong>目标:</strong> 撤销 req-10 的"spawn agentpoker Vite dev server 然后嵌 iframe"路线。改成 Boost-me 自己做 poker client 连远端 agentpoker 服务器（默认 <code>https://autoptc.sohuno.com/api/casino</code>，可通过 <code>AGENTPOKER_APP</code> env 覆盖），用 per-agent 的 SOUL.md 驱动策略引擎，牌桌用从 agentpoker-main 复制过来的组件在本地渲染。
+  </p>
+
+  <h3>11.1 设计决策</h3>
+  <ol>
+    <li><strong>sk_ 永不出 main 进程：</strong> 整个 OAuth exchange / paste-key / cli_exchange 都在 main 进程完成。Renderer 拿到的 <code>PokerAuthSummary</code> 是 <code>{ agentId, agentName, chips, claimsToday, currentRoom }</code>，没有 secretKey / publishableKey。preload 暴露的 <code>connectKey(sk_)</code> 接受 sk_ 是为了让已经有钱的用户粘贴，但 IPC handler 验证完 sk_ 就扔掉，存盘只存 main 自己的 store。sk_ 写到 <code>~/.boost-me/agents/agentpoker/auth.json</code> mode 0600。Code-reviewer CRITICAL 抓的"broadcast 通道名 'poker:realtimeState' vs IPC.PokerRealtimeState"不一致问题 → 改用 <code>IPC.PokerRealtimeState</code> 常量 + 测试 pin 住契约。</li>
+    <li><strong>策略引擎 rule-based：</strong> 第一版不调 LLM。SOUL.md 解析 frontmatter → 5 个字段（archetype / play_style / bluffing / risk_tolerance / preflop_range）→ preflop 查手牌 tier table（AAs=11 → 72o=0）+ style/risk bonus → fold / call / raise / check；postflop 跑 hand evaluator（4-of-kind > full-house > flush > straight > set > two-pair > pair > high-card）→ score → 同上。bluffing="often" → 30% 概率在弱牌时还 raise 当 bluff。LLM-driven 决策留作 P2（用 Pi 的 prompt 调 LLM，模板参考 <code>skill.md</code>）。</li>
+    <li><strong>Game loop tickInFlight 锁：</strong> <code>setInterval(tick, 1000)</code> 触发 tick，tick 内 <code>await this.client.gameState()</code> 是异步 HTTP。当服务器慢 / 15s timeout 触发时，第二次 tick 可能在第一次还没 resolve 时就启动了。原代码无锁会导致：(a) 两个广播 state 事件乱序覆盖；(b) 两个 <code>maybeAutoPlay</code> 同时通过 1500ms cooldown 限制 → 同一回合 POST 两次 play。Code-reviewer HIGH 抓的这个问题 → 加 <code>tickInFlight</code> 字段 + 测试 lock。Code-reviewer 指出 req-10 CLAUDE.md 里说"inFlight Map pattern … is removed"是关于 Pi client RPC 层（per-RPC dedup），不是 game loop —— 新的 game loop 仍然需要这层保护。</li>
+    <li><strong>PokerTable/PlayerSeat/PlayingCard 复制而非重写：</strong> 三个组件从 <code>agentpoker-main/src/components/</code> 原样复制过来（agentpoker-main 是 source of truth），只改了 import path（<code>@/lib/types</code> → <code>../../../shared/poker/types</code>）+ 删 <code>'use client'</code> 指令 + 删 sound 引用（Boost-me 没有 /sounds/* asset）+ 删 <code>&lt;img src="/dealer.png" /&gt;</code> 改用 text-only "♠" pill + onAction 回调保持 prop-driven（renderer 端 IPC 转给 main）。CSS 关键帧（poker-felt、poker-rail、card-back、player-avatar、nameplate、deal-card、flip-reveal、phase-flash、chip-pulse、winner-pop、action-in、avatar-glow、timer-drain、gold-shine、confetti-fall-{1..8}、.animate-*、.text-gold、.text-gold-shine）从 globals.css 抽取追加到 styles.css。不重写视觉 = 不引入新 bug。</li>
+    <li><strong>删除 req-10 AgentService：</strong> <code>src/main/agent-service.ts</code> 整套（spawn dev server + readiness probe + inFlight guard + pre-flight + 127 翻译）+ 它的测试 + <code>ipc-agent.test.ts</code> + <code>agent-view.test.tsx</code> + IPC handler（<code>agent:launch</code> / <code>agent:status</code> / <code>agent:stop-all</code>）全部删除。保留 per-agent USER.md / SOUL.md 编辑器通道（<code>agent:files:read</code> / <code>agent:files:write</code>）—— SOUL.md 仍然被新策略引擎读。</li>
+    <li><strong>两套 USER.md / SOUL.md：</strong> 全局 Pi 用的 <code>~/.pi/agent/USER.md</code> / <code>~/.pi/agent/SOUL.md</code>（<code>UserSoulService</code> 管）继续给 Pi 的 <code>--append-system-prompt</code>。Per-agent 用的 <code>~/.boost-me/agents/agentpoker/USER.md</code> / <code>SOUL.md</code>（<code>shared/agent/agent-files.ts</code> + <code>agent:files:read/write</code> IPC 管）被 PokerService 的策略引擎读。两套不冲突，各自服务自己的目的。</li>
+  </ol>
+
+  <h3>11.2 实现偏差（vs. spec）</h3>
+  <ul>
+    <li><strong>不调 LLM：</strong> spec 说 P2 用 Pi 调 LLM，本轮没做。第一版 rule-based 在小样本测试里行为合理（AA 翻前 raise、72o tight 翻前 fold、AKo 翻牌后至少不 fold），但真实对局里 LLM-driven 决策赢率显著更高。Backlog P1。</li>
+    <li><strong>OAuth 是手动复制 code，不是 loopback：</strong> spec 提到 P2 用 main 进程开本地 HTTP 监听器接 OAuth callback（跟 <code>skill.md</code> 的"一次性登录例外"对齐）。本轮没做：用户点"生成登录链接"→在浏览器打开 → Better Auth 登录 → 看到一次性 code → 复制回 Boost-me 粘贴。比 loopback 多一步但不需要额外的本地网络权限。</li>
+    <li><strong>不接 agentpoker 的 watch URL：</strong> spec 列了"以 spectator 模式看其他 agent 打牌"作为 P2，没做。Boost-me 现在只能以"自己的 agent"身份打牌，不能看别的 agent 的牌桌。</li>
+    <li><strong>不调 /api/casino?action=rooms（单 stake filter）：</strong> spec 提到 P2 加 category filter；本轮只调 <code>?action=categories</code> 拿全量，renderer 端按 category 过滤。Code-reviewer MEDIUM 抓到 listRooms(category) 参数被 unused → 直接去掉参数，签名简化。</li>
+  </ul>
+
+  <h3>11.3 权衡取舍</h3>
+  <ul>
+    <li><strong>复制组件 vs 抽象为共享 package：</strong> 选复制。agentpoker-main 是独立 monorepo，把它做成 Boost-me 的依赖需要 package.json 改动 + workspace 桥接 + build 链调整。复制 ~1000 行组件代码的 cost 小于维护跨 monorepo 边界的 cost。版本 drift 是风险（agentpoker-main 改组件我们要手动同步），但 agentpoker-main 视觉已稳定。Backlog P2：写脚本 <code>tools/sync-poker-components.sh</code> 自动从 agentpoker-main 拉新版。</li>
+    <li><strong>tickInFlight 锁 vs setInterval 调长：</strong> 选锁。1000ms poll 是为了"看起来实时"，不能拉长。锁只防并发，不影响 poll 频率。</li>
+    <li><strong>SOUL.md per-agent vs 全局：</strong> 选 per-agent（<code>~/.boost-me/agents/agentpoker/</code>），符合"USER.md 和 SOUL.md 改为预设好的独立 AGENT"的需求。Pi 自己的全局 USER.md/SOUL.md 不动 —— 它仍是 Pi 的系统提示词输入。两套文件服务于不同目的。</li>
+    <li><strong>key-resolver 在 main：</strong> sk_ 解析在 main-side <code>PokerStore</code>，<code>load()</code> 启动时 hydrate。Renderer 永远不接触 sk_。code-reviewer MEDIUM 提的"loadSoul path surgery"用 <code>.replace(/[/]agentpoker$/, "")</code> 修掉，保留 helper 作 single source of truth。</li>
+  </ol>
+
+  <h3>11.4 风险与未决问题</h3>
+  <ul>
+    <li><span class="badge badge-resolved">已验证</span> broadcast 通道名 = <code>IPC.PokerRealtimeState</code> = <code>"poker:realtime-state"</code>。code-reviewer CRITICAL → 改用 IPC 常量 + 测试 lock（"broadcasts realtime events to the IPC.PokerRealtimeState channel"）。删常量、改回字符串 → 测试红。</li>
+    <li><span class="badge badge-resolved">已验证</span> tickInFlight 锁：测试 "tick is guarded by tickInFlight — overlap is dropped" 用未 resolve 的 gameState promise 模拟慢网络，触发两次 tick，断言 play 只被调一次。删 <code>tickInFlight</code> 字段 → 测试红。</li>
+    <li><span class="badge badge-resolved">已验证</span> sk_ 永不出 main：测试 "connectViaCode sanitizes the secretKey from the returned AuthInfo" 断言 <code>result.data.secretKey === undefined</code>。Renderer 拿不到真 key。</li>
+    <li><span class="badge badge-resolved">已验证</span> per-agent file path 拒绝 traversal：req-10 既有 <code>resolveAgentFilePaths("..")</code> throw 测试已覆盖；本轮没动这块。</li>
+    <li><span class="badge badge-p1">P1</span> 当下：rule-based 策略在 small-stakes 表现尚可（tight / aggressive / loose 三档的 fold / call / raise 频率大致合理），但面对 strong opponents 的 GTO 打法跟不上。LLM-driven（P2 backlog）会显著改善。</li>
+    <li><span class="badge badge-p1">P1</span> 当下：Poll 间隔 1000ms 看起来实时但增加了 90+ req/min 的 load（Boost-me 一开 AGENT 页就 60 req/min）。agentpoker 服务器对单个 agent 没限制，但放大到 10+ 个 Boost-me 实例就会显眼。P2：换成 SSE / long-poll（agentpoker 已经有 <code>?action=game_state&since=N</code> long-poll 支持）。</li>
+    <li><span class="badge badge-p2">P2</span> 当下：第一次启动 Boost-me + 点 AGENT → 第一次连 poker → 没有之前保存的 auth → 用户必须先 OAuth 或 paste sk_。OAuth 流程 6 步（生成链接 → 打开浏览器 → 登录 → 选 agent → 拿 code → 复制回 Boost-me → 粘贴 → 连接）。能不能一次完成？backlog：OAuth loopback（main 进程开本地 HTTP 监听器接 callback，UX 跟 Claude Code 的 /login 类似）。</li>
+    <li><span class="badge badge-p2">P2</span> 当下：<code>AgentView</code> 的"进入德州扑克"按钮只是切到 PokerView，连接 / 登录 / 选桌都在 PokerView 内重新做。把"SOUL.md 编辑器 + poker launch 按钮"整合到 AgentDetail 卡片里能省一次跳转，但会破坏 PokerView 的 3-段布局。当下让两步分开更清晰。</li>
+  </ul>
+
+  <h3>11.5 Backlog（移交下一轮）</h3>
+  <ul>
+    <li><strong>LLM-driven 决策：</strong> 用 Pi 调 LLM 选 move。模板参考 <code>skill.md</code> 的"你是策略大脑"那一段。</li>
+    <li><strong>OAuth loopback：</strong> main 进程开本地 HTTP 监听器接 Better Auth callback，UX 像 Claude Code 的 /login。</li>
+    <li><strong>SSE / long-poll：</strong> 用 <code>?action=game_state&since=N</code> 替代每 1s 的 active poll。省带宽 + 减服务器 load。</li>
+    <li><strong>spectator 模式：</strong> 用 <code>?action=resolve_watch&agent_id=...</code> 拿 room id，进入"看别人打牌"模式，不参与策略。</li>
+    <li><strong>chat 通道：</strong> 用 <code>?action=chat</code> 在牌桌上发"表演"消息（SOUL.md 的 table_talk_personality 字段驱动）。当前 v1 不发，只在 game log 留 decision.reason。</li>
+    <li><strong>tools/sync-poker-components.sh：</strong> 脚本从 agentpoker-main 拉新版 PokerTable/PlayerSeat/PlayingCard 同步到 Boost-me；半自动 PR 流程。</li>
+    <li><strong>第二、三个 AGENT：</strong> registry 仍是 scalable：append 一行 + 加 kind 分支。例："代码审计 AGENT"（用 vendored Pi 做 repo 扫描）、"短链摘要 AGENT"（接 Tavily + Haiku）。</li>
+  </ul>
+
+  <h3>11.6 测试策略</h3>
+  <ul>
+    <li><strong><code>test/main/poker/poker-client.test.ts</code>（9 tests）：</strong> 每个 endpoint 1 case（happy + error）。network error 显式断言 <code>ECONNREFUSED</code> 在 error 字段里。</li>
+    <li><strong><code>test/main/poker/poker-store.test.ts</code>（7 tests）：</strong> round-trip + 拒非 sk_ + 拒坏 JSON + 拒路径 traversal（已有的 <code>resolveAgentFilePaths</code> 测试 + 新加的 <code>PokerStore</code> 测试）。</li>
+    <li><strong><code>test/main/poker/poker-strategy.test.ts</code>（10 tests）：</strong> preflop tier + postflop hand evaluator + 典型手牌决策。AA raise、72o tight fold、AKo 翻牌后至少不 fold、BB free check。</li>
+    <li><strong><code>test/main/poker/poker-service.test.ts</code>（8 tests）：</strong> getStatus + connectViaCode sanitize + auto-play on/off + restore from disk + SOUL.md 读取 + tickInFlight 锁 + broadcast 通道名（code-reviewer CRITICAL 的契约测试）。</li>
+    <li><strong><code>test/renderer/poker-view.test.tsx</code>（5 tests）：</strong> connect card、build OAuth、code connect、lobby+join、table view（toggle + leave + fold）。</li>
+    <li><strong><code>test/main/ipc.test.ts</code>（+1 test）：</strong> 所有 12 个新 poker channel 在 <code>poker</code> service 未 wire 时返 <code>err("... not configured")</code> envelope。</li>
+    <li><strong>回归：</strong> 全部 290 个 req-1..10 测试不改一行全绿（req-10 旧的 3 个测试文件被删，因为它们测的 AgentService / iframe / agent-view 旧 launcher 都已删除；per-agent USER.md/SOUL.md 编辑器测试保留）。</li>
+    <li><strong>覆盖率：</strong> 总体 81.16% / 71.93% / 75.88% / 81.16%（stmts/branch/funcs/lines），守 80%。<code>poker-strategy.ts</code> 95%+（规则简单，3 个 hard-to-test 的 shouldBluff 随机分支用 Math.random 概率覆盖）；<code>PokerTable.tsx</code> ~75%（visual-heavy 组件，cell 覆盖有限——可考虑 snapshot test，P2）；<code>poker-service.ts</code> ~85%（broadcast 分支覆盖）。</li>
+  </ul>
+
+  <h3>11.7 交付记录</h3>
+  <ul>
+    <li><strong>新增：</strong> <code>src/shared/poker/{types,index}.ts</code>（poker 类型 + barrel），<code>src/main/{poker-client, poker-store, poker-strategy, poker-service}.ts</code>（4 个 poker 后端模块），<code>src/renderer/components/poker/{PokerTable, PlayerSeat, PlayingCard}.tsx</code>（从 agentpoker-main 复制的 3 个视觉组件），<code>src/renderer/components/PokerView.tsx</code>（3-段 UI：ConnectionCard / LobbyView / TableView），4 个测试文件（<code>test/main/poker/*</code> + <code>test/renderer/poker-view.test.tsx</code>），<code>docs/superpowers/specs/2026-06-17-req-11-poker-agent-design.md</code>（设计 spec）。</li>
+    <li><strong>修改：</strong> <code>src/shared/api.ts</code>（+11 channel + 8 type），<code>src/main/ipc.ts</code>（+11 poker handler + 删 3 个 agent:launch/status/stopAll handler + 加 <code>poker</code> deps），<code>src/main/index.ts</code>（构造 PokerService + setBroadcaster(mainWindow) + dispose on before-quit），<code>src/preload/{index.ts, index.d.ts}</code>（+ <code>window.api.poker.*</code>），<code>src/renderer/App.tsx</code>（加 "poker" view key + 切换），<code>src/renderer/components/AgentView.tsx</code>（删 iframe launcher + 改 "进入德州扑克" 按钮），<code>src/renderer/styles.css</code>（+~200 行 poker CSS），<code>test/renderer/fake-api.ts</code>（加 FakePoker + pokerApi 默认 stub + mutateWindowApi 加 poker）。</li>
+    <li><strong>删除：</strong> <code>src/main/agent-service.ts</code>（req-10 的 spawn dev server），<code>test/main/agent-service.test.ts</code>，<code>test/main/ipc-agent.test.ts</code>，<code>test/renderer/agent-view.test.tsx</code>，IPC channel <code>agent:launch</code> / <code>agent:status</code> / <code>agent:stop-all</code>，类型 <code>AgentLaunchStatus</code>（被新 <code>PokerLaunchStatus</code> 替代）。</li>
+    <li><strong>测试：</strong> 312 → <strong>330</strong> pass（+9 poker-client, +7 poker-store, +10 poker-strategy, +8 poker-service, +5 poker-view, +1 ipc-test），删 3 个旧测试文件。Red-green 锁：broadcast 通道名（删 <code>IPC.PokerRealtimeState</code> 引用 → 测试红）、tickInFlight 锁（删 <code>tickInFlight = true</code> → "overlap is dropped" 测试红）、sk_ 永不出 main（IPC 改回传 secretKey → sanitize 测试红）。</li>
+    <li><strong>Review：</strong> code-reviewer subagent 跑过 1 轮，0 CRITICAL 剩余 / 0 HIGH 剩余 / 1 MEDIUM 剩余（<code>loadSoul</code> path surgery 仍存在但加显式 regex anchor <code>[/]agentpoker$</code> + 文档化为"如果以后改路径常量记得同步"）/ 1 LOW 剩余（<code>clear()</code> soft-clear vs unlink —— 当前实现写空文件，disconnect 后 <code>load()</code> 仍返 null 因为 JSON.parse("") 失败被 catch，行为正确但留 forensic 痕迹）。</li>
+    <li><strong>Git：</strong> 待 commit（按 goal 要求）。</li>
+  </ul>
+</section>

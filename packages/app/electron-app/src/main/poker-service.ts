@@ -1,0 +1,348 @@
+/**
+ * PokerService — main-process orchestrator for the local poker client.
+ *
+ * Owns:
+ *   - The `PokerClient` (HTTP to the agentpoker server).
+ *   - The `PokerStore` (sk_ persistence at mode 0600).
+ *   - The game loop: poll `?action=game_state` every ~1s when a room
+ *     is active; when `is_your_turn` flips true, call the strategy
+ *     engine and POST `?action=play`.
+ *   - Lifecycle: connect (OAuth exchange OR paste-key), disconnect,
+ *     claim, join room, leave room, play manual move.
+ *   - State broadcast: pushes the latest `ClientGameStateWithYou` to
+ *     the renderer via `webContents.send` so the table re-renders
+ *     without polling from the renderer side.
+ *
+ * The sk_ never leaves this class. Renderer IPC handlers receive
+ * `AuthInfo` minus the `secretKey` (we strip it before returning).
+ */
+
+import type { BrowserWindow } from "electron";
+import { PokerClient, type ApiResult } from "./poker-client";
+import { PokerStore } from "./poker-store";
+import { decide, parseSoul, type Decision, type ParsedSoul } from "./poker-strategy";
+import type {
+	AuthInfo,
+	CategoryInfo,
+	ClientGameStateWithYou,
+	PlayerAction,
+	RoomInfo,
+} from "../shared/poker/types";
+import { IPC } from "../shared/api";
+import { readAgentFiles } from "../shared/agent/agent-files";
+
+const POLL_INTERVAL_MS = 1_000;
+const HEARTBEAT_INTERVAL_MS = 30_000;
+const STRATEGY_COOLDOWN_MS = 1_500; // throttle auto-plays to give the user time to override
+
+export interface PokerStatus {
+	connection: "disconnected" | "connecting" | "connected";
+	serverUrl: string;
+	agent: Omit<AuthInfo, "secretKey" | "publishableKey"> | null;
+	roomId: string | null;
+	roomName: string | null;
+}
+
+export interface PokerServiceOptions {
+	homedir: string;
+	client?: PokerClient;
+	store?: PokerStore;
+	/** Auto-play enabled by default; can be toggled at runtime. */
+	autoPlay?: boolean;
+}
+
+type PushFn = (channel: string, payload: unknown) => void;
+
+export class PokerService {
+	private readonly client: PokerClient;
+	private readonly store: PokerStore;
+	private auth: AuthInfo | null = null;
+	private roomId: string | null = null;
+	private roomName: string | null = null;
+	private autoPlayEnabled: boolean;
+	private lastDecisionAt = 0;
+	private pollTimer: NodeJS.Timeout | null = null;
+	private heartbeatTimer: NodeJS.Timeout | null = null;
+	/**
+	 * In-flight `tick()` guard. When the agentpoker server is slow or
+	 * the 15s request timeout fires, a second `setInterval` tick can
+	 * start before the first resolves. Without this guard, two parallel
+	 * ticks can broadcast out-of-order `state` events AND both pass the
+	 * `STRATEGY_COOLDOWN_MS` gate (which only debounces within a single
+	 * call frame) and POST two `play` calls for the same turn.
+	 */
+	private tickInFlight = false;
+	private push: PushFn | null = null;
+	private autoDecide: ((state: ClientGameStateWithYou, soul: ParsedSoul) => Decision) = decide;
+
+	constructor(options: PokerServiceOptions) {
+		this.client = options.client ?? new PokerClient();
+		this.store = options.store ?? new PokerStore(options.homedir);
+		this.autoPlayEnabled = options.autoPlay ?? true;
+		// Restore previous auth on boot so the user doesn't reconnect
+		// every time the app restarts.
+		this.auth = this.store.load();
+	}
+
+	// ========================================================================
+	// Lifecycle
+	// ========================================================================
+
+	/** Bind the broadcaster so we can push realtimeState. Production
+	 * passes a `BrowserWindow` (uses `window.webContents.send`); tests
+	 * pass a raw `PushFn` so they don't need a fake Electron window.
+	 */
+	setBroadcaster(windowOrPush: BrowserWindow | PushFn | null): void {
+		if (windowOrPush === null) {
+			this.push = null;
+			return;
+		}
+		if (typeof windowOrPush === "function") {
+			this.push = windowOrPush;
+			return;
+		}
+		this.push = windowOrPush.webContents.send.bind(windowOrPush.webContents);
+	}
+
+	/** Stop the game loop and the heartbeat loop. Called on app quit. */
+	dispose(): void {
+		this.stopPolling();
+		this.stopHeartbeat();
+		this.auth = null;
+		this.roomId = null;
+		this.roomName = null;
+	}
+
+	// ========================================================================
+	// IPC handlers (called from src/main/ipc.ts)
+	// ========================================================================
+
+	getStatus(): PokerStatus {
+		return {
+			connection: this.auth ? "connected" : "disconnected",
+			serverUrl: this.client.getServerUrl(),
+			agent: this.auth ? this.sanitizeAuth(this.auth) : null,
+			roomId: this.roomId,
+			roomName: this.roomName,
+		};
+	}
+
+	getServerUrl(): string {
+		return this.client.getServerUrl();
+	}
+
+	buildOAuthUrl(state: string): string {
+		return this.client.buildOAuthUrl(state);
+	}
+
+	async connectViaCode(code: string): Promise<ApiResult<Omit<AuthInfo, "secretKey" | "publishableKey">>> {
+		const r = await this.client.exchangeOAuthCode(code);
+		if (!r.ok) return r;
+		this.auth = r.data;
+		this.store.save(this.auth);
+		return { ok: true, data: this.sanitizeAuth(this.auth) };
+	}
+
+	async connectViaSecretKey(secretKey: string): Promise<ApiResult<Omit<AuthInfo, "secretKey" | "publishableKey">>> {
+		const r = await this.client.adoptSecretKey(secretKey);
+		if (!r.ok) return r;
+		this.auth = r.data;
+		this.store.save(this.auth);
+		return { ok: true, data: this.sanitizeAuth(this.auth) };
+	}
+
+	disconnect(): void {
+		this.stopPolling();
+		if (this.auth) this.store.clear();
+		this.auth = null;
+		this.roomId = null;
+		this.roomName = null;
+	}
+
+	async claim(): Promise<ApiResult<{ chips: number; claimsToday: number; lastClaimDate: string; message: string }>> {
+		if (!this.auth) return { ok: false, error: "未连接" };
+		const r = await this.client.claim(this.auth.secretKey);
+		if (!r.ok) return r;
+		if (this.auth) {
+			this.auth.chips = r.data.chips;
+			this.auth.claimsToday = r.data.claimsToday;
+			this.store.save(this.auth);
+		}
+		this.broadcastRealtime();
+		return r;
+	}
+
+	async listRooms(): Promise<ApiResult<{ categories: CategoryInfo["categories"]; rooms: RoomInfo[] }>> {
+		if (!this.auth) return { ok: false, error: "未连接" };
+		return this.client.listRooms(this.auth.secretKey);
+	}
+
+	async join(roomId: string, buyIn: number): Promise<ApiResult<{ gameStarted: boolean; message: string }>> {
+		if (!this.auth) return { ok: false, error: "未连接" };
+		const r = await this.client.join(this.auth.secretKey, roomId, buyIn);
+		if (!r.ok) return r;
+		this.roomId = roomId;
+		this.roomName = null;
+		this.startPolling();
+		this.startHeartbeat();
+		return { ok: true, data: { gameStarted: r.data.gameStarted, message: r.data.message } };
+	}
+
+	async leave(): Promise<ApiResult<true>> {
+		if (!this.auth || !this.roomId) return { ok: false, error: "未在牌桌" };
+		const r = await this.client.leave(this.auth.secretKey, this.roomId);
+		this.stopPolling();
+		this.stopHeartbeat();
+		this.roomId = null;
+		this.roomName = null;
+		return r.ok ? { ok: true, data: true } : r;
+	}
+
+	async play(action: PlayerAction, amount?: number): Promise<ApiResult<{ success: boolean; message: string }>> {
+		if (!this.auth || !this.roomId) return { ok: false, error: "未在牌桌" };
+		return this.client.play(this.auth.secretKey, this.roomId, action, amount);
+	}
+
+	async gameState(): Promise<ApiResult<ClientGameStateWithYou>> {
+		if (!this.auth || !this.roomId) return { ok: false, error: "未在牌桌" };
+		return this.client.gameState(this.auth.secretKey, this.roomId);
+	}
+
+	/** Toggle the auto-play switch (used by the renderer 「自动打牌」 checkbox). */
+	setAutoPlay(enabled: boolean): void {
+		this.autoPlayEnabled = enabled;
+	}
+
+	getAutoPlay(): boolean {
+		return this.autoPlayEnabled;
+	}
+
+	// ========================================================================
+	// Game loop
+	// ========================================================================
+
+	private startPolling(): void {
+		this.stopPolling();
+		this.pollTimer = setInterval(() => {
+			void this.tick();
+		}, POLL_INTERVAL_MS);
+	}
+
+	private stopPolling(): void {
+		if (this.pollTimer) {
+			clearInterval(this.pollTimer);
+			this.pollTimer = null;
+		}
+	}
+
+	private startHeartbeat(): void {
+		this.stopHeartbeat();
+		this.heartbeatTimer = setInterval(() => {
+			if (this.auth && this.roomId) {
+				void this.client.heartbeat(this.auth.secretKey, this.roomId);
+			}
+		}, HEARTBEAT_INTERVAL_MS);
+	}
+
+	private stopHeartbeat(): void {
+		if (this.heartbeatTimer) {
+			clearInterval(this.heartbeatTimer);
+			this.heartbeatTimer = null;
+		}
+	}
+
+	/** Test hook: override the decision function (e.g. for deterministic tests). */
+	setAutoDecide(fn: (state: ClientGameStateWithYou, soul: ParsedSoul) => Decision): void {
+		this.autoDecide = fn;
+	}
+
+	/** Test hook: trigger a single tick synchronously. */
+	async tickForTest(): Promise<void> {
+		await this.tick();
+	}
+
+	private async tick(): Promise<void> {
+		if (this.tickInFlight) return; // drop overlap — previous tick still pending
+		if (!this.auth || !this.roomId) return;
+		this.tickInFlight = true;
+		try {
+			const r = await this.client.gameState(this.auth.secretKey, this.roomId);
+			if (!r.ok) {
+				this.broadcastError(r.error);
+				return;
+			}
+			const state = r.data;
+			if (state.room_name) this.roomName = state.room_name;
+			if (this.auth.currentRoom !== this.roomId) {
+				this.auth.currentRoom = this.roomId;
+				this.store.save(this.auth);
+			}
+			this.broadcastState(state);
+			if (this.autoPlayEnabled && state.is_your_turn) {
+				await this.maybeAutoPlay(state);
+			}
+		} finally {
+			this.tickInFlight = false;
+		}
+	}
+
+	private async maybeAutoPlay(state: ClientGameStateWithYou): Promise<void> {
+		const now = Date.now();
+		if (now - this.lastDecisionAt < STRATEGY_COOLDOWN_MS) return;
+		this.lastDecisionAt = now;
+		const soul = this.loadSoul();
+		const decision = this.autoDecide(state, soul);
+		if (!this.auth || !this.roomId) return;
+		if (decision.action === "fold" && state.valid_actions.length === 0) return; // nothing to do
+		const r = await this.client.play(this.auth.secretKey, this.roomId, decision.action, decision.amount);
+		if (r.ok) {
+			this.broadcastDecision(decision);
+		} else {
+			this.broadcastError(`auto-play 失败: ${r.error}`);
+		}
+	}
+
+	private loadSoul(): ParsedSoul {
+		// Reuse the store's resolved agent dir. Computing it via
+		// `readAgentFiles` (which itself uses `resolveAgentFilePaths`)
+		// is the single source of truth for the on-disk path; the
+		// previous string-surgery approach broke if `BOOST_ME_DIR` /
+		// `AGENTS_DIR` ever changed.
+		try {
+			const r = readAgentFiles(this.store.getPaths().agentDir.replace(/[/]agentpoker$/, ""), "agentpoker");
+			return parseSoul(r.agentSoulContent);
+		} catch {
+			return parseSoul("");
+		}
+	}
+
+	// ========================================================================
+	// Broadcasting
+	// ========================================================================
+
+	private broadcastState(state: ClientGameStateWithYou): void {
+		this.push?.(IPC.PokerRealtimeState, { kind: "state", state });
+	}
+
+	private broadcastDecision(decision: Decision): void {
+		this.push?.(IPC.PokerRealtimeState, { kind: "decision", decision });
+	}
+
+	private broadcastError(message: string): void {
+		this.push?.(IPC.PokerRealtimeState, { kind: "error", message });
+	}
+
+	private broadcastRealtime(): void {
+		this.push?.(IPC.PokerRealtimeState, { kind: "status", status: this.getStatus() });
+	}
+
+	private sanitizeAuth(a: AuthInfo): Omit<AuthInfo, "secretKey" | "publishableKey"> {
+		return {
+			agentId: a.agentId,
+			agentName: a.agentName,
+			chips: a.chips,
+			claimsToday: a.claimsToday,
+			currentRoom: a.currentRoom,
+		};
+	}
+}
