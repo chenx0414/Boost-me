@@ -10,9 +10,13 @@
   - `716f8dd` — feat(gateway): add @earendil-works/pi-gateway-runner + feishu-chat-bot mode
   - `ffa18f1` — docs(gateway-feishu): post-implementation neat-freak sync
   - `86b32d6` — feat(coding-agent): switch feishu-socket to `ws` package + TLS bypass opt-in
+- **Followup commits (2026-06-17, neat-freak sync):**
+  - `a41ce6a` — chore(docs): add log.md and archive gateway-feishu goal as 0.md
+  - `235e88b` — fix(coding-agent): add ws@8.21.0 to dependencies (rectifies 86b32d6 omission)
+  - `b34ca37` — test(coding-agent): cover processMessage error paths in feishu-chat-bot
 - **Remote:** pushed to `origin/wt/gateway-feishu`
-- **Working tree:** clean (modulo user-added `docs/log.md` and `docs/goal存档/gateway-feishu/0.md`)
-- **Test status:** 35/35 unit tests pass (46 gateway-runner + 35 coding-agent new). `tsc --noEmit` clean on both packages. Coverage ≥ 80% per new file.
+- **Working tree:** clean
+- **Test status:** 39/39 coding-agent new tests + 46/46 gateway-runner tests pass. `tsc --noEmit` clean on both packages.
 
 ## What landed in this session
 

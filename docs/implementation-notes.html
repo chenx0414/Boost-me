@@ -264,7 +264,7 @@ hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
   <li><code>src/modes/feishu-socket.test.ts</code> (10 cases)</li>
   <li><code>src/modes/feishu-chat-bot.ts</code> — <code>--mode feishu-chat-bot</code> 入口 (~210 行, MVP 简化版)</li>
   <li><code>src/modes/feishu-chat-bot.fakes.ts</code> — FakeFeishuSocket + FakeSession</li>
-  <li><code>src/modes/feishu-chat-bot.test.ts</code> (12 cases)</li>
+  <li><code>src/modes/feishu-chat-bot.test.ts</code> (16 cases, 包含 4 个错误路径)</li>
   <li><code>src/cli/args.test.ts</code> (3 cases)</li>
 </ul>
 </div>
@@ -286,7 +286,7 @@ hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
 <strong>5.4 测试结果:</strong>
 <ul>
   <li><strong>gateway-runner:</strong> 46/46 tests pass · coverage 88.5% (cli-parse 98.7%, supervisor 90.3%, kill-process-tree 100%, types 100%)</li>
-  <li><strong>coding-agent (new files):</strong> 34/34 tests pass · coverage 92% (feishu-config 100%, feishu-socket 89%, feishu-chat-bot 94.7%)</li>
+  <li><strong>coding-agent (new files):</strong> 39/39 tests pass · coverage 92% (feishu-config 100%, feishu-socket 89%, feishu-chat-bot 96%, args 100%)</li>
   <li><strong>tsc --noEmit:</strong> 两个包都干净</li>
   <li><strong>CLI smoke:</strong> <code>node dist/cli.js status</code> → exit 0 + JSON state to stdout</li>
 </ul>
@@ -337,10 +337,30 @@ hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
 </ul>
 </div>
 
+<div class="delivery">
+<strong>5.8 后续: 错误路径测试 + ws 依赖补齐 (2026-06-17):</strong>
+<ul>
+  <li><strong>动机:</strong> handoff §"Suggested skills" 明确指出 <code>processMessage</code> → <code>sendText</code> 错误处理是 <code>feishu-chat-bot.ts</code> 唯一没有专属测试的路径; 同时发现 commit <code>86b32d6</code> 把 <code>ws</code> 包当成"已在 package.json 里"提交, 实际 coding-agent 没有声明此 dep, 新鲜 <code>npm install</code> 会失败。</li>
+  <li><strong>改动 1 (测试):</strong> <code>feishu-chat-bot.test.ts</code> 新增 4 个错误路径测试, 总数 12→16:
+    <ol>
+      <li><code>sendText</code> 在普通回复失败 → log + bot 继续, 下条消息仍处理</li>
+      <li><code>sendText</code> 在 <code>/setMain</code> 确认回复失败 → mainChatId 已持久化, 回复跳过, error 记录</li>
+      <li><code>session.prompt</code> 抛错 → handleMessage.catch log "handleMessage failed", bot 继续</li>
+      <li><code>extractReplyText</code> 返回空 (assistant 只输出空白) → log "no reply text for messageId=...", 不调 sendText</li>
+    </ol>
+  </li>
+  <li><strong>改动 2 (fake 扩展):</strong> <code>FakeFeishuSocket</code> 新增 <code>sendTextShouldFail</code> 谓词字段 (按 chatId+text 决定是否抛错)。</li>
+  <li><strong>改动 3 (dep 修复):</strong> <code>packages/coding-agent/package.json</code> dependencies 加 <code>ws@8.21.0</code>, <code>package-lock.json</code> 同步。修复 86b32d6 漏掉的 dep 声明。</li>
+  <li><strong>代码审查:</strong> subagent code review 通过, 1 LOW finding (未用的 <code>promptShouldThrow</code> 参数) 已移除。</li>
+  <li><strong>测试结果:</strong> 16/16 feishu-chat-bot pass; gateway-runner 46/46 pass; tsc --noEmit 干净。</li>
+  <li><strong>Commits:</strong> <code>a41ce6a</code> (docs 整理) + <code>235e88b</code> (ws dep 修复) + <code>b34ca37</code> (错误路径测试), 已 push 到 <code>origin/wt/gateway-feishu</code>。</li>
+</ul>
+</div>
+
 <hr>
 
 <p style="color: #586069; font-size: 0.9em;">
-  最后更新: 2026-06-16 · 由 <code>wt/gateway-feishu</code> 分支上的 gateway-feishu 需求实现生成。
+  最后更新: 2026-06-17 · 由 <code>wt/gateway-feishu</code> 分支上的 neat-freak 同步生成（§5.8）。
 </p>
 
 </body>

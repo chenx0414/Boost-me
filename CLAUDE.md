@@ -56,7 +56,8 @@ docs/
 ├── spec/                     # design docs
 ├── implementation-notes.html # current worktree progress
 ├── goal.md                   # active goal
-├── goal存档/                 # historical goals
+├── log.md                    # day-to-day dev log (timeline of attempts)
+├── goal存档/                 # historical goals (numbered, e.g. 0.md)
 └── handoff/                  # session handoffs
 ```
 
