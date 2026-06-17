@@ -1,5 +1,25 @@
 import type { BoostApi } from "../../src/preload/index";
-import type { ApiResult, ChatMessage, ChatUpdateEvent, PiStatus, SessionId, SessionInfo, UserSoulReadResult } from "../../src/shared/api";
+import type {
+	ApiResult,
+	ChatMessage,
+	ChatUpdateEvent,
+	LlmConfigSnapshot,
+	PingResultPayload,
+	PiStatus,
+	ProviderUpsertInput,
+	SessionId,
+	SessionInfo,
+	UserSoulReadResult,
+} from "../../src/shared/api";
+
+/** Partial overrides for the `llmConfig` namespace (req-9). */
+export interface FakeLlmConfig {
+	list?: () => Promise<ApiResult<LlmConfigSnapshot>>;
+	ping?: (input: { provider: string; api: string; baseUrl: string; modelId: string; apiKey?: string }) => Promise<ApiResult<PingResultPayload>>;
+	upsertProvider?: (input: ProviderUpsertInput) => Promise<ApiResult<LlmConfigSnapshot>>;
+	deleteProvider?: (name: string) => Promise<ApiResult<LlmConfigSnapshot>>;
+	activateModel?: (provider: string, modelId: string) => Promise<ApiResult<{ activeProvider: string; activeModelId: string }>>;
+}
 
 export interface FakeApiOptions {
 	sessions?: SessionInfo[];
@@ -10,18 +30,33 @@ export interface FakeApiOptions {
 		writeResult?: ApiResult<{ hasUserContext: boolean; hasAgentSoul: boolean }>;
 		reloadResult?: ApiResult<{ hasUserContext: boolean; hasAgentSoul: boolean }>;
 	};
+	llmConfig?: FakeLlmConfig;
 }
 
-export function createFakeApi(options: FakeApiOptions = {}): BoostApi & {
+export type FakeApi = BoostApi & {
 	_fired: {
 		send: Array<{ id: SessionId; content: string }>;
 		delete: SessionId[];
 		create: (string | undefined)[];
 		userSoulWrite: Array<{ userContextContent?: string; agentSoulContent?: string }>;
 		userSoulReload: number;
+		llmConfigPing: Array<{ provider: string; api: string; baseUrl: string; modelId: string; apiKey?: string }>;
+		llmConfigUpsert: ProviderUpsertInput[];
+		llmConfigDelete: string[];
+		llmConfigActivate: Array<{ provider: string; modelId: string }>;
 	};
 	_emit(event: ChatUpdateEvent): void;
-} {
+};
+
+const EMPTY_SNAPSHOT: LlmConfigSnapshot = {
+	models: [],
+	activeProvider: null,
+	activeModelId: null,
+	modelsJsonPath: "/tmp/.pi/agent/models.json",
+	authJsonPath: "/tmp/.pi/agent/auth.json",
+};
+
+export function createFakeApi(options: FakeApiOptions = {}): FakeApi {
 	const sessions = options.sessions ?? [];
 	const history = options.history ?? [];
 	const status = options.status ?? null;
@@ -31,12 +66,37 @@ export function createFakeApi(options: FakeApiOptions = {}): BoostApi & {
 		create: [] as (string | undefined)[],
 		userSoulWrite: [] as Array<{ userContextContent?: string; agentSoulContent?: string }>,
 		userSoulReload: 0,
+		llmConfigPing: [] as Array<{ provider: string; api: string; baseUrl: string; modelId: string; apiKey?: string }>,
+		llmConfigUpsert: [] as ProviderUpsertInput[],
+		llmConfigDelete: [] as string[],
+		llmConfigActivate: [] as Array<{ provider: string; modelId: string }>,
 	};
 	const updateListeners = new Set<(e: ChatUpdateEvent) => void>();
 	const userSoul = options.userSoul ?? {};
+	const llmConfig = options.llmConfig ?? {};
 
 	const ok = <T>(data: T): ApiResult<T> => ({ ok: true, data });
 	const err = (e: string): ApiResult<never> => ({ ok: false, error: e });
+
+	const llmConfigApi = {
+		list: llmConfig.list ?? (async () => ok(EMPTY_SNAPSHOT)),
+		ping: llmConfig.ping ?? (async (input) => {
+			fired.llmConfigPing.push(input);
+			return ok<PingResultPayload>({ ok: true, latencyMs: 0 });
+		}),
+		upsertProvider: llmConfig.upsertProvider ?? (async (input) => {
+			fired.llmConfigUpsert.push(input);
+			return ok(EMPTY_SNAPSHOT);
+		}),
+		deleteProvider: llmConfig.deleteProvider ?? (async (name) => {
+			fired.llmConfigDelete.push(name);
+			return ok(EMPTY_SNAPSHOT);
+		}),
+		activateModel: llmConfig.activateModel ?? (async (provider, modelId) => {
+			fired.llmConfigActivate.push({ provider, modelId });
+			return ok({ activeProvider: provider, activeModelId: modelId });
+		}),
+	};
 
 	return {
 		_fired: fired,
@@ -108,23 +168,36 @@ export function createFakeApi(options: FakeApiOptions = {}): BoostApi & {
 				return userSoul.reloadResult ?? ok({ hasUserContext: true, hasAgentSoul: true });
 			},
 		},
+		llmConfig: llmConfigApi,
 	};
 }
 
-export function installFakeApi(options: FakeApiOptions = {}): BoostApi & {
-	_fired: {
-		send: Array<{ id: SessionId; content: string }>;
-		delete: SessionId[];
-		create: (string | undefined)[];
-		userSoulWrite: Array<{ userContextContent?: string; agentSoulContent?: string }>;
-		userSoulReload: number;
-	};
-	_emit(event: ChatUpdateEvent): void;
-} {
+export function installFakeApi(options: FakeApiOptions = {}): FakeApi {
 	const api = createFakeApi(options);
 	// Mutate the existing global window in-place to avoid clobbering
 	// happy-dom's own globals (document, etc.). Setting `globalThis.window`
 	// to a fresh object breaks `waitFor`'s default container resolution.
 	(globalThis as unknown as { window: Window & { api: BoostApi } }).window.api = api;
 	return api;
+}
+
+/**
+ * Mutate sub-keys of the existing `window.api` in-place — handy for tests
+ * that need to override a single namespace (e.g. `llmConfig.list`) while
+ * keeping the rest of the fake API from `installFakeApi`. Re-assigning
+ * the whole `window.api` would clobber happy-dom's container reference.
+ */
+export function mutateWindowApi(overrides: Partial<Pick<BoostApi, "session" | "chat" | "userSoul" | "llmConfig" | "status">>): void {
+	const w = (globalThis as unknown as { window: Window & { api: BoostApi } }).window;
+	if (!w.api) {
+		installFakeApi();
+	}
+	const api = w.api as unknown as FakeApi;
+	if (overrides.session) Object.assign(api.session, overrides.session);
+	if (overrides.chat) Object.assign(api.chat, overrides.chat);
+	if (overrides.userSoul) Object.assign(api.userSoul, overrides.userSoul);
+	if (overrides.llmConfig) Object.assign(api.llmConfig, overrides.llmConfig);
+	if (overrides.status) {
+		(api as unknown as { status: (...args: unknown[]) => unknown }).status = overrides.status as (...args: unknown[]) => unknown;
+	}
 }
