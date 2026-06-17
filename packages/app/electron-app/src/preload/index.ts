@@ -9,7 +9,7 @@
  */
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import { IPC, type ApiResult, type ChatMessage, type ChatUpdateEvent, type PiStatus, type SessionId, type SessionInfo, type UserSoulReadResult } from "../shared/api";
+import { IPC, type ApiResult, type ChatMessage, type ChatUpdateEvent, type LlmConfigSnapshot, type PiStatus, type PingResultPayload, type ProviderUpsertInput, type SessionId, type SessionInfo, type UserSoulReadResult } from "../shared/api";
 
 export interface BoostApi {
 	session: {
@@ -30,6 +30,13 @@ export interface BoostApi {
 		read(): Promise<ApiResult<UserSoulReadResult>>;
 		write(payload: { userContextContent?: string; agentSoulContent?: string }): Promise<ApiResult<{ hasUserContext: boolean; hasAgentSoul: boolean }>>;
 		reload(): Promise<ApiResult<{ hasUserContext: boolean; hasAgentSoul: boolean }>>;
+	};
+	llmConfig: {
+		list(): Promise<ApiResult<LlmConfigSnapshot>>;
+		ping(input: { provider: string; api: string; baseUrl: string; modelId: string; apiKey?: string }): Promise<ApiResult<PingResultPayload>>;
+		upsertProvider(input: ProviderUpsertInput): Promise<ApiResult<LlmConfigSnapshot>>;
+		deleteProvider(name: string): Promise<ApiResult<LlmConfigSnapshot>>;
+		activateModel(provider: string, modelId: string): Promise<ApiResult<{ activeProvider: string; activeModelId: string }>>;
 	};
 }
 
@@ -56,6 +63,13 @@ const api: BoostApi = {
 		read: () => ipcRenderer.invoke(IPC.UserSoulRead),
 		write: (payload) => ipcRenderer.invoke(IPC.UserSoulWrite, payload),
 		reload: () => ipcRenderer.invoke(IPC.UserSoulReload),
+	},
+	llmConfig: {
+		list: () => ipcRenderer.invoke(IPC.LlmConfigList),
+		ping: (input) => ipcRenderer.invoke(IPC.LlmConfigPing, input),
+		upsertProvider: (input) => ipcRenderer.invoke(IPC.LlmConfigUpsertProvider, input),
+		deleteProvider: (name) => ipcRenderer.invoke(IPC.LlmConfigDeleteProvider, name),
+		activateModel: (provider, modelId) => ipcRenderer.invoke(IPC.LlmConfigActivateModel, provider, modelId),
 	},
 };
 

@@ -5,7 +5,7 @@
  * lets the renderer code reference `window.api` with full type safety.
  */
 
-import type { ApiResult, ChatMessage, ChatUpdateEvent, PiStatus, SessionId, SessionInfo, UserSoulReadResult } from "../shared/api";
+import type { ApiResult, ChatMessage, ChatUpdateEvent, LlmConfigSnapshot, PiStatus, PingResultPayload, ProviderUpsertInput, SessionId, SessionInfo, UserSoulReadResult } from "../shared/api";
 
 export interface BoostApi {
 	session: {
@@ -26,6 +26,13 @@ export interface BoostApi {
 		read(): Promise<ApiResult<UserSoulReadResult>>;
 		write(payload: { userContextContent?: string; agentSoulContent?: string }): Promise<ApiResult<{ hasUserContext: boolean; hasAgentSoul: boolean }>>;
 		reload(): Promise<ApiResult<{ hasUserContext: boolean; hasAgentSoul: boolean }>>;
+	};
+	llmConfig: {
+		list(): Promise<ApiResult<LlmConfigSnapshot>>;
+		ping(input: { provider: string; api: string; baseUrl: string; modelId: string; apiKey?: string }): Promise<ApiResult<PingResultPayload>>;
+		upsertProvider(input: ProviderUpsertInput): Promise<ApiResult<LlmConfigSnapshot>>;
+		deleteProvider(name: string): Promise<ApiResult<LlmConfigSnapshot>>;
+		activateModel(provider: string, modelId: string): Promise<ApiResult<{ activeProvider: string; activeModelId: string }>>;
 	};
 }
 

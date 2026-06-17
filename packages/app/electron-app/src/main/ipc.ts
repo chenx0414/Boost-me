@@ -12,7 +12,8 @@
 import type { PiClient } from "./pi-client";
 import type { SessionStore } from "./session-store";
 import type { UserSoulService } from "./user-soul-service";
-import { IPC, type ApiResult, type ChatMessage, type ChatUpdateEvent, type PiStatus, type UserSoulReadResult, err, ok, type SessionId, type SessionInfo } from "../shared/api";
+import type { LlmConfigService } from "./llm-config-service";
+import { IPC, type ApiResult, type ChatMessage, type ChatUpdateEvent, type LlmConfigSnapshot, type PiStatus, type PingResultPayload, type ProviderUpsertInput, type UserSoulReadResult, err, ok, type SessionId, type SessionInfo } from "../shared/api";
 
 /** Minimal subset of `ipcMain` we depend on; lets us inject a mock in tests. */
 export interface IpcMainLike {
@@ -37,10 +38,17 @@ export interface HandleIpcDeps {
 	 * `src/main/index.ts` always provides it.
 	 */
 	userSoul?: UserSoulService;
+	/**
+	 * LLM config panel service (req-9). Optional so legacy tests
+	 * (which pre-date req-9 and only exercise session + chat + user-
+	 * soul channels) can keep instantiating `handleIpc` without one.
+	 * Production wiring in `src/main/index.ts` always provides it.
+	 */
+	llmConfig?: LlmConfigService;
 }
 
 export function handleIpc(deps: HandleIpcDeps): void {
-	const { store, client, ipc, userSoul } = deps;
+	const { store, client, ipc, userSoul, llmConfig } = deps;
 
 	ipc.handle(IPC.SessionList, async (): Promise<ApiResult<SessionInfo[]>> => {
 		try {
@@ -163,6 +171,72 @@ export function handleIpc(deps: HandleIpcDeps): void {
 		try {
 			const status = await userSoul.reload();
 			return ok(status);
+		} catch (e) {
+			return err(messageOf(e));
+		}
+	});
+
+	// LLM config panel (req-9). All five channels short-circuit to
+	// an err envelope when the service is not wired (e.g. in legacy
+	// tests that pre-date req-9); the renderer never sees a raw
+	// throw. Service exceptions are caught and surfaced via the
+	// standard `messageOf` helper so the renderer can show the
+	// underlying message.
+	ipc.handle(IPC.LlmConfigList, async (): Promise<ApiResult<LlmConfigSnapshot>> => {
+		if (!llmConfig) {
+			return err("LlmConfigService is not configured");
+		}
+		try {
+			const snapshot = await llmConfig.list();
+			return ok(snapshot);
+		} catch (e) {
+			return err(messageOf(e));
+		}
+	});
+
+	ipc.handle(IPC.LlmConfigPing, async (_e, input: { provider: string; api: string; baseUrl: string; modelId: string; apiKey?: string }): Promise<ApiResult<PingResultPayload>> => {
+		if (!llmConfig) {
+			return err("LlmConfigService is not configured");
+		}
+		try {
+			const result = await llmConfig.ping({ ...input, apiKey: input.apiKey });
+			return ok(result);
+		} catch (e) {
+			return err(messageOf(e));
+		}
+	});
+
+	ipc.handle(IPC.LlmConfigUpsertProvider, async (_e, input: ProviderUpsertInput): Promise<ApiResult<LlmConfigSnapshot>> => {
+		if (!llmConfig) {
+			return err("LlmConfigService is not configured");
+		}
+		try {
+			const snapshot = await llmConfig.upsertProvider(input);
+			return ok(snapshot);
+		} catch (e) {
+			return err(messageOf(e));
+		}
+	});
+
+	ipc.handle(IPC.LlmConfigDeleteProvider, async (_e, name: string): Promise<ApiResult<LlmConfigSnapshot>> => {
+		if (!llmConfig) {
+			return err("LlmConfigService is not configured");
+		}
+		try {
+			const snapshot = await llmConfig.deleteProvider(name);
+			return ok(snapshot);
+		} catch (e) {
+			return err(messageOf(e));
+		}
+	});
+
+	ipc.handle(IPC.LlmConfigActivateModel, async (_e, provider: string, modelId: string): Promise<ApiResult<{ activeProvider: string; activeModelId: string }>> => {
+		if (!llmConfig) {
+			return err("LlmConfigService is not configured");
+		}
+		try {
+			const active = await llmConfig.activateModel(provider, modelId);
+			return ok(active);
 		} catch (e) {
 			return err(messageOf(e));
 		}

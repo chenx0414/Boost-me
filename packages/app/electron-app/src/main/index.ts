@@ -17,6 +17,7 @@ import { broadcastChatUpdate, handleIpc } from "./ipc";
 import { createMainWindow } from "./window";
 import { defaultSessionDir } from "../shared/sessions";
 import { UserSoulService } from "./user-soul-service";
+import { LlmConfigService } from "./llm-config-service";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 
@@ -52,6 +53,19 @@ async function bootstrap(): Promise<void> {
 		},
 	});
 
+	// req-9: LLM config panel — owns `models.json` (read/write/validate
+	// via shared/llm-config) and the `api_key` field of `auth.json`,
+	// dispatches ping probes, and triggers a Pi subprocess reload via
+	// `piClient.reloadModelsJson()` so the next `prompt` picks up the
+	// new value. The service is constructed without a custom
+	// `fetchImpl` — it falls back to Node 22's global `fetch` (the
+	// 5s timeout still comes from the service's `pingTimeoutMs`
+	// default).
+	const llmConfig = new LlmConfigService({
+		homedir: homedir(),
+		piClient: pi,
+	});
+
 	mainWindow = createMainWindow({
 		preloadPath: join(__dirname, "../preload/index.js"),
 		rendererDistPath: join(__dirname, "../renderer"),
@@ -64,6 +78,7 @@ async function bootstrap(): Promise<void> {
 			handle: (channel, listener) => ipcMain.handle(channel, listener),
 		},
 		userSoul,
+		llmConfig,
 	});
 
 	pi.onUpdate((event) => {
