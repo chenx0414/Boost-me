@@ -98,3 +98,33 @@ function readTencentConfig(env: NodeJS.ProcessEnv): Record<string, unknown> {
 	}
 	return config;
 }
+
+export interface PiLLMConfig {
+	provider: string;
+	modelId: string;
+	apiKey?: string;
+	maxTokens?: number;
+	timeoutMs?: number;
+}
+
+/**
+ * Build PiLLMRunner config from BOOSTME_MEMORY_LLM_* env vars.
+ * Used by extension/register.ts when constructing the real PiLLMRunner.
+ * Default provider=openai, modelId=gpt-4o-mini (per spec §4.3).
+ */
+export function loadPiLLMConfig(env: NodeJS.ProcessEnv = process.env): PiLLMConfig {
+	const provider = env.BOOSTME_MEMORY_LLM_PROVIDER ?? "openai";
+	const modelId = env.BOOSTME_MEMORY_LLM_MODEL ?? "gpt-4o-mini";
+	const apiKey = env.BOOSTME_MEMORY_LLM_API_KEY?.trim() || undefined;
+	const maxTokens = env.BOOSTME_MEMORY_LLM_MAX_TOKENS
+		? Number.parseInt(env.BOOSTME_MEMORY_LLM_MAX_TOKENS, 10) || undefined
+		: undefined;
+	const timeoutMs = env.BOOSTME_MEMORY_LLM_TIMEOUT_MS
+		? Number.parseInt(env.BOOSTME_MEMORY_LLM_TIMEOUT_MS, 10) || undefined
+		: undefined;
+	const result: PiLLMConfig = { provider, modelId };
+	if (apiKey) result.apiKey = apiKey;
+	if (maxTokens) result.maxTokens = maxTokens;
+	if (timeoutMs) result.timeoutMs = timeoutMs;
+	return result;
+}
