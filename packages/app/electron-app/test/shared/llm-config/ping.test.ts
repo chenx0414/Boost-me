@@ -69,6 +69,12 @@ describe("buildProbe", () => {
 		expect(probe.method).toBe("GET");
 		expect(probe.url).toBe("http://localhost:11434/v1/models");
 	});
+
+	it("openai-completions: omits Authorization header when apiKey is undefined", () => {
+		const probe = buildProbe({ ...OPENAI, apiKey: undefined });
+		expect(probe.headers.Authorization).toBeUndefined();
+		expect(probe.headers).not.toHaveProperty("Authorization");
+	});
 });
 
 describe("parseProbeResponse", () => {

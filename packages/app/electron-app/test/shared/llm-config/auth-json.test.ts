@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+	deleteApiKey,
 	readAuthJson,
 	setApiKey,
 	type AuthJson,
@@ -63,5 +64,63 @@ describe("setApiKey", () => {
 		const initial: AuthJson = { credentials: { x: { type: "oauth", refresh: "r", access: "a", expires: 1 } } };
 		writeFileSync(join(tmp, "auth.json"), JSON.stringify(initial));
 		expect(() => setApiKey(tmp, "x", "sk-x")).toThrow(/oauth/i);
+	});
+});
+
+describe("deleteApiKey", () => {
+	it("removes an existing api_key entry", () => {
+		const initial: AuthJson = { credentials: { openai: { type: "api_key", key: "sk-old" } } };
+		writeFileSync(join(tmp, "auth.json"), JSON.stringify(initial));
+		deleteApiKey(tmp, "openai");
+		expect(readAuthJson(tmp).credentials.openai).toBeUndefined();
+	});
+
+	it("is a no-op for an OAuth entry (the entry is preserved)", () => {
+		const oauth = { type: "oauth", refresh: "r", access: "a", expires: 1 } as const;
+		const initial: AuthJson = { credentials: { x: oauth } };
+		writeFileSync(join(tmp, "auth.json"), JSON.stringify(initial));
+		deleteApiKey(tmp, "x");
+		const got = readAuthJson(tmp);
+		expect(got.credentials.x).toEqual(oauth);
+	});
+
+	it("is a no-op for an absent provider", () => {
+		const initial: AuthJson = { credentials: { openai: { type: "api_key", key: "sk-old" } } };
+		writeFileSync(join(tmp, "auth.json"), JSON.stringify(initial));
+		deleteApiKey(tmp, "missing");
+		// Other entries remain intact.
+		expect(readAuthJson(tmp).credentials.openai).toEqual({ type: "api_key", key: "sk-old" });
+	});
+
+	it("preserves other entries in the credentials map", () => {
+		const oauth = { type: "oauth", refresh: "r", access: "a", expires: 1 } as const;
+		const initial: AuthJson = {
+			credentials: {
+				openai: { type: "api_key", key: "sk-old" },
+				"github-copilot": oauth,
+			},
+		};
+		writeFileSync(join(tmp, "auth.json"), JSON.stringify(initial));
+		deleteApiKey(tmp, "openai");
+		const got = readAuthJson(tmp);
+		expect(got.credentials["github-copilot"]).toEqual(oauth);
+		expect(got.credentials.openai).toBeUndefined();
+	});
+});
+
+describe("readAuthJson (structurally invalid files)", () => {
+	it("returns empty credentials when credentials is not an object", () => {
+		writeFileSync(join(tmp, "auth.json"), JSON.stringify({ credentials: "not an object" }));
+		expect(readAuthJson(tmp)).toEqual({ credentials: {} });
+	});
+
+	it("returns empty credentials when credentials is null", () => {
+		writeFileSync(join(tmp, "auth.json"), JSON.stringify({ credentials: null }));
+		expect(readAuthJson(tmp)).toEqual({ credentials: {} });
+	});
+
+	it("returns empty credentials for a top-level non-object value", () => {
+		writeFileSync(join(tmp, "auth.json"), JSON.stringify(123));
+		expect(readAuthJson(tmp)).toEqual({ credentials: {} });
 	});
 });
