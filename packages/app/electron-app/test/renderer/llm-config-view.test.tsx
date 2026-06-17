@@ -120,6 +120,14 @@ describe("LlmConfigView", () => {
 			expect(screen.getByTestId("llm-config-ping-result")).toHaveTextContent("通");
 		});
 		expect(pingFn).toHaveBeenCalled();
+		// The renderer must NOT send the apiKey — key resolution lives
+		// on the main side (LlmConfigService reads auth.json / models.json).
+		// A stray `apiKey` in the payload would be a security smell
+		// (renderer never had one to send) and would re-introduce the
+		// P1 backlog #1 "<from-status>" bug.
+		expect(pingFn).toHaveBeenCalledWith(
+			expect.not.objectContaining({ apiKey: expect.anything() }),
+		);
 	});
 
 	it("uses model.baseUrl from the snapshot when pinging a custom provider", async () => {

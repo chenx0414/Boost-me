@@ -194,12 +194,12 @@ export function handleIpc(deps: HandleIpcDeps): void {
 		}
 	});
 
-	ipc.handle(IPC.LlmConfigPing, async (_e, input: { provider: string; api: string; baseUrl: string; modelId: string; apiKey?: string }): Promise<ApiResult<PingResultPayload>> => {
+	ipc.handle(IPC.LlmConfigPing, async (_e, input: { provider: string; api: string; baseUrl: string; modelId: string }): Promise<ApiResult<PingResultPayload>> => {
 		if (!llmConfig) {
 			return err("LlmConfigService is not configured");
 		}
 		try {
-			const result = await llmConfig.ping({ ...input, apiKey: input.apiKey });
+			const result = await llmConfig.ping(input);
 			return ok(result);
 		} catch (e) {
 			return err(messageOf(e));

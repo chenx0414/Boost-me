@@ -978,11 +978,11 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
 
   <h3>9.5 Backlog（移交下一轮）</h3>
   <ul>
-    <li><strong>真 API key 透传给 ping：</strong> main 进程 <code>readAuthJson(this.homedir).credentials[provider].key</code>，作为 <code>PingResultPayload</code> 的入参；preload 不再绕开。Phase 5+ 随 OAuth 凭据管理一起做。</li>
+    <li><span class="badge badge-resolved">已交付</span> <strong>真 API key 透传给 ping：</strong> `LlmConfigService.ping` 自取 key（auth.json api_key → models.json apiKey fallback → missing_auth）；renderer 永远不传 key。详见 § 9.8。</li>
     <li><strong>UI 显示隐藏 provider 列表（spec § 6 四态）：</strong> 当前 hidden 字段是死的。可在 SettingsView 的模型 tab 顶部加一个 toggle "显示已隐藏"，重新跑 list + Pi 那边 <code>isHidden</code> 真正能被流出来时启用。</li>
     <li><strong>delete 路径改用 baseUrl 检测自定义：</strong> 解决 § 9.4 P2 #2 的歧义。</li>
     <li><strong>rm hardcoded baseUrl fallback 中非 anthropic 分支：</strong> 解决 § 9.4 P2 #3 的"永不命中"fallback。</li>
-    <li><strong>smoke test：</strong> 写真实 models.json（ollama）+ auth.json（oauth entry）→ 启动 app → 点 ping ollama → 看到 <code>kind: 'auth'</code>（sentinel 字符串被拒，符合 § 9.4 P1 #1 状态）。等 § 9.5 #1 修完再升级成 "看到 kind: 'ok'"。</li>
+    <li><strong>smoke test：</strong> 写真实 models.json（ollama）+ auth.json（oauth entry）→ 启动 app → 点 ping ollama → 看到 <code>kind: 'ok'</code>（真 key 真请求通），不再是 sentinel 触发的 <code>kind: 'auth'</code>。</li>
   </ul>
 
   <h3>9.6 测试策略</h3>
@@ -1002,6 +1002,42 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
     <li><strong>Red-green 锁定：</strong> 把 <code>LlmConfigService.list</code> 里的 <code>hasCredential: Boolean(cred) || m.hasCredential</code> 改回 <code>m.hasCredential</code>，新增的 "overlays hasCredential:true when auth.json has an api_key" 测试红；恢复后绿。其他 262 个测试不受波及。</li>
     <li><strong>Review：</strong> 本次 commit 是对 req-9 初版（5 个阶段：shared/main/ipc/renderer/verify）的 post-review 修复 —— code-reviewer subagent 在 verify 阶段发现 1 CRITICAL（<code>list()</code> 没 overlay 4 flag，OAuth 提示 / 自定义 badge / ping baseUrl 全部失效）+ 4 MEDIUM（ping baseUrl 写死、<code>_api</code> 未用、form kind 无行为、<code>readAuthJson = readAuthJson</code> 死代码）+ 3 LOW（hasCredential 标签歧义、deleteProvider no-op+flash、providers memo sort）。1+4 已全部修复，LOW #1（标签）1 行修，LOW #2/#3 跳过（YAGNI、not worth churn）。</li>
     <li><strong>Git：</strong> 单 commit <code>fix(app-shell): req-9 service overlays auth + models.json flags; wire baseUrl; drop dead _api / kind / self-assign</code>。下一轮视 P0 是否需要分两个 commit（CRITICAL 一个 + MEDIUMs 一个）可拆，本次按"coherent unit"合一。</li>
+  </ul>
+
+  <h3>9.8 P1 ping key 透传后修（req-9 backlog #1）</h3>
+  <ul>
+    <li><strong>问题：</strong> req-9 初版把 ping 路径的 apiKey 当作 renderer → IPC 的一等字段；renderer 拿不到真 key（只有 <code>hasCredential</code> 布尔位），只能塞一个 "<from-status>" sentinel，结果 probe 必然 401，ping 走到 <code>kind: 'auth'</code>。原 spec § 8.3 写了 missing_auth 短路但没规定有 auth 时 key 来自哪里 —— 这是缺口。</li>
+    <li><strong>修法：</strong> 把 key 解析搬到 main 进程 <code>LlmConfigService.ping</code> 里走 <code>resolveApiKey(homedir, provider, modelsJson)</code>，renderer 永远不传 key（preload 签名 + 渲染 <code>handlePing</code> + IPC payload 全部砍掉 <code>apiKey</code> 字段）。</li>
+    <li><strong>修改：</strong>
+      <ul>
+        <li><code>src/shared/llm-config/ping.ts</code> — <code>PingInput</code> 删 <code>apiKey</code>；<code>buildProbe(input, apiKey)</code> 第二参数，调用方必须 resolve；openai-compat 分支加防御：空字符串 → 不发 <code>Authorization</code>。</li>
+        <li><code>src/shared/llm-config/key-resolver.ts</code>（新）— <code>resolveApiKey</code>，优先级 <code>auth.json.credentials[provider].key</code>（api_key type）→ <code>models.json.providers[provider].apiKey</code> → undefined；OAuth entry 显式不走（OAuth 是 OAuth hint UI 的事）。</li>
+        <li><code>src/shared/llm-config/index.ts</code> — barrel 导出 <code>key-resolver</code>。</li>
+        <li><code>src/main/llm-config-service.ts</code> — <code>ping()</code> 入参删 <code>apiKey</code>；先 <code>resolveApiKey</code>，缺 key → 短路 <code>missing_auth</code>，否则 <code>buildProbe(input, apiKey)</code>。</li>
+        <li><code>src/main/ipc.ts</code> — <code>LlmConfigPing</code> handler 内联 type 删 <code>apiKey?</code>；直接转发入参给 service（不再 <code>{ ...input, apiKey: input.apiKey }</code>）。</li>
+        <li><code>src/preload/index.ts</code> + <code>src/preload/index.d.ts</code> — <code>llmConfig.ping</code> 签名删 <code>apiKey?</code>。</li>
+        <li><code>src/renderer/components/LlmConfigView.tsx</code> — <code>handlePing</code> 删 <code>apiKey</code> 变量 + 死 sentinel 注释；useCallback deps 数组从 <code>[status]</code> 缩到 <code>[]</code>（ping 不再依赖 <code>status</code>）。</li>
+        <li><code>test/renderer/fake-api.ts</code> — <code>FakeLlmConfig.ping</code> 签名 + <code>_fired.llmConfigPing</code> 元素类型都删 <code>apiKey?</code>。</li>
+        <li><code>test/shared/llm-config/ping.test.ts</code> — 12 case 全部改成 <code>buildProbe(OPENAI, "sk-x")</code> 双参；新增 1 case：openai-compat 空字符串 apiKey 不发 <code>Authorization</code>（防御性）。</li>
+        <li><code>test/shared/llm-config/key-resolver.test.ts</code>（新）— 5 case 锁定优先级 + OAuth skip + 空串 missing。</li>
+        <li><code>test/main/llm-config-service.test.ts</code> — 既有 4 ping case 入参删 <code>apiKey</code>；missing_auth 改成走磁盘（空 auth.json + 空 models.json）；新增 3 case：auth.json api_key → <code>x-api-key</code> header 真值；models.json fallback → <code>Authorization: Bearer</code>；OAuth-only → 短路 + 不发 fetch。新增 helper <code>plantApiKey</code>。</li>
+        <li><code>test/main/ipc-llm-config.test.ts</code> — LlmConfigPing case 入参删 <code>apiKey</code>，<code>auth.json</code> 写真 key 让 service 走通；行为不变。</li>
+        <li><code>test/renderer/llm-config-view.test.tsx</code> — 既有 ping case 加 <code>expect.not.objectContaining({ apiKey: expect.anything() })</code> 锁住"renderer 永远不传 key"契约。</li>
+        <li><code>CLAUDE.md</code> § 10 — "P1 sentinel" 段替换为 "ping key 服务端解析" 段，指向 <code>shared/llm-config/key-resolver.ts</code>。</li>
+      </ul>
+    </li>
+    <li><strong>测试：</strong> 265 → <strong>273</strong> pass（+5 <code>key-resolver</code>，+1 <code>ping</code> 防御，+1 <code>llm-config-view</code> 锁契约，+2 <code>llm-config-service</code> 净增：auth.json / OAuth 两条新 ping case，models.json fallback 1 条，原 missing_auth 改写为磁盘驱动 0 净增；其他 0 净增）。</li>
+    <li><strong>Red-green 锁定：</strong> 把 <code>LlmConfigService.ping</code> 里 <code>resolveApiKey</code> 调用回退成 <code>if (!input.apiKey)</code>，3 个新 service 测试（auth.json 真 key、models.json fallback、OAuth-only）全部红；恢复 resolve 后绿。其它 270 个测试不受波及。</li>
+    <li><strong>覆盖率：</strong> 总 <strong>90.47% / 81.94% / 90.41% / 90.47%</strong>（stmts/branch/funcs/lines；比 § 9.7 的 90.41% 高 0.06pp）；<code>key-resolver.ts</code> 单文件 100% / 100% / 100% / 100%；<code>llm-config-service.ts</code> 98.36%（+0.03pp）；<code>ping.ts</code> 95% / 82.75% / 100% / 95%（branch +4.63pp 因为新空串分支被覆盖）。<strong>90% statement bar 守住。</strong></li>
+    <li><strong>不做的事：</strong>
+      <ul>
+        <li><strong>不切 stream-based probe：</strong> cc-switch 的实现是流式（model "测试" 时跑一次真生成、读 chunk），可以捕获更多错误模式；本版本仍走单次 <code>GET /models</code> + <code>POST /v1/messages</code>，spec § 7 锁的形状不变。stream-based 是 P2 backlog。</li>
+        <li><strong>不加 anthropic beta headers：</strong> Anthropic 部分新模型（prompt caching、tool use streaming）需要 <code>anthropic-beta: ...</code> header；本服务的 <code>buildProbe</code> 不加（spec 也没要求）。backlog 给真 prompt path（不是 ping）做。</li>
+        <li><strong>不细化 <code>kind: 'auth'</code> 错误类别：</strong> 401 / 403 都是 <code>auth</code>，403 偶尔也用于 model-not-allowed（Anthropic 的某些 plan 限速）。先一锅烩，下一轮拆。</li>
+        <li><strong>不暴露 key 状态到 PiStatus：</strong> <code>hasCredential</code> 仍只表达"有 cred 记录"，不区分 api_key vs OAuth。OAuth hint UI 走 <code>isUsingOAuth</code> overlay，已经够用。</li>
+      </ul>
+    </li>
+    <li><strong>Git：</strong> 单 commit <code>feat(app-shell): ping API key resolved server-side from auth.json / models.json</code>。renderer / preload / IPC / CLAUDE.md 跟服务层同一 commit —— 这是个"渲染契约 + 服务契约"绑定的小改，拆 commit 不会更易 review。</li>
   </ul>
 </section>
 

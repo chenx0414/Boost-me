@@ -86,12 +86,11 @@ export function LlmConfigView({ status }: LlmConfigViewProps): JSX.Element {
 		async (model: PiModel) => {
 			const key = pingKey(model);
 			setPingResults((prev) => ({ ...prev, [key]: { ok: true, latencyMs: 0 } }));
-			// Real auth wiring is a Phase 5+ follow-up: pass "<redacted>"
-			// when status says we have a credential, otherwise omit so
-			// the service short-circuits to kind:'missing_auth'. The
-			// probe will likely fail at the service layer until real
-			// keys are plumbed through.
-			const apiKey = status?.hasCredential ? "<from-status>" : undefined;
+			// The API key is resolved server-side by `LlmConfigService`
+			// from `auth.json` (api_key) or `models.json` (fallback).
+			// The renderer never has (or sends) the key — sending one
+			// would be both a security smell and a guaranteed 401 from
+			// the upstream provider.
 			// Prefer the model-specific baseUrl resolved from models.json
 			// (set by LlmConfigService.list); fall back to known hardcoded
 			// hosts for the small set of built-in providers we ship with.
@@ -107,7 +106,6 @@ export function LlmConfigView({ status }: LlmConfigViewProps): JSX.Element {
 				api: model.api,
 				baseUrl,
 				modelId: model.id,
-				apiKey,
 			});
 			if (result.ok) {
 				setPingResults((prev) => ({ ...prev, [key]: result.data }));
@@ -118,7 +116,7 @@ export function LlmConfigView({ status }: LlmConfigViewProps): JSX.Element {
 				}));
 			}
 		},
-		[status],
+		[],
 	);
 
 	const handleActivate = useCallback(

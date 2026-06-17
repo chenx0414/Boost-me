@@ -15,7 +15,7 @@ import type {
 /** Partial overrides for the `llmConfig` namespace (req-9). */
 export interface FakeLlmConfig {
 	list?: () => Promise<ApiResult<LlmConfigSnapshot>>;
-	ping?: (input: { provider: string; api: string; baseUrl: string; modelId: string; apiKey?: string }) => Promise<ApiResult<PingResultPayload>>;
+	ping?: (input: { provider: string; api: string; baseUrl: string; modelId: string }) => Promise<ApiResult<PingResultPayload>>;
 	upsertProvider?: (input: ProviderUpsertInput) => Promise<ApiResult<LlmConfigSnapshot>>;
 	deleteProvider?: (name: string) => Promise<ApiResult<LlmConfigSnapshot>>;
 	activateModel?: (provider: string, modelId: string) => Promise<ApiResult<{ activeProvider: string; activeModelId: string }>>;
@@ -40,7 +40,7 @@ export type FakeApi = BoostApi & {
 		create: (string | undefined)[];
 		userSoulWrite: Array<{ userContextContent?: string; agentSoulContent?: string }>;
 		userSoulReload: number;
-		llmConfigPing: Array<{ provider: string; api: string; baseUrl: string; modelId: string; apiKey?: string }>;
+		llmConfigPing: Array<{ provider: string; api: string; baseUrl: string; modelId: string }>;
 		llmConfigUpsert: ProviderUpsertInput[];
 		llmConfigDelete: string[];
 		llmConfigActivate: Array<{ provider: string; modelId: string }>;
@@ -66,7 +66,7 @@ export function createFakeApi(options: FakeApiOptions = {}): FakeApi {
 		create: [] as (string | undefined)[],
 		userSoulWrite: [] as Array<{ userContextContent?: string; agentSoulContent?: string }>,
 		userSoulReload: 0,
-		llmConfigPing: [] as Array<{ provider: string; api: string; baseUrl: string; modelId: string; apiKey?: string }>,
+		llmConfigPing: [] as Array<{ provider: string; api: string; baseUrl: string; modelId: string }>,
 		llmConfigUpsert: [] as ProviderUpsertInput[],
 		llmConfigDelete: [] as string[],
 		llmConfigActivate: [] as Array<{ provider: string; modelId: string }>,

@@ -10,7 +10,6 @@ const ANTHROPIC: PingInput = {
 	api: "anthropic-messages",
 	baseUrl: "https://api.anthropic.com",
 	modelId: "claude-sonnet-4-20250514",
-	apiKey: "sk-ant-x",
 };
 
 const OPENAI: PingInput = {
@@ -18,7 +17,6 @@ const OPENAI: PingInput = {
 	api: "openai-completions",
 	baseUrl: "https://api.openai.com/v1",
 	modelId: "gpt-4o",
-	apiKey: "sk-x",
 };
 
 const GOOGLE: PingInput = {
@@ -26,7 +24,6 @@ const GOOGLE: PingInput = {
 	api: "google-generative-ai",
 	baseUrl: "https://generativelanguage.googleapis.com/v1beta",
 	modelId: "gemini-2.0-flash",
-	apiKey: "AIza-x",
 };
 
 const CUSTOM: PingInput = {
@@ -34,12 +31,11 @@ const CUSTOM: PingInput = {
 	api: "openai-completions",
 	baseUrl: "http://localhost:11434/v1",
 	modelId: "llama3.1:8b",
-	apiKey: "ollama",
 };
 
 describe("buildProbe", () => {
 	it("anthropic-messages: POST /v1/messages, x-api-key + anthropic-version headers", () => {
-		const probe = buildProbe(ANTHROPIC);
+		const probe = buildProbe(ANTHROPIC, "sk-ant-x");
 		expect(probe.method).toBe("POST");
 		expect(probe.url).toBe("https://api.anthropic.com/v1/messages");
 		expect(probe.headers["x-api-key"]).toBe("sk-ant-x");
@@ -52,26 +48,30 @@ describe("buildProbe", () => {
 	});
 
 	it("openai-completions: GET /models with Authorization Bearer", () => {
-		const probe = buildProbe(OPENAI);
+		const probe = buildProbe(OPENAI, "sk-x");
 		expect(probe.method).toBe("GET");
 		expect(probe.url).toBe("https://api.openai.com/v1/models");
 		expect(probe.headers.Authorization).toBe("Bearer sk-x");
 	});
 
 	it("google-generative-ai: GET /models?key=…", () => {
-		const probe = buildProbe(GOOGLE);
+		const probe = buildProbe(GOOGLE, "AIza-x");
 		expect(probe.method).toBe("GET");
 		expect(probe.url).toBe("https://generativelanguage.googleapis.com/v1beta/models?key=AIza-x");
 	});
 
 	it("custom openai-completions: falls back to GET /models", () => {
-		const probe = buildProbe(CUSTOM);
+		const probe = buildProbe(CUSTOM, "ollama");
 		expect(probe.method).toBe("GET");
 		expect(probe.url).toBe("http://localhost:11434/v1/models");
 	});
 
-	it("openai-completions: omits Authorization header when apiKey is undefined", () => {
-		const probe = buildProbe({ ...OPENAI, apiKey: undefined });
+	// Defense-in-depth: the service guarantees a non-empty key before
+	// calling `buildProbe`, but if a future caller forgets to short-
+	// circuit, an empty apiKey must not produce a "Bearer " header
+	// (which the provider would reject as malformed).
+	it("openai-compat: omits Authorization header when apiKey is the empty string", () => {
+		const probe = buildProbe(OPENAI, "");
 		expect(probe.headers.Authorization).toBeUndefined();
 		expect(probe.headers).not.toHaveProperty("Authorization");
 	});

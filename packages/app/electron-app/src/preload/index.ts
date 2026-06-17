@@ -33,7 +33,7 @@ export interface BoostApi {
 	};
 	llmConfig: {
 		list(): Promise<ApiResult<LlmConfigSnapshot>>;
-		ping(input: { provider: string; api: string; baseUrl: string; modelId: string; apiKey?: string }): Promise<ApiResult<PingResultPayload>>;
+		ping(input: { provider: string; api: string; baseUrl: string; modelId: string }): Promise<ApiResult<PingResultPayload>>;
 		upsertProvider(input: ProviderUpsertInput): Promise<ApiResult<LlmConfigSnapshot>>;
 		deleteProvider(name: string): Promise<ApiResult<LlmConfigSnapshot>>;
 		activateModel(provider: string, modelId: string): Promise<ApiResult<{ activeProvider: string; activeModelId: string }>>;

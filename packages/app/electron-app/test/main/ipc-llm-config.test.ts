@@ -98,6 +98,14 @@ describe("IPC LLM config handlers (req-9)", () => {
 	});
 
 	it("LlmConfigPing returns ok:true for a 200 probe response", async () => {
+		// Plant a real key so the service does not short-circuit to
+		// `missing_auth`; the P1 backlog #1 fix moved key resolution
+		// server-side, so the handler no longer accepts `apiKey` from
+		// the renderer.
+		writeFileSync(
+			join(tmp, "auth.json"),
+			JSON.stringify({ credentials: { anthropic: { type: "api_key", key: "sk-x" } } }),
+		);
 		handleIpc({ store, client: pi, ipc, llmConfig: service });
 		const handler = ipc.handlers.get(IPC.LlmConfigPing);
 		const result = (await handler!(null, {
@@ -105,7 +113,6 @@ describe("IPC LLM config handlers (req-9)", () => {
 			api: "anthropic-messages",
 			baseUrl: "https://api.anthropic.com",
 			modelId: "claude-sonnet-4-20250514",
-			apiKey: "sk-x",
 		})) as { ok: boolean; data?: { ok: boolean; latencyMs?: number } };
 		expect(result.ok).toBe(true);
 		expect(result.data?.ok).toBe(true);

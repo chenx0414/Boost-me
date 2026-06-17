@@ -7,5 +7,6 @@
 
 export * from "./auth-json";
 export * from "./builtin-providers";
+export * from "./key-resolver";
 export * from "./models-json";
 export * from "./ping";

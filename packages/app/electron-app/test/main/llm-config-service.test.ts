@@ -40,6 +40,17 @@ beforeEach(() => {
 	});
 });
 
+/** Plant an api_key for `provider` in `auth.json` so the ping path
+ *  has a key to resolve. Used by tests that exercise the network
+ *  branch (the resolveApiKey contract is locked down separately
+ *  in `test/shared/llm-config/key-resolver.test.ts`). */
+function plantApiKey(provider: string, key: string): void {
+	writeFileSync(
+		join(tmp, "auth.json"),
+		JSON.stringify({ credentials: { [provider]: { type: "api_key", key } } }),
+	);
+}
+
 afterEach(() => {
 	rmSync(tmp, { recursive: true, force: true });
 });
@@ -266,7 +277,12 @@ describe("LlmConfigService.activateModel", () => {
 });
 
 describe("LlmConfigService.ping", () => {
-	it("returns kind:'missing_auth' when apiKey is undefined (no fetch call)", async () => {
+	// Disk-driven: no auth.json entry, no models.json entry → resolveApiKey
+	// returns undefined → short-circuit. Same behaviour the renderer used
+	// to trigger with `apiKey: undefined`; the contract is now owned by
+	// `resolveApiKey` (covered in `key-resolver.test.ts`) and the
+	// service just consumes the result.
+	it("returns kind:'missing_auth' when no key is on disk (no fetch call)", async () => {
 		const fetchSpy = vi.fn();
 		service = new LlmConfigService({
 			homedir: tmp,
@@ -278,7 +294,93 @@ describe("LlmConfigService.ping", () => {
 			api: "anthropic-messages",
 			baseUrl: "https://api.anthropic.com",
 			modelId: "claude-sonnet-4-20250514",
-			apiKey: undefined,
+		});
+		expect(result.ok).toBe(false);
+		if (!result.ok) {
+			expect(result.kind).toBe("missing_auth");
+		}
+		expect(fetchSpy).not.toHaveBeenCalled();
+	});
+
+	// The real-key plumbing: plant an api_key in auth.json, call ping
+	// WITHOUT sending any key, and assert the fake fetch received the
+	// `x-api-key: sk-real` header (this is the bug the P1 backlog #1
+	// closed — the old code received a "<from-status>" sentinel).
+	it("uses the auth.json api_key as the x-api-key header (anthropic)", async () => {
+		const fetchSpy = vi.fn(async () => new Response("{}", { status: 200 }));
+		service = new LlmConfigService({
+			homedir: tmp,
+			piClient: pi as unknown as ConstructorParameters<typeof LlmConfigService>[0]["piClient"],
+			fetchImpl: fetchSpy,
+		});
+		plantApiKey("anthropic", "sk-real");
+		const result = await service.ping({
+			provider: "anthropic",
+			api: "anthropic-messages",
+			baseUrl: "https://api.anthropic.com",
+			modelId: "claude-sonnet-4-20250514",
+		});
+		expect(result.ok).toBe(true);
+		expect(fetchSpy).toHaveBeenCalledTimes(1);
+		const [url, init] = fetchSpy.mock.calls[0] as [string, { headers: Record<string, string> }];
+		expect(url).toBe("https://api.anthropic.com/v1/messages");
+		expect(init.headers["x-api-key"]).toBe("sk-real");
+	});
+
+	// models.json fallback: no auth.json entry, but models.json has
+	// `providers[provider].apiKey` → the openai-compat path must send
+	// `Authorization: Bearer sk-models`.
+	it("falls back to models.json providers[provider].apiKey when auth.json has no entry", async () => {
+		const fetchSpy = vi.fn(async () => new Response("{}", { status: 200 }));
+		service = new LlmConfigService({
+			homedir: tmp,
+			piClient: pi as unknown as ConstructorParameters<typeof LlmConfigService>[0]["piClient"],
+			fetchImpl: fetchSpy,
+		});
+		writeFileSync(
+			join(tmp, "models.json"),
+			JSON.stringify({
+				providers: { openai: { api: "openai-completions", apiKey: "sk-models", models: [] } },
+			}),
+		);
+		const result = await service.ping({
+			provider: "openai",
+			api: "openai-completions",
+			baseUrl: "https://api.openai.com/v1",
+			modelId: "gpt-4o",
+		});
+		expect(result.ok).toBe(true);
+		const [, init] = fetchSpy.mock.calls[0] as [string, { headers: Record<string, string> }];
+		expect(init.headers.Authorization).toBe("Bearer sk-models");
+	});
+
+	// OAuth-only must short-circuit to `missing_auth` (NOT 401) — the
+	// OAuth hint UI is the right surface for those providers. Sending
+	// a probe with `Authorization: Bearer <access-token>` would either
+	// be rejected as malformed (if the access token is opaque) or
+	// succeed briefly and then 401 on the next refresh; either way
+	// the renderer should not see a misleading 401 from the ping
+	// itself.
+	it("returns kind:'missing_auth' when auth.json has only an OAuth entry (no fetch call)", async () => {
+		const fetchSpy = vi.fn();
+		service = new LlmConfigService({
+			homedir: tmp,
+			piClient: pi as unknown as ConstructorParameters<typeof LlmConfigService>[0]["piClient"],
+			fetchImpl: fetchSpy,
+		});
+		writeFileSync(
+			join(tmp, "auth.json"),
+			JSON.stringify({
+				credentials: {
+					anthropic: { type: "oauth", refresh: "r", access: "a", expires: 1 },
+				},
+			}),
+		);
+		const result = await service.ping({
+			provider: "anthropic",
+			api: "anthropic-messages",
+			baseUrl: "https://api.anthropic.com",
+			modelId: "claude-sonnet-4-20250514",
 		});
 		expect(result.ok).toBe(false);
 		if (!result.ok) {
@@ -288,17 +390,18 @@ describe("LlmConfigService.ping", () => {
 	});
 
 	it("returns ok:true for a 200 response from the injected fetchImpl", async () => {
+		plantApiKey("anthropic", "sk-x");
 		const result = await service.ping({
 			provider: "anthropic",
 			api: "anthropic-messages",
 			baseUrl: "https://api.anthropic.com",
 			modelId: "claude-sonnet-4-20250514",
-			apiKey: "sk-x",
 		});
 		expect(result.ok).toBe(true);
 	});
 
 	it("returns kind:'auth' for a 401 response", async () => {
+		plantApiKey("openai", "sk-x");
 		service = new LlmConfigService({
 			homedir: tmp,
 			piClient: pi as unknown as ConstructorParameters<typeof LlmConfigService>[0]["piClient"],
@@ -310,13 +413,13 @@ describe("LlmConfigService.ping", () => {
 			api: "openai-completions",
 			baseUrl: "https://api.openai.com/v1",
 			modelId: "gpt-4o",
-			apiKey: "sk-x",
 		});
 		expect(result.ok).toBe(false);
 		if (!result.ok) expect(result.kind).toBe("auth");
 	});
 
 	it("returns kind:'timeout' when fetchImpl throws an AbortError", async () => {
+		plantApiKey("anthropic", "sk-x");
 		service = new LlmConfigService({
 			homedir: tmp,
 			piClient: pi as unknown as ConstructorParameters<typeof LlmConfigService>[0]["piClient"],
@@ -329,7 +432,6 @@ describe("LlmConfigService.ping", () => {
 			api: "anthropic-messages",
 			baseUrl: "https://api.anthropic.com",
 			modelId: "claude-sonnet-4-20250514",
-			apiKey: "sk-x",
 		});
 		expect(result.ok).toBe(false);
 		if (!result.ok) expect(result.kind).toBe("timeout");

@@ -37,7 +37,6 @@ export interface PingInput {
 	api: string;
 	baseUrl: string;
 	modelId: string;
-	apiKey: string | undefined;
 }
 
 export interface PingProbe {
@@ -57,15 +56,19 @@ export type PingResult =
 	  };
 
 /** Build the HTTP probe for a given model. The caller is responsible for
- *  firing it and timing the round trip. */
-export function buildProbe(input: PingInput): PingProbe {
+ *  firing it and timing the round trip. `apiKey` is a separate parameter
+ *  (not part of `PingInput`) so the call site is forced to resolve a
+ *  real key — the renderer never has one. The service layer short-
+ *  circuits to `kind: "missing_auth"` before calling this when no
+ *  key is available, so a non-empty `apiKey` is the contract. */
+export function buildProbe(input: PingInput, apiKey: string): PingProbe {
 	if (input.api === "anthropic-messages") {
 		return {
 			method: "POST",
 			url: `${stripTrailingSlash(input.baseUrl)}/v1/messages`,
 			headers: {
 				"content-type": "application/json",
-				"x-api-key": input.apiKey ?? "",
+				"x-api-key": apiKey,
 				"anthropic-version": "2023-06-01",
 			},
 			body: JSON.stringify({
@@ -78,16 +81,19 @@ export function buildProbe(input: PingInput): PingProbe {
 	if (input.api === "google-generative-ai" || input.api === "google-vertex") {
 		return {
 			method: "GET",
-			url: `${stripTrailingSlash(input.baseUrl)}/models?key=${encodeURIComponent(input.apiKey ?? "")}`,
+			url: `${stripTrailingSlash(input.baseUrl)}/models?key=${encodeURIComponent(apiKey)}`,
 			headers: {},
 		};
 	}
 	// openai-completions / openai-responses / azure / ollama / openrouter /
 	// unknown api types — fall back to the OpenAI-compatible GET /models.
+	// Empty string is treated as "no key" so a defence-in-depth caller
+	// that forgot to short-circuit still gets a probe without an
+	// Authorization header (avoids sending `Bearer ` with a blank token).
 	return {
 		method: "GET",
 		url: `${stripTrailingSlash(input.baseUrl)}/models`,
-		headers: input.apiKey ? { Authorization: `Bearer ${input.apiKey}` } : {},
+		headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
 	};
 }
 

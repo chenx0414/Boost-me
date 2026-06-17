@@ -27,6 +27,7 @@ import {
 	parseProbeResponse,
 	readModelsJson,
 	removeProvider,
+	resolveApiKey,
 	writeModelsJson,
 } from "../shared/llm-config";
 import { readAuthJson, setApiKey as setAuthApiKey } from "../shared/llm-config/auth-json";
@@ -214,9 +215,12 @@ export class LlmConfigService {
 
 	/**
 	 * Issue a real HTTP ping to the model endpoint and classify the
-	 * response. Missing API key short-circuits to `kind: "missing_auth"`
-	 * without firing any request (req-9 spec § 8.3). AbortError
-	 * (from the 5s `setTimeout` cancellation) maps to
+	 * response. The API key is **resolved server-side** from
+	 * `auth.json` (api_key type) or `models.json.providers[provider].apiKey`
+	 * (fallback); OAuth entries are deliberately not used as a key
+	 * (the OAuth hint UI handles those). No key on disk → short-
+	 * circuit to `kind: "missing_auth"` without firing any request.
+	 * AbortError (from the 5s `setTimeout` cancellation) maps to
 	 * `kind: "timeout"`. Everything else funnels through
 	 * `parseProbeResponse` for status-code-to-kind mapping.
 	 */
@@ -225,12 +229,13 @@ export class LlmConfigService {
 		api: string;
 		baseUrl: string;
 		modelId: string;
-		apiKey: string | undefined;
 	}): Promise<PingResultPayload> {
-		if (!input.apiKey) {
+		const modelsJson = readModelsJson(this.homedir) ?? { providers: {} };
+		const apiKey = resolveApiKey(this.homedir, input.provider, modelsJson);
+		if (!apiKey) {
 			return { ok: false, kind: "missing_auth", message: "未配置 API key", latencyMs: 0 };
 		}
-		const probe = buildProbe(input);
+		const probe = buildProbe(input, apiKey);
 		const start = Date.now();
 		const controller = new AbortController();
 		const timer = setTimeout(() => controller.abort(), this.pingTimeoutMs);

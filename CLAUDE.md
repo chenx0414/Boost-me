@@ -202,10 +202,12 @@ branch, never on `main`.
 - The OAuth login path (Claude Pro/Max, ChatGPT Plus, GitHub
   Copilot) is **not** implemented in-app — the UI shows a hint
   "去终端跑 `pi /login`". Adding OAuth flow is a P1 backlog.
-- The pinging `"<from-status>"` sentinel is a known P1 — the
-  renderer has no access to the real API key, so the probe is
-  guaranteed to 401. The fix lives in main-side real-key resolution.
-  See `docs/implementation-notes.html` § 9.5 #1.
+- The ping API key is **resolved server-side** by `LlmConfigService`:
+  `auth.json.credentials[<provider>].key` (api_key type) →
+  `models.json.providers[<provider>].apiKey` → `missing_auth`.
+  OAuth entries are deliberately **not** used as a ping key — OAuth
+  providers go through the OAuth hint UI. The renderer never sees
+  or sends the key. See `shared/llm-config/key-resolver.ts`.
 - `auth.json` is written with mode `0600`. OAuth entries are
   preserved by both `setApiKey` (refuses to overwrite) and
   `deleteApiKey` (no-op). `models.json` writes are atomic (tmp +
