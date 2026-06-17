@@ -10,7 +10,10 @@
 
 import { EventEmitter } from "node:events";
 import { Writable, Readable } from "node:stream";
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 
 interface FakeChild extends EventEmitter {
 	stdin: Writable;
@@ -51,6 +54,10 @@ vi.mock("node:child_process", () => ({
 		if (!currentFake) throw new Error("spawn called before fake was set up");
 		return currentFake.child;
 	}),
+	// `execFile` is only used by the default `trash` fallback inside
+	// PiRpcClient; tests that exercise deletion inject their own
+	// `trash` callback via PiClientOptions, so a no-op here is fine.
+	execFile: vi.fn((_cmd: string, _args: string[], cb: (err: Error | null) => void) => cb(new Error("execFile mocked — inject `trash` to override"))),
 }));
 
 import { PiRpcClient } from "../../src/main/pi-client";
@@ -646,5 +653,252 @@ describe("PiRpcClient", () => {
 			const list = await p;
 			expect(list).toHaveLength(1);
 		}
+	});
+
+	// ------------------------------------------------------------------
+	// Persistence: sessions are loaded from disk on cold start and
+	// resumed via switch_session. Without this block, every app
+	// restart would show an empty session list and every click of an
+	// older session would create a fresh empty session (req-1 § 1.3b
+	// had openSession go through new_session for "fresh active id"
+	// semantics; that was fine when the list was empty post-restart
+	// but becomes the wrong behaviour the moment we can list a
+	// persisted session).
+	// ------------------------------------------------------------------
+
+	describe("persistence (req-6)", () => {
+		let tmpDir: string;
+		beforeEach(() => {
+			tmpDir = mkdtempSync(join(tmpdir(), "pi-client-persist-"));
+		});
+		afterEach(() => {
+			rmSync(tmpDir, { recursive: true, force: true });
+		});
+
+		const writeJsonl = (filePath: string, lines: object[]): void => {
+			writeFileSync(filePath, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+		};
+
+		it("listSessions hydrates metadata from the session dir on cold start", async () => {
+			const fake = setupFake();
+			// Two pre-existing sessions on disk.
+			const idA = "019ece42-0000-7000-8000-000000000001";
+			const idB = "019ece42-0000-7000-8000-000000000002";
+			writeJsonl(join(tmpDir, `${idA}.jsonl`), [
+				{ type: "session", id: idA, cwd: "/test", timestamp: "2026-06-18T10:00:00.000Z" },
+				{ type: "message", id: "u1", parentId: idA, timestamp: "2026-06-18T10:00:01.000Z", message: { role: "user", content: "first prompt" } },
+				{ type: "message", id: "a1", parentId: "u1", timestamp: "2026-06-18T10:00:02.000Z", message: { role: "assistant", content: [{ type: "text", text: "hi" }] } },
+			]);
+			writeJsonl(join(tmpDir, `${idB}.jsonl`), [
+				{ type: "session", id: idB, cwd: "/test", timestamp: "2026-06-17T10:00:00.000Z" },
+				{ type: "message", id: "u2", parentId: idB, timestamp: "2026-06-17T10:00:01.000Z", message: { role: "user", content: "older chat" } },
+			]);
+
+			const client = new PiRpcClient({
+				cwd: "/test",
+				cliPath: "/fake/cli.js",
+				sessionDir: tmpDir,
+			});
+			// Cold start: listSessions must read from disk before/alongside get_state.
+			const listPromise = client.listSessions();
+			await waitForRpc(fake, "get_state");
+			ackPendingRpc(fake, "get_state", { sessionId: idA, sessionFile: join(tmpDir, `${idA}.jsonl`) });
+			const list = await listPromise;
+			expect(list.map((s) => s.id).sort()).toEqual([idA, idB].sort());
+			const a = list.find((s) => s.id === idA);
+			expect(a?.firstMessage).toBe("first prompt");
+			expect(a?.messageCount).toBe(2);
+			// Names are unset (no session_info entry) so they default to "Untitled".
+			expect(a?.name).toBe("Untitled");
+		});
+
+		it("listSessions does not re-scan the disk on warm calls", async () => {
+			const fake = setupFake();
+			const id = "019ece42-0000-7000-8000-000000000001";
+			writeJsonl(join(tmpDir, `${id}.jsonl`), [
+				{ type: "session", id, cwd: "/test", timestamp: "2026-06-18T10:00:00.000Z" },
+			]);
+			const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js", sessionDir: tmpDir });
+			// First call: hydrates from disk + get_state.
+			const p1 = client.listSessions();
+			await waitForRpc(fake, "get_state");
+			ackPendingRpc(fake, "get_state", { sessionId: id, sessionFile: join(tmpDir, `${id}.jsonl`) });
+			const first = await p1;
+			expect(first).toHaveLength(1);
+			// Now mutate the disk (add a second file) — the second list
+			// must NOT pick it up because the in-memory cache is warm.
+			const id2 = "019ece42-0000-7000-8000-000000000002";
+			writeJsonl(join(tmpDir, `${id2}.jsonl`), [
+				{ type: "session", id: id2, cwd: "/test", timestamp: "2026-06-18T10:00:00.000Z" },
+			]);
+			const p2 = client.listSessions();
+			await waitForRpc(fake, "get_state");
+			ackPendingRpc(fake, "get_state", { sessionId: id, sessionFile: join(tmpDir, `${id}.jsonl`) });
+			const second = await p2;
+			expect(second).toHaveLength(1);
+		});
+
+		it("openSession sends switch_session to the on-disk file path, not new_session", async () => {
+			const fake = setupFake();
+			const id = "019ece42-0000-7000-8000-000000000001";
+			const filePath = join(tmpDir, `${id}.jsonl`);
+			writeJsonl(filePath, [
+				{ type: "session", id, cwd: "/test", timestamp: "2026-06-18T10:00:00.000Z" },
+			]);
+			const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js", sessionDir: tmpDir });
+			// Cold start so the id is in metadata.
+			const listP = client.listSessions();
+			await waitForRpc(fake, "get_state");
+			ackPendingRpc(fake, "get_state", { sessionId: id, sessionFile: filePath });
+			await listP;
+
+			// Now openSession — must send switch_session, not new_session.
+			fake.stdinLines.length = 0;
+			const openPromise = client.openSession(id);
+			await waitForRpc(fake, "switch_session");
+			ackPendingRpc(fake, "switch_session", { cancelled: false });
+			const opened = await openPromise;
+			expect(opened.id).toBe(id);
+			// No new_session RPC should have been emitted.
+			const newSessionLines = fake.stdinLines.filter((l) => l.includes('"type":"new_session"'));
+			expect(newSessionLines).toHaveLength(0);
+			// switch_session payload should carry the sessionFile.
+			const switchLine = fake.stdinLines.find((l) => l.includes('"type":"switch_session"'));
+			expect(switchLine).toBeDefined();
+			const parsed = JSON.parse(switchLine!);
+			expect(parsed.sessionPath).toBe(filePath);
+		});
+
+		it("getHistory hydrates from the JSONL file on first call and caches thereafter", async () => {
+			const fake = setupFake();
+			const id = "019ece42-0000-7000-8000-000000000001";
+			const filePath = join(tmpDir, `${id}.jsonl`);
+			writeJsonl(filePath, [
+				{ type: "session", id, cwd: "/test", timestamp: "2026-06-18T10:00:00.000Z" },
+				{ type: "message", id: "u1", parentId: id, timestamp: "2026-06-18T10:00:01.000Z", message: { role: "user", content: "hello" } },
+				{ type: "message", id: "a1", parentId: "u1", timestamp: "2026-06-18T10:00:02.000Z", message: { role: "assistant", content: [{ type: "text", text: "world" }] } },
+			]);
+			const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js", sessionDir: tmpDir });
+			// Prime metadata via listSessions.
+			const lp = client.listSessions();
+			await waitForRpc(fake, "get_state");
+			ackPendingRpc(fake, "get_state", { sessionId: id, sessionFile: filePath });
+			await lp;
+
+			// First history call reads from disk.
+			const h1 = await client.getHistory(id);
+			expect(h1.map((m) => m.role)).toEqual(["user", "assistant"]);
+			expect(h1.map((m) => m.content)).toEqual(["hello", "world"]);
+
+			// Mutate the on-disk file; the second call must hit the
+			// in-memory cache and not reflect the change.
+			writeJsonl(filePath, [
+				{ type: "session", id, cwd: "/test", timestamp: "2026-06-18T10:00:00.000Z" },
+				{ type: "message", id: "u1", parentId: id, timestamp: "2026-06-18T10:00:01.000Z", message: { role: "user", content: "different" } },
+			]);
+			const h2 = await client.getHistory(id);
+			expect(h2.map((m) => m.content)).toEqual(["hello", "world"]);
+		});
+
+		it("getHistory returns an empty array when the on-disk file is missing", async () => {
+			const fake = setupFake();
+			const id = "019ece42-0000-7000-8000-000000000001";
+			const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js", sessionDir: tmpDir });
+			// Plant a metadata entry whose sessionFile points nowhere.
+			const internal = (client as unknown as {
+				metadata: Map<string, { id: string; name: string; cwd: string; createdAt: number; modifiedAt: number; sessionFile?: string }>;
+			});
+			internal.metadata.set(id, {
+				id,
+				name: "ghost",
+				cwd: "/test",
+				createdAt: 0,
+				modifiedAt: 0,
+				sessionFile: join(tmpDir, "does-not-exist.jsonl"),
+			});
+			const history = await client.getHistory(id);
+			expect(history).toEqual([]);
+		});
+
+		it("deleteSession tombstones the id so a failed trash does not resurrect the session on the next listSessions", async () => {
+			const fake = setupFake();
+			const id = "019ece42-0000-7000-8000-000000000001";
+			const filePath = join(tmpDir, `${id}.jsonl`);
+			writeJsonl(filePath, [
+				{ type: "session", id, cwd: "/test", timestamp: "2026-06-18T10:00:00.000Z" },
+			]);
+			// Inject a trash that pretends to fail (file still on disk).
+			const client = new PiRpcClient({
+				cwd: "/test",
+				cliPath: "/fake/cli.js",
+				sessionDir: tmpDir,
+				trash: async () => {},
+			});
+			const internal = (client as unknown as {
+				metadata: Map<string, { id: string; name: string; cwd: string; createdAt: number; modifiedAt: number; sessionFile?: string }>;
+				activeId: string | null;
+			});
+			internal.activeId = id;
+			internal.metadata.set(id, {
+				id,
+				name: "to delete",
+				cwd: "/test",
+				createdAt: 0,
+				modifiedAt: 0,
+				sessionFile: filePath,
+			});
+			// Deleting the active session triggers a fallback createSession.
+			fake.stdinLines.length = 0;
+			const dp = client.deleteSession(id);
+			await ackCreateSession(fake);
+			await dp;
+			// File is still on disk (trash was a no-op), but the next
+			// listSessions must NOT re-hydrate it from disk.
+			const listP = client.listSessions();
+			await waitForRpc(fake, "get_state");
+			ackPendingRpc(fake, "get_state", { sessionId: id, sessionFile: filePath });
+			const list = await listP;
+			expect(list.find((s) => s.id === id)).toBeUndefined();
+		});
+
+		it("deleteSession removes the on-disk file via the injected trash helper", async () => {
+			const fake = setupFake();
+			const id = "019ece42-0000-7000-8000-000000000001";
+			const filePath = join(tmpDir, `${id}.jsonl`);
+			writeJsonl(filePath, [
+				{ type: "session", id, cwd: "/test", timestamp: "2026-06-18T10:00:00.000Z" },
+			]);
+			const trashed: string[] = [];
+			const client = new PiRpcClient({
+				cwd: "/test",
+				cliPath: "/fake/cli.js",
+				sessionDir: tmpDir,
+				trash: async (file: string) => {
+					trashed.push(file);
+				},
+			});
+			// Plant metadata + active so deleteSession has something to remove.
+			const internal = (client as unknown as {
+				metadata: Map<string, { id: string; name: string; cwd: string; createdAt: number; modifiedAt: number; sessionFile?: string }>;
+				activeId: string | null;
+			});
+			internal.activeId = id;
+			internal.metadata.set(id, {
+				id,
+				name: "to delete",
+				cwd: "/test",
+				createdAt: 0,
+				modifiedAt: 0,
+				sessionFile: filePath,
+			});
+			// Deleting the active session triggers a fallback createSession
+			// (new_session + get_state). Ack both so the delete resolves.
+			fake.stdinLines.length = 0;
+			const dp = client.deleteSession(id);
+			await ackCreateSession(fake);
+			await dp;
+			expect(trashed).toContain(filePath);
+			expect(internal.metadata.has(id)).toBe(false);
+		});
 	});
 });

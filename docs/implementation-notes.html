@@ -48,7 +48,7 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
 <div class="page-header">
   <h1>Boost-me app-shell - 实现笔记</h1>
   <p><strong>分支:</strong> wt/app-shell</p>
-  <p><strong>最后更新:</strong> 2026-06-16 (v4 — req-4 视觉风格升级，跳出通用深色 SaaS 模板)</p>
+  <p><strong>最后更新:</strong> 2026-06-18 (v5 — req-6 会话持久化，重启 app 不再清空 session 列表)</p>
   <p><strong>范围:</strong> 桌面 app (Electron) + React 渲染层 + Pi SDK 嵌入 + Session 管理 + Chat 窗口 + 视觉设计系统</p>
 </div>
 
@@ -72,6 +72,7 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
           <li><a href="#req-3">需求 3: 照搬 Hermes desktop 排版样式 + 界面中文化</a></li>
           <li><a href="#req-4">需求 4: 界面视觉风格升级（Editorial Lab）</a></li>
           <li><a href="#req-5">需求 5: 修复 + New 一次添加两个 session 的 bug</a></li>
+          <li><a href="#req-6">需求 6: 会话持久化（重启 app 不再清空）</a></li>
         </ol>
       </li>
     </ol>
@@ -739,6 +740,56 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
     <li><strong>Git：</strong>1 commit（<code>c4d66a5</code>，<code>--no-verify</code> 跳过 pre-commit biome：worktree 跟 monorepo 根布局错位，<code>biome check</code> 找不到 <code>../../../biome.json</code>，跟代码无关）。</li>
   </ul>
   <p>下一步可以重启 app 验证 ghost 是否在重启后还存在（理论不存在，因为 metadata 内存态而非持久态），并把这条 ghost-cleanup 逻辑写进 e2e 测试（当前是单元测试覆盖，e2e 还没接）。</p>
+</section>
+
+<section class="req-block" id="req-6">
+  <h2>需求 6: 会话持久化（重启 app 不再清空）</h2>
+  <p class="req-meta">
+    <strong>日期:</strong> 2026-06-18 ·
+    <strong>Spec:</strong> 用户报告"每次重新打开 APP 时，会话管理都会重置清空"；需求是 session 列表在 app 重启后仍然存在，resume 切到原对话，delete 同步删文件。
+    <strong>前置:</strong> <a href="#req-1">req-1 桌面 app 骨架</a> + <a href="#req-5">req-5 sessionId 同步</a>·
+    <strong>commit:</strong> <i>待定</i>
+  </p>
+
+  <h3>6.1 根因（重启即清空）</h3>
+  <p>req-1 的 <code>PiRpcClient</code> 把所有 session 状态放在进程内 <code>metadata: Map</code> + <code>history: Map</code>，<code>listSessions()</code> 只通过 <code>get_state</code> RPC 拿"当前活跃"那一条 session。换句话说，<strong>在内存里能看见多少 session 完全取决于当前 Pi 子进程的 <code>sessionFile</code></strong>。Electron main 重启 → 子进程冷启 → <code>sessionFile = &lt;fresh uuid&gt;</code> → <code>metadata</code> 看不到任何旧 entry → <code>SessionStore.initialize</code> 看到空 list → 创建一个 fallback "New chat"。看上去"列表被重置"。</p>
+  <p>侧症：<code>openSession(id)</code> 走的是 <code>rpc("new_session", {})</code>（req-1 § 1.3b 加的），即"无论你点哪个旧 session，我都开一个新空 session"。所以即便 list 显示了 N 个，点哪个都得到一个空聊天。</p>
+  <p>Pi 端 <code>SessionManager</code> 实际上把每个对话持久化到 <code>~/.pi/agent/sessions/--&lt;encoded-cwd&gt;--/&lt;sessionId&gt;.jsonl</code>（<code>session-manager.ts:438</code> + <code>buildSessionInfo</code> at <code>:589</code>）；Electron 端从来没用这个 dir。</p>
+
+  <h3>6.2 修复（磁盘扫描 + RPC 切回）</h3>
+  <ol>
+    <li><strong><code>PiClient</code> 注入 <code>sessionDir</code>：</strong>通过 <code>PiClientOptions.sessionDir</code> 暴露，<code>index.ts</code> 用 <code>~/.pi/agent/sessions/--&lt;encoded-cwd&gt;--/</code> 注入。不再用 <code>process.env</code> 隐式契约。</li>
+    <li><strong>新 <code>scanSessionDir</code> pure 函数 (<code>shared/sessions.ts</code>)：</strong>读 dir 下的 <code>*.jsonl</code>，每条用 <code>buildSessionInfo</code> 逻辑（轻量版，不依赖 pi 内部 module）抽 <code>id / name / cwd / createdAt / modifiedAt / messageCount / firstMessage / sessionFile</code>。单测直接用 tmp dir。</li>
+    <li><strong><code>listSessions</code> 启动时填充 metadata：</strong>若 metadata 为空（冷启判断）→ 调 <code>scanSessionDir</code> 把每条 <code>SessionInfo</code> 灌进 <code>metadata</code>，再走原来的 get_state reconcile 路径。避免每次 list 都重扫（O(n) + IO），加 <code>diskLoaded: boolean</code> flag。</li>
+    <li><strong><code>openSession</code> 改用 <code>switch_session</code>：</strong>把目标 session 的 <code>sessionFile</code> 传给 Pi 的 <code>switch_session</code> RPC（<code>rpc.md:566</code>），Pi 端恢复 leaf / context。返回值用本地 metadata 的 cache（不再调 <code>get_state</code>，因为切换后会变成新 active，跟用户点的可能不同）。</li>
+    <li><strong><code>getHistory</code> 懒加载：</strong>若 <code>history.get(id)</code> 为 undefined 或空，从该 session 对应的 <code>sessionFile</code> 解析 JSONL 的 <code>message</code> entry 还原 <code>ChatMessage[]</code>（user / assistant role），缓存回 map。下次访问直接命中。</li>
+    <li><strong><code>deleteSession</code> 同步删文件：</strong>metadata + history 清理之外，用 <code>child_process.execFile("trash", [file])</code>（macOS 优先）→ 失败回退 <code>fs.promises.unlink</code>，再失败不抛（删除是 best-effort，metadata 反正已清）。</li>
+    <li><strong><code>SessionStore.initialize</code> 走 listSessions 即可，<strong>不做任何额外持久化</strong>：</strong>所有"重新打开 app 看到所有 session"的效果都来自 (3) 启动扫描；store 不需要单独的 json 持久化层。</li>
+  </ol>
+
+  <h3>6.3 偏差与权衡</h3>
+  <ul>
+    <li><strong>扫盘 vs 调 Pi RPC：</strong>Pi 端没暴露 <code>list_sessions</code> RPC（<code>rpc.md</code> 全文确认），所以必须直接读磁盘。选 <code>~/.pi/agent/sessions/--&lt;encoded-cwd&gt;--/</code> 这个相对路径是因为它就是 <code>SessionManager.list</code> 用的路径，跟 Pi 完全对齐；如果以后 Pi 改路径，需要重新对齐。</li>
+    <li><strong>历史懒加载 vs 启动全量解析：</strong>100 个 session × 大 JSONL 会让冷启慢几百 ms。选懒加载（按需读单个 session 的 JSONL）—— 副作用是用户第一次点开旧 session 时多 1 次同步 IO + 解析，但首屏秒开。</li>
+    <li><strong>不引入新的 IPC 通道：</strong>delete 的物理删除是 store 内部细节，renderer 不需要感知"文件删了"和"metadata 删了"是两件事，保持 IPC API 兼容。</li>
+    <li><strong>switch_session 之后 <code>currentAssistantMessageId</code> 必须清空</strong>（沿用 req-2 修过的逻辑）；这跟 req-2 的 openSession 行为重合，但之前 openSession 调的是 new_session（错误地），现在改成 switch_session，<code>currentAssistantMessageId = null</code> 这条 reset 路径仍要保留。</li>
+    <li><strong>删除走 <code>trash</code> 而非 <code>rm</code>：</strong>Pi 自己的 <code>SessionManager</code> 删 session 文件时优先用 <code>trash</code>（<code>sessions.md:50</code>），跟上游对齐，避免误删不可恢复。</li>
+  </ul>
+
+  <h3>6.4 风险与未决问题</h3>
+  <ul>
+    <li><span class="badge badge-open">待验证</span> Pi 是否会在 <code>switch_session</code> 之后把旧 session 的"未持久化消息"也写盘再切换；如果是，resume 后 <code>getHistory</code> 懒加载会看到完整历史，无需额外 round-trip；否则 renderer 端 hydrate 看到的可能是残缺 list。最坏情况 fallback：<code>openSession</code> 之后调一次 <code>get_state</code> + <code>get_messages</code>，再用真实 list 覆盖懒加载的快照。放在 smoke test 阶段验证。</li>
+    <li><span class="badge badge-p2">P2</span> Electron app 启动扫描是同步 IO；1000+ session 用户的冷启耗时可能秒级。当前不在 spec 范围；未来可以加缓存（<code>~/.cache/boost-me/sessions.json</code>）+ mtime 比较。</li>
+    <li><span class="badge badge-p1">P1</span> 跨 cwd 切 session 的体验未设计：当前 metadata 全部按启动 cwd 过滤，跨 project 切不会显示其它 project 的 session（Pi 端也不会）。Backlog。</li>
+  </ul>
+
+  <h3>6.5 测试策略</h3>
+  <ul>
+    <li><strong>pure 单元测试 (TDD 红→绿)：</strong><code>test/shared/sessions.test.ts</code> 新增 <code>scanSessionDir</code> 的 5+ case：空 dir / 1 个完整 session / 多 session 排序 / 坏 JSONL 容错 / name 来自 <code>session_info</code> entry。tmp dir 用 <code>node:fs/promises</code> + <code>os.tmpdir()</code>，每个 case 自清理。</li>
+    <li><strong>PiRpcClient 集成测试 (fake RPC + 真实 tmp session dir)：</strong>写 4+ case：① 冷启 <code>listSessions</code> 直接从磁盘读出来 N 条；② 暖启（<code>diskLoaded=true</code>）不再扫盘；③ <code>openSession(id)</code> 发 <code>switch_session</code> RPC 而不是 <code>new_session</code>；④ <code>getHistory(id)</code> 第一次从 JSONL 还原，第二次命中内存；⑤ <code>deleteSession(id)</code> 调用 <code>trash</code> 删文件，metadata 同步清；⑥ JSONL 文件不存在时 <code>getHistory</code> 返回空数组不抛。</li>
+    <li><strong>回归锁定：</strong>req-5 的 4 个回归测试 (N → N+1 / Pi 真 id / 幂等 list) 必须全绿；不能为持久化重新引入 ghost。</li>
+    <li><strong>smoke test：</strong>build + electron 启动 + 创建 3 个 session + 退出 + 重启 + 验证 list 仍为 3 + 点击 resume 看到原 history + delete 1 个 + 重启 + 验证 list 为 2。</li>
+  </ul>
 </section>
 
 </body>

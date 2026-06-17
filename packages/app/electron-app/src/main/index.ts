@@ -8,12 +8,14 @@
  */
 
 import { app, BrowserWindow, ipcMain } from "electron";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PiRpcClient } from "./pi-client";
 import { SessionStore } from "./session-store";
 import { broadcastChatUpdate, handleIpc } from "./ipc";
 import { createMainWindow } from "./window";
+import { defaultSessionDir } from "../shared/sessions";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 
@@ -23,7 +25,10 @@ async function bootstrap(): Promise<void> {
 	await app.whenReady();
 
 	const cwd = process.env.BOOST_ME_CWD ?? process.cwd();
-	const pi = new PiRpcClient({ cwd });
+	// Pi's per-cwd session dir. Resolved here (not inside PiRpcClient)
+	// so the test suite can pass a tmp dir without touching the OS env.
+	const sessionDir = defaultSessionDir(homedir(), cwd);
+	const pi = new PiRpcClient({ cwd, sessionDir });
 	const store = new SessionStore(pi, { cwd, fallbackName: "New chat" });
 
 	mainWindow = createMainWindow({

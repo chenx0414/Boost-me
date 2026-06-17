@@ -25,13 +25,35 @@
  * has to load the ESM SDK.
  */
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
+import { unlink } from "node:fs/promises";
+import { promisify } from "node:util";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ChatMessage, ChatUpdateEvent, PiStatus, SessionId, SessionInfo } from "../shared/api";
 import { newId, assistantIdFor } from "../shared/messages";
-import { toSessionInfo, type InternalSession } from "../shared/sessions";
+import { scanSessionDir, toSessionInfo, parseSessionHistory, type InternalSession } from "../shared/sessions";
+
+const execFileAsync = promisify(execFile);
+
+/** Best-effort "move to trash" for one file. Never throws. */
+async function defaultTrash(filePath: string): Promise<void> {
+	try {
+		await execFileAsync("trash", [filePath]);
+		return;
+	} catch {
+		// `trash` CLI is unavailable on Windows / minimal Linux; fall back.
+	}
+	try {
+		await unlink(filePath);
+	} catch {
+		// Best-effort: deleting is a courtesy — the metadata entry is
+		// already removed from the in-memory map, so a leftover file
+		// just means a future listSessions will skip it (header check
+		// still works) or the user can rm it manually.
+	}
+}
 
 export interface PiClientOptions {
 	cwd: string;
@@ -41,6 +63,23 @@ export interface PiClientOptions {
 	 * monorepo layout when omitted.
 	 */
 	cliPath?: string;
+	/**
+	 * Absolute path to the directory where Pi stores per-cwd session
+	 * JSONL files (typically `~/.pi/agent/sessions/--<encoded-cwd>--/`).
+	 * When set, the client scans this directory on the first
+	 * `listSessions` call to hydrate the in-memory metadata map from
+	 * previously-persisted sessions. Without it, the client behaves as
+	 * before (single-session per boot, in-memory only).
+	 */
+	sessionDir?: string;
+	/**
+	 * Helper that moves a file to the OS trash (or deletes it on
+	 * platforms where `trash` is unavailable). Defaults to a best-
+	 * effort implementation: `child_process.execFile("trash", ...)`
+	 * with an `fs.unlink` fallback. Tests can inject a mock to assert
+	 * the call without spawning a subprocess.
+	 */
+	trash?: (filePath: string) => Promise<void>;
 }
 
 export type ChatObserver = (event: ChatUpdateEvent) => void;
@@ -131,17 +170,40 @@ export class PiRpcClient implements PiClient {
 
 	private readonly cwd: string;
 	private readonly cliPath: string;
+	private readonly sessionDir: string | undefined;
+	private readonly trash: (filePath: string) => Promise<void>;
 	private readonly metadata: Map<SessionId, InternalSession> = new Map();
 	private readonly history: Map<SessionId, ChatMessage[]> = new Map();
+	/**
+	 * True once the session dir has been scanned and its entries merged
+	 * into `metadata`. Cold-start only: subsequent `listSessions` calls
+	 * are pure-memory and won't re-read disk.
+	 */
+	private diskLoaded: boolean = false;
+	/**
+	 * Set of session ids the user has deleted in this process. Used by
+	 * `loadFromDiskIfNeeded` to skip re-hydrating a session whose file
+	 * still exists on disk because `trash` failed (the trash helper is
+	 * best-effort and never throws — without the tombstone, a failed
+	 * delete would resurrect as a ghost on the next restart).
+	 */
+	private readonly deletedIds: Set<SessionId> = new Set();
 
 	constructor(options: PiClientOptions) {
 		this.cwd = options.cwd;
 		this.cliPath = options.cliPath ?? findDefaultCliPath();
+		this.sessionDir = options.sessionDir;
+		this.trash = options.trash ?? defaultTrash;
 	}
 
 	// ---------- PiClient surface ----------
 
 	async listSessions(): Promise<SessionInfo[]> {
+		// On the first call of this process, hydrate metadata from the
+		// on-disk session dir so sessions from previous app runs are
+		// visible in the sidebar. Skipped when no sessionDir is
+		// configured (e.g. legacy callers / tests).
+		this.loadFromDiskIfNeeded();
 		// The RPC `get_state` reports the current session only. We merge it
 		// with the in-memory sessions this process knows about (sessions
 		// created in-memory that haven't been persisted yet).
@@ -149,7 +211,11 @@ export class PiRpcClient implements PiClient {
 		const result: SessionInfo[] = [];
 		const seen = new Set<string>();
 		if (state && typeof state.sessionFile === "string") {
-			const id = state.sessionId ?? state.sessionFile.split("/").pop()?.replace(/\.jsonl$/, "") ?? state.sessionFile;
+			const id = state.sessionId ?? state.sessionFile.split("/").pop()?.replace(/\.jsonl$/, "") ?? newId();
+			// Skip ids the user has deleted in this process — see the
+			// `deletedIds` field. Without this, a stale get_state reply
+			// for the deleted session would re-introduce it here.
+			if (!this.deletedIds.has(id)) {
 			// Promote Pi's real sessionId into our metadata if we don't
 			// know it yet. If we *do* already have an entry keyed by the
 			// current activeId (typically a short 8-hex placeholder from
@@ -197,6 +263,7 @@ export class PiRpcClient implements PiClient {
 				messageCount: (this.history.get(id) ?? []).length,
 				firstMessage: this.history.get(id)?.[0]?.content ?? "",
 			});
+			}
 		}
 		for (const [id, internal] of this.metadata) {
 			if (seen.has(id)) continue;
@@ -251,9 +318,22 @@ export class PiRpcClient implements PiClient {
 			// session — otherwise a delayed text_delta or message_end for
 			// the previous session could land in this one.
 			this.currentAssistantMessageId = null;
-			void this.rpc("new_session", {}).catch(() => {
-				// RPC failure is non-fatal here; see createSession.
-			});
+			// Resume via switch_session so Pi loads the on-disk history
+			// (file, leaf, context) for this session. Falls back to
+			// new_session when the session has no on-disk file yet (e.g.
+			// a session minted during this process that has not been
+			// flushed to disk — that path still has to work).
+			if (internal.sessionFile) {
+				void this.rpc("switch_session", { sessionPath: internal.sessionFile }).catch(() => {
+					// RPC failure is non-fatal; the UI will show whatever
+					// history is in our cache and Pi will recover on the
+					// next prompt.
+				});
+			} else {
+				void this.rpc("new_session", {}).catch(() => {
+					// RPC failure is non-fatal here; see createSession.
+				});
+			}
 			const cached = this.history.get(id) ?? [];
 			return toSessionInfo(internal, cached.length, cached[0]?.content ?? "");
 		};
@@ -263,14 +343,25 @@ export class PiRpcClient implements PiClient {
 	}
 
 	async deleteSession(id: SessionId): Promise<void> {
+		const internal = this.metadata.get(id);
 		if (this.activeId === id) {
 			this.activeId = null;
 			// Drop any in-flight id tied to the deleted session so it
 			// can't bleed into the fallback session below.
 			this.currentAssistantMessageId = null;
 		}
+		// Record the tombstone BEFORE removing from metadata so a
+		// concurrent listSessions (mid-delete) cannot re-hydrate the
+		// file via loadFromDiskIfNeeded.
+		this.deletedIds.add(id);
 		this.metadata.delete(id);
 		this.history.delete(id);
+		// Best-effort physical delete: trashing the file keeps the
+		// session gone across restarts. Done after the in-memory cleanup
+		// so a trash failure can't leave the UI in a weird half-state.
+		if (internal?.sessionFile) {
+			void this.trash(internal.sessionFile);
+		}
 		// If the deleted session was the active one, start a new empty session
 		// so the renderer always has an active id to talk to.
 		if (this.activeId === null) {
@@ -303,6 +394,26 @@ export class PiRpcClient implements PiClient {
 	}
 
 	async getHistory(id: SessionId): Promise<ChatMessage[]> {
+		// Cold-start: hydrate from the JSONL if we haven't yet for this
+		// id. Subsequent listSessions calls also go through
+		// loadFromDiskIfNeeded, but that only fills `metadata` — history
+		// is per-id and lazy.
+		if (!this.history.has(id)) {
+			const internal = this.metadata.get(id);
+			const filePath = internal?.sessionFile;
+			if (filePath) {
+				const entries = parseSessionHistory(filePath);
+				const messages: ChatMessage[] = entries.map((e) => ({
+					id: e.id,
+					role: e.role,
+					content: e.content,
+					createdAt: e.timestamp,
+				}));
+				this.history.set(id, messages);
+			} else {
+				this.history.set(id, []);
+			}
+		}
 		return [...(this.history.get(id) ?? [])];
 	}
 
@@ -505,6 +616,51 @@ export class PiRpcClient implements PiClient {
 			this.history.set(id, next);
 		} else {
 			this.history.set(id, [...existing, message]);
+		}
+	}
+
+	/**
+	 * On the first listSessions of this process, scan the Pi session
+	 * dir and merge every entry into `metadata`. Idempotent: a no-op on
+	 * subsequent calls (and on sessions created in-memory after load).
+	 *
+	 * Pre-populates the `history` map per id (from each file's message
+	 * entries) so the first listSessions call returns a complete
+	 * SessionInfo — `messageCount` and `firstMessage` are derived from
+	 * the in-memory history, and an empty history would surface the
+	 * session as a 0-message ghost.
+	 */
+	private loadFromDiskIfNeeded(): void {
+		if (this.diskLoaded) return;
+		this.diskLoaded = true;
+		if (!this.sessionDir) return;
+		const infos = scanSessionDir(this.sessionDir);
+		const now = Date.now();
+		for (const info of infos) {
+			if (this.metadata.has(info.id)) continue;
+			// Skip ids the user already deleted this process — see the
+			// comment on `deletedIds`. Without this, a failed trash
+			// would resurrect the session on the next listSessions.
+			if (this.deletedIds.has(info.id)) continue;
+			const internal: InternalSession = {
+				id: info.id,
+				name: info.name,
+				cwd: info.cwd || this.cwd,
+				createdAt: info.createdAt,
+				modifiedAt: info.modifiedAt || now,
+				sessionFile: info.sessionFile,
+			};
+			this.metadata.set(info.id, internal);
+			if (info.sessionFile) {
+				const entries = parseSessionHistory(info.sessionFile);
+				const messages: ChatMessage[] = entries.map((e) => ({
+					id: e.id,
+					role: e.role,
+					content: e.content,
+					createdAt: e.timestamp,
+				}));
+				this.history.set(info.id, messages);
+			}
 		}
 	}
 

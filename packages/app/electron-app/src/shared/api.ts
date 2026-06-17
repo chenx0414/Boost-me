@@ -37,6 +37,13 @@ export interface SessionInfo {
 	modifiedAt: number;
 	messageCount: number;
 	firstMessage: string;
+	/**
+	 * Absolute path to the on-disk JSONL session file. Only present for
+	 * sessions loaded from disk (via scanSessionDir); sessions minted
+	 * during the current process boot may not have it until the first
+	 * listSessions reconcile. The renderer should not depend on it.
+	 */
+	sessionFile?: string;
 }
 
 /** Snapshot of provider / model state for the Settings view. */

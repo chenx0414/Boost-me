@@ -5,12 +5,10 @@
 ```
 cd /Users/xzc/Downloads/pi-main/.worktrees/wt-app-shell/packages/app/electron-app
 
-# 1. 改源码
-# 2. 重新 build
+# 改源码，重新 build
 npm run build
 
-# 3. 重启窗口
-pkill -9 -f "out/main/index.js" 2>/dev/null  # 或 Cmd+Q 关掉
+# 重启窗口，Cmd+Q 关掉
 node_modules/.bin/electron .
 ```
 ⬇️
@@ -20,6 +18,17 @@ node_modules/.bin/electron .
 ⬇️
 2026-06-16: 优化改进当前APP界面样式
 ⬇️
-2026-06-17: req-4 视觉风格升级交付（Editorial Lab：Fraunces + Geist + JetBrains Mono + 编辑橙红 + 等宽编号），97 测试 0 改动全绿，coverage 89.25%。详见 `docs/handoff/2026-06-17-app-shell-handoff.md` 与 `docs/implementation-notes.html` § Part II § 4
+2026-06-16: 修复APP bug：在会话管理页面点击“NEW”会添加两个会话
 ⬇️
-2026-06-18: 修复APP bug：在会话管理页面点击“NEW”会添加两个会话
+2026-06-17: 优化改进APP的会话管理页面，目前每次重新打开APP时，会话管理都会重置清空，我想要会话管理能够始终管理所有历史会话，包括删除、resume等功能，每次重新打开APP时，会话管理状态都是持续的
+⬇️
+2026-06-17: 照搬USER.md,SOUL.md功能
+⬇️
+2026-06-17: APP中加入新TAB页面来修改USER.md,SOUL.md
+⬇️
+2026-06-18: req-6 会话持久化交付（重启 app 不再清空 session 列表；冷启扫描 ~/.pi/agent/sessions 还原 metadata + history，openSession 改用 switch_session 恢复，deleteSession 调 trash 删文件并记录 tombstone 防止误复活），123 测试全绿，coverage 89.17%。详见 `docs/handoff/2026-06-18-app-shell-handoff.md`（req-6）与 `docs/implementation-notes.html` § Part II § 6。
+
+
+
+
+打包为macOS和Windows APP

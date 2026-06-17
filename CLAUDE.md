@@ -111,6 +111,18 @@ branch, never on `main`.
 - **opChain serialization**: `PiRpcClient.openSession` chains all opens through a
   single `opChain` promise to prevent concurrent calls from clobbering each
   other's `activeId`.
+- **Session persistence**: `PiRpcClient` accepts a `sessionDir` option
+  (computed in `index.ts` as `defaultSessionDir(homedir, cwd)` =
+  `~/.pi/agent/sessions/--<encoded-cwd>--/`). The first
+  `listSessions` of each process calls `loadFromDiskIfNeeded` to
+  hydrate `metadata` + `history` from every `*.jsonl` so the sidebar
+  shows all previously-persisted sessions. `openSession(id)` uses
+  `switch_session` (Pi RPC) when `internal.sessionFile` is set, and
+  `deleteSession(id)` calls `trash` (default: `trash` CLI with
+  `unlink` fallback) and records a `deletedIds` tombstone so a failed
+  trash does not resurrect the session on the next list. Never
+  duplicate Pi's path-encoding logic; use `defaultSessionDir` /
+  `encodeProjectDir` from `shared/sessions.ts`.
 - **Chat reducer**: pure `chatReducer` in `src/shared/message-reducer.ts` is the
   single source of truth for the renderer's chat state.
 - **Renderer view machine**: `App.tsx` owns a `view` state (`"chat" |
