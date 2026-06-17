@@ -107,6 +107,11 @@ export const IPC = {
 	UserSoulRead: "user-soul:read",
 	UserSoulWrite: "user-soul:write",
 	UserSoulReload: "user-soul:reload",
+	LlmConfigList: "llm-config:list",
+	LlmConfigPing: "llm-config:ping",
+	LlmConfigUpsertProvider: "llm-config:upsert-provider",
+	LlmConfigDeleteProvider: "llm-config:delete-provider",
+	LlmConfigActivateModel: "llm-config:activate-model",
 } as const;
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC];
@@ -119,4 +124,59 @@ export interface ChatUpdateEvent {
 	finalContent?: string;
 	toolCall?: ToolCall;
 	isStreaming: boolean;
+}
+
+// ============================================================================
+// req-9: LLM config panel types
+// ============================================================================
+
+/** A single model entry as exposed to the renderer (denormalized for UI). */
+export interface PiModel {
+	provider: string;
+	id: string;
+	name?: string;
+	reasoning: boolean;
+	input: ("text" | "image")[];
+	contextWindow: number;
+	maxTokens: number;
+	cost: { input: number; output: number; cacheRead: number; cacheWrite: number };
+	api: string;
+	hasCredential: boolean;
+	isUsingOAuth: boolean;
+	isCustom: boolean;
+	isHidden: boolean;
+}
+
+export type PingKind = "auth" | "not_found" | "rate_limit" | "network" | "timeout" | "missing_auth";
+
+export type PingResultPayload =
+	| { ok: true; latencyMs: number }
+	| { ok: false; kind: PingKind; message: string; latencyMs: number };
+
+/** Input for upserting a provider. `apiKey` optional (preserved if omitted). */
+export interface ProviderUpsertInput {
+	name: string;
+	kind: "builtin" | "custom";
+	apiKey?: string;
+	baseUrl?: string;
+	api?: string;
+	headers?: Record<string, string>;
+	models?: Array<{
+		id: string;
+		name?: string;
+		reasoning?: boolean;
+		input?: ("text" | "image")[];
+		contextWindow?: number;
+		maxTokens?: number;
+		cost?: { input: number; output: number; cacheRead: number; cacheWrite: number };
+	}>;
+}
+
+/** Snapshot returned by `IPC.LlmConfigList`. */
+export interface LlmConfigSnapshot {
+	models: PiModel[];
+	activeProvider: string | null;
+	activeModelId: string | null;
+	modelsJsonPath: string;
+	authJsonPath: string;
 }
