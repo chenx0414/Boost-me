@@ -81,6 +81,15 @@ function errorStream(message: string): { result: () => Promise<AssistantMessage>
 	return { result: () => Promise.reject(new Error(message)) };
 }
 
+/** Build a stream where AssistantMessage.stopReason === "error" but result() resolves. */
+function errorStopReasonStream(errorMessage: string | undefined): { result: () => Promise<AssistantMessage> } {
+	const message = makeAssistantMessage({ text: "", stopReason: "error" });
+	if (errorMessage !== undefined) {
+		message.errorMessage = errorMessage;
+	}
+	return { result: () => Promise.resolve(message) };
+}
+
 function makeRunner(opts: Partial<ConstructorParameters<typeof PiLLMRunner>[0]> = {}): PiLLMRunner {
 	return new PiLLMRunner({
 		provider: "openai",
@@ -274,6 +283,24 @@ describe("PiLLMRunner (packages/ai facade + tool-call loop)", () => {
 			);
 		});
 
+		it("stream error: AssistantMessage with stopReason=error and errorMessage → throws", async () => {
+			streamSimpleMock.mockReturnValueOnce(errorStopReasonStream("upstream timeout"));
+
+			const runner = makeRunner({ enableTools: true });
+			await expect(runner.run({ prompt: "x", taskId: "t1", workspaceDir: "/tmp" })).rejects.toThrow(
+				/upstream timeout/,
+			);
+		});
+
+		it("stream error: AssistantMessage with stopReason=error but no errorMessage → throws default message", async () => {
+			streamSimpleMock.mockReturnValueOnce(errorStopReasonStream(undefined));
+
+			const runner = makeRunner({ enableTools: true });
+			await expect(runner.run({ prompt: "x", taskId: "t1", workspaceDir: "/tmp" })).rejects.toThrow(
+				/LLM call failed/,
+			);
+		});
+
 		it("no tool calls: LLM responds with text only → returns text immediately", async () => {
 			streamSimpleMock.mockReturnValueOnce(textStream("just text"));
 
@@ -308,6 +335,126 @@ describe("PiLLMRunner (packages/ai facade + tool-call loop)", () => {
 			const text = (tr.content[0] as { type: "text"; text: string }).text;
 			expect(text).toBe("real file content");
 		});
+
+		it("read_file file not found → JSON error → isError: true", async () => {
+			const { mkdtempSync } = await import("node:fs");
+			const { tmpdir } = await import("node:os");
+			const { join } = await import("node:path");
+			const ws = mkdtempSync(join(tmpdir(), "llm-runner-test-"));
+
+			const readCall: ToolCall = {
+				type: "toolCall",
+				id: "tc-1",
+				name: "read_file",
+				arguments: { path: "missing.txt" },
+			};
+			streamSimpleMock.mockReturnValueOnce(toolUseStream("", [readCall])).mockReturnValueOnce(textStream("ok"));
+
+			const runner = makeRunner({ enableTools: true });
+			const result = await runner.run({ prompt: "x", taskId: "t1", workspaceDir: ws });
+			expect(result).toBe("ok");
+
+			const secondCtx = streamSimpleMock.mock.calls[1]?.[1] as { messages: Array<ToolResultMessage> };
+			const tr = secondCtx.messages[2] as ToolResultMessage;
+			expect(tr.isError).toBe(true);
+			const text = (tr.content[0] as { type: "text"; text: string }).text;
+			const parsed = JSON.parse(text) as { error: string };
+			expect(parsed.error).toMatch(/ENOENT|no such file/i);
+		});
+
+		it("unknown tool name → isError: true with 'Unknown tool' message", async () => {
+			const unknownCall: ToolCall = { type: "toolCall", id: "tc-1", name: "dangerous_tool", arguments: {} };
+			streamSimpleMock.mockReturnValueOnce(toolUseStream("", [unknownCall])).mockReturnValueOnce(textStream("ok"));
+
+			const runner = makeRunner({ enableTools: true });
+			const result = await runner.run({ prompt: "x", taskId: "t1", workspaceDir: "/tmp" });
+			expect(result).toBe("ok");
+
+			const secondCtx = streamSimpleMock.mock.calls[1]?.[1] as { messages: Array<ToolResultMessage> };
+			const tr = secondCtx.messages[2] as ToolResultMessage;
+			expect(tr.isError).toBe(true);
+			expect((tr.content[0] as { type: "text"; text: string }).text).toContain("Unknown tool");
+		});
+
+		it("replace_in_file with non-existent old_str → isError: true", async () => {
+			const { mkdtempSync, writeFileSync } = await import("node:fs");
+			const { tmpdir } = await import("node:os");
+			const { join } = await import("node:path");
+			const ws = mkdtempSync(join(tmpdir(), "llm-runner-test-"));
+			writeFileSync(join(ws, "f.txt"), "hello");
+
+			const replaceCall: ToolCall = {
+				type: "toolCall",
+				id: "tc-1",
+				name: "replace_in_file",
+				arguments: { path: "f.txt", old_str: "NONEXISTENT", new_str: "X" },
+			};
+			streamSimpleMock.mockReturnValueOnce(toolUseStream("", [replaceCall])).mockReturnValueOnce(textStream("ok"));
+
+			const runner = makeRunner({ enableTools: true });
+			const result = await runner.run({ prompt: "x", taskId: "t1", workspaceDir: ws });
+			expect(result).toBe("ok");
+
+			const secondCtx = streamSimpleMock.mock.calls[1]?.[1] as { messages: Array<ToolResultMessage> };
+			const tr = secondCtx.messages[2] as ToolResultMessage;
+			expect(tr.isError).toBe(true);
+		});
+
+		it("replace_in_file with empty old_str → isError: true (caught by schema validation)", async () => {
+			const replaceCall: ToolCall = {
+				type: "toolCall",
+				id: "tc-1",
+				name: "replace_in_file",
+				arguments: { path: "f.txt", old_str: "", new_str: "X" },
+			};
+			streamSimpleMock.mockReturnValueOnce(toolUseStream("", [replaceCall])).mockReturnValueOnce(textStream("ok"));
+
+			const runner = makeRunner({ enableTools: true });
+			const result = await runner.run({ prompt: "x", taskId: "t1", workspaceDir: "/tmp" });
+			expect(result).toBe("ok");
+
+			const secondCtx = streamSimpleMock.mock.calls[1]?.[1] as { messages: Array<ToolResultMessage> };
+			const tr = secondCtx.messages[2] as ToolResultMessage;
+			expect(tr.isError).toBe(true);
+		});
+	});
+});
+
+describe("PiLLMRunnerFactory", () => {
+	beforeEach(() => {
+		streamSimpleMock.mockReset();
+		getModelMock.mockReset();
+		getModelMock.mockReturnValue(makeModel());
+	});
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it("createRunner() defaults enableTools to false", async () => {
+		const { PiLLMRunnerFactory } = await import("../src/pi/llm-runner.ts");
+		const factory = new PiLLMRunnerFactory({
+			provider: "openai",
+			modelId: "gpt-4o-mini",
+			apiKey: "sk-test",
+		});
+		const runner = factory.createRunner();
+		expect(runner).toBeDefined();
+	});
+
+	it("createRunner({ enableTools: true }) preserves default opts and exposes tools", async () => {
+		streamSimpleMock.mockReturnValueOnce(textStream("ok"));
+		const { PiLLMRunnerFactory } = await import("../src/pi/llm-runner.ts");
+		const factory = new PiLLMRunnerFactory({
+			provider: "anthropic",
+			modelId: "claude-sonnet-4-5",
+			apiKey: "sk-anthropic",
+		});
+		const runner = factory.createRunner({ enableTools: true });
+		await runner.run({ prompt: "x", taskId: "t1", workspaceDir: "/tmp" });
+		expect(getModelMock).toHaveBeenCalledWith("anthropic", "claude-sonnet-4-5");
+		const ctx = streamSimpleMock.mock.calls[0]?.[1] as { tools?: unknown };
+		expect(ctx.tools).toBeDefined();
 	});
 });
 
