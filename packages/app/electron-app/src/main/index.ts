@@ -19,6 +19,7 @@ import { defaultSessionDir } from "../shared/sessions";
 import { resolveAgentDir } from "../shared/user-soul";
 import { UserSoulService } from "./user-soul-service";
 import { LlmConfigService } from "./llm-config-service";
+import { AgentService } from "./agent-service";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 
@@ -74,6 +75,14 @@ async function bootstrap(): Promise<void> {
 		piClient: pi,
 	});
 
+	// req-10: AGENT page — owns the launch pipeline for preset agents.
+	// The first AGENT is the 德州扑克选手 (agentpoker). The service
+	// spawns the agentpoker Vite dev server as a child process when
+	// the user opens the card; the returned URL is embedded in the
+	// renderer. `stopAll` is wired into `before-quit` below so the
+	// child dies with the app.
+	const agentService = new AgentService();
+
 	mainWindow = createMainWindow({
 		preloadPath: join(__dirname, "../preload/index.js"),
 		rendererDistPath: join(__dirname, "../renderer"),
@@ -87,6 +96,8 @@ async function bootstrap(): Promise<void> {
 		},
 		userSoul,
 		llmConfig,
+		agent: agentService,
+		homedir: homedir(),
 	});
 
 	pi.onUpdate((event) => {
@@ -117,6 +128,10 @@ async function bootstrap(): Promise<void> {
 		isQuitting = true;
 		void (async () => {
 			try {
+				// req-10: stop spawned AGENT child processes (agentpoker
+				// dev server) before the app exits so we don't orphan
+				// npm/vite processes.
+				agentService.stopAll();
 				await pi.dispose();
 			} finally {
 				app.exit(0);

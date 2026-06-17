@@ -12,25 +12,33 @@ npm run build
 node_modules/.bin/electron .
 ```
 ⬇️
-2026-06-16: 当前APP的聊天窗口可以正常和AGENT聊天，但不是正常多轮对话形式呈现，AGENT的回复始终在一个聊天气泡内，每次回复会覆盖之前的聊天，而不是一轮一轮聊天下来，如图所示 ，解决这个问题
+2026-06-16🐛: 当前APP的聊天窗口可以正常和AGENT聊天，但不是正常多轮对话形式呈现，AGENT的回复始终在一个聊天气泡内，每次回复会覆盖之前的聊天，而不是一轮一轮聊天下来，如图所示 ，解决这个问题
 ⬇️
-2026-06-16: 将 Boost-me APP 的排版和样式完全参考照搬 Hermes desktop 的排版和样式，然后将界面中不必要英文都翻译为中文
+2026-06-16🔨: 将 Boost-me APP 的排版和样式完全参考照搬 Hermes desktop 的排版和样式，然后将界面中不必要英文都翻译为中文
 ⬇️
-2026-06-16: 优化改进当前APP界面样式
+2026-06-16🔨: 优化改进当前APP界面样式
 ⬇️
-2026-06-16: 修复APP bug：在会话管理页面点击“NEW”会添加两个会话
+2026-06-16🐛: 修复APP bug：在会话管理页面点击“NEW”会添加两个会话
 ⬇️
-2026-06-17: 优化改进APP的会话管理页面，目前每次重新打开APP时，会话管理都会重置清空，我想要会话管理能够始终管理所有历史会话，包括删除、resume等功能，每次重新打开APP时，会话管理状态都是持续的
+2026-06-17🐛: 优化改进APP的会话管理页面，目前每次重新打开APP时，会话管理都会重置清空，我想要会话管理能够始终管理所有历史会话，包括删除、resume等功能，每次重新打开APP时，会话管理状态都是持续的
 ⬇️
-2026-06-17: 探索 @/Users/xzc/Downloads/boost-me/ 项目中关于自动加载 USER.md 与 SOUL.md 到系统提示词的相关代码实现，然后在当前app-shell分支中，将该功能照搬到本项目
+2026-06-17🔨: 探索 @/Users/xzc/Downloads/boost-me/ 项目中关于自动加载 USER.md 与 SOUL.md 到系统提示词的相关代码实现，然后在当前app-shell分支中，将该功能照搬到本项目
 ⬇️
-2026-06-17: 在APP中加入新TAB页面，来修改USER.md,SOUL.md，并实现热重载功能
+2026-06-17🔨: 在APP中加入新TAB页面，来修改USER.md,SOUL.md，并实现热重载功能
 ⬇️
 2026-06-17: req-8 编辑器 + 热重载交付（侧边栏加"用户"tab 读 / 写 `~/.pi/agent/{USER,SOUL}.md`，"保存并热重载"按钮重启 Pi 子进程让下一轮提示词生效；新增 UserSoulService / UserSoulView / 三条 IPC，shared/user-soul.ts 扩 read+write，185 测试全绿，coverage 90.12% / 82.06%）。详见 `docs/handoff/2026-06-18-app-shell-handoff-req8.md` 与 `docs/implementation-notes.html` § Part II § 8。
 ⬇️
-2026-06-17: req-9 LLM 配置面板交付（"设置"页加"模型"子 tab：列出 Pi 当前可见的 provider/model，可逐 provider 真请求 ping、可 activate、可添加/删除自定义 provider 走 auth.json + models.json 写路径，保存后通过新增的 PiRpcClient.reloadModelsJson() 重启 Pi 子进程让新值立即生效；OAuth 提示"去终端跑 pi /login"；新建 4 个 shared/llm-config 模块 + LlmConfigService + 5 条 IPC + 3 个 React 组件，PiRpcClient +4 公共方法（listAvailableModels / setActiveModel / getActiveModelInfo / reloadModelsJson）+ 修复 getStatus() provider=null bug，265 测试全绿，coverage 90.41% / 81.36%）。详见 `docs/superpowers/specs/2026-06-17-req-9-llm-config-design.md` 与 `docs/implementation-notes.html` § Part II § 9。
+2026-06-17🔨: req-9 LLM 配置面板交付（"设置"页加"模型"子 tab：列出 Pi 当前可见的 provider/model，可逐 provider 真请求 ping、可 activate、可添加/删除自定义 provider 走 auth.json + models.json 写路径，保存后通过新增的 PiRpcClient.reloadModelsJson() 重启 Pi 子进程让新值立即生效；OAuth 提示"去终端跑 pi /login"；新建 4 个 shared/llm-config 模块 + LlmConfigService + 5 条 IPC + 3 个 React 组件，PiRpcClient +4 公共方法（listAvailableModels / setActiveModel / getActiveModelInfo / reloadModelsJson）+ 修复 getStatus() provider=null bug，265 测试全绿，coverage 90.41% / 81.36%）。详见 `docs/superpowers/specs/2026-06-17-req-9-llm-config-design.md` 与 `docs/implementation-notes.html` § Part II § 9。
 ⬇️
-2026-06-17: req-9 backlog #1（真 API key 透传给 ping）关闭：`LlmConfigService.ping` 改成在 main 进程自取 key（auth.json api_key → models.json apiKey fallback → missing_auth），新增 shared/llm-config/key-resolver.ts + 5 测试，OAuth entry 显式不走（OAuth hint UI 兜底）；renderer / preload / IPC 全部砍 apiKey 字段，"<from-status>" sentinel 整条路径清掉；273 测试全绿（+8），coverage 90.47% / 81.94%。详见 `docs/implementation-notes.html` § 9.8。
+2026-06-17🐛: req-9 backlog #1（真 API key 透传给 ping）关闭：`LlmConfigService.ping` 改成在 main 进程自取 key（auth.json api_key → models.json apiKey fallback → missing_auth），新增 shared/llm-config/key-resolver.ts + 5 测试，OAuth entry 显式不走（OAuth hint UI 兜底）；renderer / preload / IPC 全部砍 apiKey 字段，"<from-status>" sentinel 整条路径清掉；273 测试全绿（+8），coverage 90.47% / 81.94%。详见 `docs/implementation-notes.html` § 9.8。
+⬇️
+2026-06-17🐛: 现在APP的模型配置页面点击ping总返回“失败: missing_auth 未配置 API key”，尽管/Users/xzc/.pi/agent/auth.json 已经存在API key
+⬇️
+2026-06-17🔨: APP的用户页面大更改为AGENT页面：USER.md和SOUL.md改为预设好的独立AGENT，点进去AGENT页面可查看目前所有已预设的AGENT，然后点击某个AGENT就跳转到对应的界面，现在只设立一个AGENT，为德州扑克选手，点击该AGENT后跳转到德州扑克页面；德州扑克页面完全复用 agentpoker 项目
+⬇️
+2026-06-17🐛: 
 
 
-打包为macOS和Windows APP
+打包为macOS（INTEL芯片、ARM芯片）和Windows APP
+⬇️
+2026-06-17🔨: req-10 AGENT 页面交付（把原「用户」页改造为「AGENT」页：sidebar 第 4 个 tab 现在叫 `AGENT` 配 Bot icon；点击 AGENT 卡片（目前只有 1 个：德州扑克选手）进入详情页，详情页 = 该 AGENT 专属的 USER.md / SOUL.md 编辑器（写 `~/.boost-me/agents/<id>/{USER,SOUL}.md`，旧全局 `~/.pi/agent/USER.md` 仍由 Pi 服务消费）+ agentpoker 启动按钮（main 进程 spawn `npm run dev` 在 agentpoker 项目根目录、HTTP 探活 + inFlight guard 防双开、stopAll on before-quit 收尾）+ 内嵌 iframe（sandbox="allow-scripts allow-same-origin allow-forms allow-popups"）+ "在系统浏览器中打开" 跳出；新增 shared/agent/{registry, agent-files, index} + main/agent-service（带 inFlight Map 并发去重 + 双区分 waitForReady）+ renderer/components/AgentView（列表 + 详情组合，editor + launcher 两栏）+ 6 条 IPC（AgentList/Launch/Status/StopAll/FilesRead/FilesWrite）+ 4 个 fake API 命名空间 + 19 个新测试（+agent-files 7、+agent-service 5、+ipc-agent 7、+agent-view 7，net 27 增 = +34 -8 删除 user-soul-view 1 个），coverage 90.24% / 80.22%；code-reviewer 抓 1 HIGH（launchAgent 并发竞态）已修；详见 `docs/handoff/2026-06-17-app-shell-handoff-req10.md` 与 `docs/implementation-notes.html` § Part II § 10）。

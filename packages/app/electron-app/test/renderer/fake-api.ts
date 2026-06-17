@@ -1,11 +1,16 @@
 import type { BoostApi } from "../../src/preload/index";
 import type {
+	AgentFilesReadResult,
+	AgentFilesWriteResult,
+	AgentLaunchStatus,
+	AgentListPayload,
 	ApiResult,
 	ChatMessage,
 	ChatUpdateEvent,
 	LlmConfigSnapshot,
 	PingResultPayload,
 	PiStatus,
+	PresetAgentInfo,
 	ProviderUpsertInput,
 	SessionId,
 	SessionInfo,
@@ -21,6 +26,16 @@ export interface FakeLlmConfig {
 	activateModel?: (provider: string, modelId: string) => Promise<ApiResult<{ activeProvider: string; activeModelId: string }>>;
 }
 
+/** Partial overrides for the `agent` namespace (req-10). */
+export interface FakeAgent {
+	list?: () => Promise<ApiResult<AgentListPayload>>;
+	launch?: (agentId: string) => Promise<ApiResult<{ status: AgentLaunchStatus }>>;
+	status?: (agentId: string) => Promise<ApiResult<{ status: AgentLaunchStatus }>>;
+	stopAll?: () => Promise<ApiResult<true>>;
+	readFiles?: (agentId: string) => Promise<ApiResult<AgentFilesReadResult>>;
+	writeFiles?: (agentId: string, payload: { userContextContent?: string; agentSoulContent?: string }) => Promise<ApiResult<AgentFilesWriteResult>>;
+}
+
 export interface FakeApiOptions {
 	sessions?: SessionInfo[];
 	history?: ChatMessage[];
@@ -31,6 +46,7 @@ export interface FakeApiOptions {
 		reloadResult?: ApiResult<{ hasUserContext: boolean; hasAgentSoul: boolean }>;
 	};
 	llmConfig?: FakeLlmConfig;
+	agent?: FakeAgent;
 }
 
 export type FakeApi = BoostApi & {
@@ -44,6 +60,10 @@ export type FakeApi = BoostApi & {
 		llmConfigUpsert: ProviderUpsertInput[];
 		llmConfigDelete: string[];
 		llmConfigActivate: Array<{ provider: string; modelId: string }>;
+		agentLaunch: string[];
+		agentStopAll: number;
+		agentReadFiles: string[];
+		agentWriteFiles: Array<{ agentId: string; payload: { userContextContent?: string; agentSoulContent?: string } }>;
 	};
 	_emit(event: ChatUpdateEvent): void;
 };
@@ -54,6 +74,27 @@ const EMPTY_SNAPSHOT: LlmConfigSnapshot = {
 	activeModelId: null,
 	modelsJsonPath: "/tmp/.pi/agent/models.json",
 	authJsonPath: "/tmp/.pi/agent/auth.json",
+};
+
+const DEFAULT_AGENTS: PresetAgentInfo[] = [
+	{
+		id: "agentpoker",
+		kind: "agentpoker",
+		name: "德州扑克选手",
+		eyebrow: "AGENT 01 / Poker Player",
+		description: "由 agentpoker 项目驱动的德州扑克 AGENT。",
+	},
+];
+
+const AGENT_DIR = "/tmp/.boost-me/agents/agentpoker";
+
+const EMPTY_AGENT_FILES: AgentFilesReadResult = {
+	agentDir: AGENT_DIR,
+	userContextPath: `${AGENT_DIR}/USER.md`,
+	agentSoulPath: `${AGENT_DIR}/SOUL.md`,
+	userContextContent: "",
+	agentSoulContent: "",
+	status: { hasUserContext: false, hasAgentSoul: false },
 };
 
 export function createFakeApi(options: FakeApiOptions = {}): FakeApi {
@@ -70,10 +111,15 @@ export function createFakeApi(options: FakeApiOptions = {}): FakeApi {
 		llmConfigUpsert: [] as ProviderUpsertInput[],
 		llmConfigDelete: [] as string[],
 		llmConfigActivate: [] as Array<{ provider: string; modelId: string }>,
+		agentLaunch: [] as string[],
+		agentStopAll: 0,
+		agentReadFiles: [] as string[],
+		agentWriteFiles: [] as Array<{ agentId: string; payload: { userContextContent?: string; agentSoulContent?: string } }>,
 	};
 	const updateListeners = new Set<(e: ChatUpdateEvent) => void>();
 	const userSoul = options.userSoul ?? {};
 	const llmConfig = options.llmConfig ?? {};
+	const agent = options.agent ?? {};
 
 	const ok = <T>(data: T): ApiResult<T> => ({ ok: true, data });
 	const err = (e: string): ApiResult<never> => ({ ok: false, error: e });
@@ -95,6 +141,30 @@ export function createFakeApi(options: FakeApiOptions = {}): FakeApi {
 		activateModel: llmConfig.activateModel ?? (async (provider, modelId) => {
 			fired.llmConfigActivate.push({ provider, modelId });
 			return ok({ activeProvider: provider, activeModelId: modelId });
+		}),
+	};
+
+	const agentApi = {
+		list: agent.list ?? (async () => ok({ agents: DEFAULT_AGENTS })),
+		launch: agent.launch ?? (async (agentId) => {
+			fired.agentLaunch.push(agentId);
+			return ok({ status: { state: "idle" as const } });
+		}),
+		status: agent.status ?? (async (agentId) => {
+			void agentId;
+			return ok({ status: { state: "idle" as const } });
+		}),
+		stopAll: agent.stopAll ?? (async () => {
+			fired.agentStopAll++;
+			return ok(true as const);
+		}),
+		readFiles: agent.readFiles ?? (async (agentId) => {
+			fired.agentReadFiles.push(agentId);
+			return ok(EMPTY_AGENT_FILES);
+		}),
+		writeFiles: agent.writeFiles ?? (async (agentId, payload) => {
+			fired.agentWriteFiles.push({ agentId, payload });
+			return ok({ status: { hasUserContext: Boolean(payload.userContextContent), hasAgentSoul: Boolean(payload.agentSoulContent) } });
 		}),
 	};
 
@@ -169,6 +239,7 @@ export function createFakeApi(options: FakeApiOptions = {}): FakeApi {
 			},
 		},
 		llmConfig: llmConfigApi,
+		agent: agentApi,
 	};
 }
 
@@ -187,7 +258,7 @@ export function installFakeApi(options: FakeApiOptions = {}): FakeApi {
  * keeping the rest of the fake API from `installFakeApi`. Re-assigning
  * the whole `window.api` would clobber happy-dom's container reference.
  */
-export function mutateWindowApi(overrides: Partial<Pick<BoostApi, "session" | "chat" | "userSoul" | "llmConfig" | "status">>): void {
+export function mutateWindowApi(overrides: Partial<Pick<BoostApi, "session" | "chat" | "userSoul" | "llmConfig" | "status" | "agent">>): void {
 	const w = (globalThis as unknown as { window: Window & { api: BoostApi } }).window;
 	if (!w.api) {
 		installFakeApi();
@@ -197,6 +268,7 @@ export function mutateWindowApi(overrides: Partial<Pick<BoostApi, "session" | "c
 	if (overrides.chat) Object.assign(api.chat, overrides.chat);
 	if (overrides.userSoul) Object.assign(api.userSoul, overrides.userSoul);
 	if (overrides.llmConfig) Object.assign(api.llmConfig, overrides.llmConfig);
+	if (overrides.agent) Object.assign(api.agent, overrides.agent);
 	if (overrides.status) {
 		(api as unknown as { status: (...args: unknown[]) => unknown }).status = overrides.status as (...args: unknown[]) => unknown;
 	}

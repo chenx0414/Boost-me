@@ -9,7 +9,7 @@
  */
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import { IPC, type ApiResult, type ChatMessage, type ChatUpdateEvent, type LlmConfigSnapshot, type PiStatus, type PingResultPayload, type ProviderUpsertInput, type SessionId, type SessionInfo, type UserSoulReadResult } from "../shared/api";
+import { IPC, type AgentFilesReadResult, type AgentFilesWriteResult, type AgentLaunchStatus, type AgentListPayload, type ApiResult, type ChatMessage, type ChatUpdateEvent, type LlmConfigSnapshot, type PiStatus, type PingResultPayload, type ProviderUpsertInput, type SessionId, type SessionInfo, type UserSoulReadResult } from "../shared/api";
 
 export interface BoostApi {
 	session: {
@@ -37,6 +37,14 @@ export interface BoostApi {
 		upsertProvider(input: ProviderUpsertInput): Promise<ApiResult<LlmConfigSnapshot>>;
 		deleteProvider(name: string): Promise<ApiResult<LlmConfigSnapshot>>;
 		activateModel(provider: string, modelId: string): Promise<ApiResult<{ activeProvider: string; activeModelId: string }>>;
+	};
+	agent: {
+		list(): Promise<ApiResult<AgentListPayload>>;
+		launch(agentId: string): Promise<ApiResult<{ status: AgentLaunchStatus }>>;
+		status(agentId: string): Promise<ApiResult<{ status: AgentLaunchStatus }>>;
+		stopAll(): Promise<ApiResult<true>>;
+		readFiles(agentId: string): Promise<ApiResult<AgentFilesReadResult>>;
+		writeFiles(agentId: string, payload: { userContextContent?: string; agentSoulContent?: string }): Promise<ApiResult<AgentFilesWriteResult>>;
 	};
 }
 
@@ -70,6 +78,14 @@ const api: BoostApi = {
 		upsertProvider: (input) => ipcRenderer.invoke(IPC.LlmConfigUpsertProvider, input),
 		deleteProvider: (name) => ipcRenderer.invoke(IPC.LlmConfigDeleteProvider, name),
 		activateModel: (provider, modelId) => ipcRenderer.invoke(IPC.LlmConfigActivateModel, provider, modelId),
+	},
+	agent: {
+		list: () => ipcRenderer.invoke(IPC.AgentList),
+		launch: (agentId) => ipcRenderer.invoke(IPC.AgentLaunch, agentId),
+		status: (agentId) => ipcRenderer.invoke(IPC.AgentStatus, agentId),
+		stopAll: () => ipcRenderer.invoke(IPC.AgentStopAll),
+		readFiles: (agentId) => ipcRenderer.invoke(IPC.AgentFilesRead, agentId),
+		writeFiles: (agentId, payload) => ipcRenderer.invoke(IPC.AgentFilesWrite, agentId, payload),
 	},
 };
 

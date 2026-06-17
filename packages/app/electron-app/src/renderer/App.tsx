@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useReducer, useState, type JSX } from "react";
-import { MessageSquare, ListTree, Settings as SettingsIcon, PanelLeftClose, PanelLeftOpen, BookOpen } from "lucide-react";
+import { MessageSquare, ListTree, Settings as SettingsIcon, PanelLeftClose, PanelLeftOpen, Bot } from "lucide-react";
 import type { ChatUpdateEvent, PiStatus, SessionId, SessionInfo } from "../shared/api";
 import { chatReducer, initialChatState } from "../shared/message-reducer";
 import { ChatView } from "./components/ChatView";
 import { SessionList } from "./components/SessionList";
 import { SettingsView } from "./components/SettingsView";
-import { UserSoulView } from "./components/UserSoulView";
+import { AgentView } from "./components/AgentView";
 
-type ViewKey = "chat" | "sessions" | "settings" | "userSoul";
+type ViewKey = "chat" | "sessions" | "settings" | "agent";
 
 interface NavItem {
 	view: ViewKey;
@@ -20,7 +20,7 @@ const NAV: NavItem[] = [
 	{ view: "chat", label: "聊天", eyebrow: "01 / Converse", Icon: MessageSquare },
 	{ view: "sessions", label: "会话", eyebrow: "02 / Sessions", Icon: ListTree },
 	{ view: "settings", label: "设置", eyebrow: "03 / Settings", Icon: SettingsIcon },
-	{ view: "userSoul", label: "用户", eyebrow: "04 / Persona", Icon: BookOpen },
+	{ view: "agent", label: "AGENT", eyebrow: "04 / Agents", Icon: Bot },
 ];
 
 const SIDEBAR_COLLAPSED_KEY = "boost-me.sidebar.collapsed";
@@ -207,8 +207,8 @@ export function App(): JSX.Element {
 		if (view === "sessions") {
 			return { title: "所有会话", eyebrow: "Sessions" };
 		}
-		if (view === "userSoul") {
-			return { title: "用户档案 / 人格", eyebrow: "Persona" };
+		if (view === "agent") {
+			return { title: "AGENT 列表", eyebrow: "Agents" };
 		}
 		return { title: "设置", eyebrow: "Settings" };
 	}, [view, activeSession]);
@@ -260,8 +260,8 @@ export function App(): JSX.Element {
 						const active = view === v;
 						const meta = v === "chat" ? String(chat.messages.length).padStart(2, "0")
 							: v === "sessions" ? String(sessions.length).padStart(2, "0")
-							: v === "userSoul"
-								? (status?.userSoulStatus?.hasUserContext || status?.userSoulStatus?.hasAgentSoul ? "●" : "○")
+							: v === "agent"
+								? "●"
 								: "—";
 						return (
 							<button
@@ -348,8 +348,8 @@ export function App(): JSX.Element {
 							onRename={handleRename}
 						/>
 					</section>
-				) : view === "userSoul" ? (
-					<UserSoulView status={status} />
+				) : view === "agent" ? (
+					<AgentView />
 				) : (
 					<SettingsView status={status} sessions={sessions} />
 				)}

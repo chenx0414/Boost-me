@@ -9,8 +9,8 @@
  * has no credential — that means the user must complete a subscription
  * login flow that Boost-me does not host in-app.
  *
- * State machine mirrors `UserSoulView`: a single `snapshot` source of
- * truth, refreshed on mount and after every mutating action.
+ * State machine mirrors the editor pattern: a single `snapshot`
+ * source of truth, refreshed on mount and after every mutating action.
  */
 
 import { useCallback, useEffect, useMemo, useState, type JSX } from "react";

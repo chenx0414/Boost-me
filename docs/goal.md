@@ -20,11 +20,10 @@
 - @docs/handoff/ 的交接文档
 - @docs/spec/ 下的设计文档
 - @docs/superpowers/specs 下的设计文档
-- 下面的 `### 其他背景知识` 
+- @docs/log.md 
 来获取充足的相关上下文，再完成以下需求：
 
-优化APP的配置页面，实现功能：当前LLM配置的可视化、自定义添加/删除LLM配置、LLM配置ping通功能
-
+APP的用户页面大更改为AGENT页面：USER.md和SOUL.md改为预设好的独立AGENT，点进去AGENT页面可查看目前所有已预设的AGENT，然后点击某个AGENT就跳转到对应的界面，现在只设立一个AGENT，为德州扑克选手，点击该AGENT后跳转到德州扑克页面；德州扑克页面完全复用 agentpoker 项目
 
 ### 要求：  
 
@@ -35,8 +34,9 @@
 
 ### 其他背景知识：
 
-1. Hermes desktop 源码位于 `/Users/xzc/Downloads/Boost-me依赖/hermes-desktop-main` 
-2. Pi 相关文档：
+1. agentpoker 源码位于 `/Users/xzc/Downloads/Boost-me依赖/agentpoker-main-24ae20e6f5500e3fd67ffcb04e9a778bfc01d21b` 
+2. agentpoker 参考文档位于 `/Users/xzc/Downloads/Boost-me依赖/agentpoker参考文档` 
+3. Pi 相关文档：
 	- 主文档：packages/coding-agent/README.md
 	- 附加文档：/packages/coding-agent/docs/
 	- 示例：/packages/coding-agent/examples/（扩展、自定义工具、SDK）

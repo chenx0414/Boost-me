@@ -13,7 +13,11 @@ import type { PiClient } from "./pi-client";
 import type { SessionStore } from "./session-store";
 import type { UserSoulService } from "./user-soul-service";
 import type { LlmConfigService } from "./llm-config-service";
-import { IPC, type ApiResult, type ChatMessage, type ChatUpdateEvent, type LlmConfigSnapshot, type PiStatus, type PingResultPayload, type ProviderUpsertInput, type UserSoulReadResult, err, ok, type SessionId, type SessionInfo } from "../shared/api";
+import type { AgentService } from "./agent-service";
+import { IPC, type AgentFilesReadResult, type AgentFilesWriteResult, type AgentLaunchStatus, type AgentListPayload, type ApiResult, type ChatMessage, type ChatUpdateEvent, type LlmConfigSnapshot, type PiStatus, type PingResultPayload, type ProviderUpsertInput, type UserSoulReadResult, err, ok, type SessionId, type SessionInfo } from "../shared/api";
+import { PRESET_AGENTS } from "../shared/agent/registry";
+import { readAgentFiles, writeAgentFiles } from "../shared/agent/agent-files";
+import { homedir as defaultHomedir } from "node:os";
 
 /** Minimal subset of `ipcMain` we depend on; lets us inject a mock in tests. */
 export interface IpcMainLike {
@@ -45,10 +49,24 @@ export interface HandleIpcDeps {
 	 * Production wiring in `src/main/index.ts` always provides it.
 	 */
 	llmConfig?: LlmConfigService;
+	/**
+	 * AGENT page service (req-10). Optional so legacy tests can keep
+	 * instantiating `handleIpc` without one. Production wiring in
+	 * `src/main/index.ts` always provides it.
+	 */
+	agent?: AgentService;
+	/**
+	 * Resolved home dir for per-AGENT file paths (default
+	 * `os.homedir()`). Tests pass a tmp dir. The agent files live at
+	 * `<homedir>/.boost-me/agents/<agentId>/{USER.md, SOUL.md}` and
+	 * are the per-AGENT counterpart to the global Pi USER.md / SOUL.md.
+	 */
+	homedir?: string;
 }
 
 export function handleIpc(deps: HandleIpcDeps): void {
-	const { store, client, ipc, userSoul, llmConfig } = deps;
+	const { store, client, ipc, userSoul, llmConfig, agent } = deps;
+	const homedir = deps.homedir ?? defaultHomedir();
 
 	ipc.handle(IPC.SessionList, async (): Promise<ApiResult<SessionInfo[]>> => {
 		try {
@@ -237,6 +255,78 @@ export function handleIpc(deps: HandleIpcDeps): void {
 		try {
 			const active = await llmConfig.activateModel(provider, modelId);
 			return ok(active);
+		} catch (e) {
+			return err(messageOf(e));
+		}
+	});
+
+	// ---- AGENT page (req-10) ----
+	// The renderer lists the registry verbatim; the main process is the
+	// one place that owns the registry + launcher. Tests can short-
+	// circuit the agent service by omitting it from the deps object.
+
+	ipc.handle(IPC.AgentList, async (): Promise<ApiResult<AgentListPayload>> => {
+		return ok({
+			agents: PRESET_AGENTS.map((a) => ({
+				id: a.id,
+				kind: a.kind,
+				name: a.name,
+				eyebrow: a.eyebrow,
+				description: a.description,
+			})),
+		});
+	});
+
+	ipc.handle(IPC.AgentLaunch, async (_e, agentId: string): Promise<ApiResult<{ status: AgentLaunchStatus }>> => {
+		if (!agent) {
+			return err("AgentService is not configured");
+		}
+		try {
+			if (agentId === "agentpoker") {
+				const result = await agent.launchPoker();
+				return ok(result);
+			}
+			return err(`未知的 AGENT id: ${agentId}`);
+		} catch (e) {
+			return err(messageOf(e));
+		}
+	});
+
+	ipc.handle(IPC.AgentStatus, async (_e, agentId: string): Promise<ApiResult<{ status: AgentLaunchStatus }>> => {
+		if (!agent) {
+			return err("AgentService is not configured");
+		}
+		return ok({ status: agent.getStatus(agentId) });
+	});
+
+	ipc.handle(IPC.AgentStopAll, async (): Promise<ApiResult<true>> => {
+		if (!agent) {
+			return err("AgentService is not configured");
+		}
+		agent.stopAll();
+		return ok(true as const);
+	});
+
+	ipc.handle(IPC.AgentFilesRead, async (_e, agentId: string): Promise<ApiResult<AgentFilesReadResult>> => {
+		try {
+			const r = readAgentFiles(homedir, agentId);
+			return ok({
+				agentDir: r.paths.agentDir,
+				userContextPath: r.paths.userContextPath,
+				agentSoulPath: r.paths.agentSoulPath,
+				userContextContent: r.userContextContent,
+				agentSoulContent: r.agentSoulContent,
+				status: r.status,
+			});
+		} catch (e) {
+			return err(messageOf(e));
+		}
+	});
+
+	ipc.handle(IPC.AgentFilesWrite, async (_e, agentId: string, payload: { userContextContent?: string; agentSoulContent?: string }): Promise<ApiResult<AgentFilesWriteResult>> => {
+		try {
+			const r = writeAgentFiles(homedir, agentId, payload);
+			return ok({ status: r.status });
 		} catch (e) {
 			return err(messageOf(e));
 		}

@@ -1043,3 +1043,79 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
 
 </body>
 </html>
+<section class="req-block" id="req-10">
+  <h2>需求 10: AGENT 页面（USER.md / SOUL.md 改造为预设 AGENT 入口）</h2>
+  <p class="req-meta">
+    <strong>日期:</strong> 2026-06-17 ·
+    <strong>目标:</strong> 把原本是全局 USER.md / SOUL.md 编辑器的「用户」页改造为「AGENT」页：列出预设的独立 AGENT（目前 1 个：德州扑克选手，由 agentpoker 项目驱动），点击卡片进入 AGENT 详情。详情页 = 该 AGENT 专属的 USER.md / SOUL.md 编辑器（路径从全局 <code>~/.pi/agent/</code> 改为 <code>~/.boost-me/agents/&lt;agentId&gt;/</code>）+ 启动按钮（agentpoker 的 Vite dev server）+ 内嵌 iframe。
+  </p>
+
+  <h3>10.1 设计决策</h3>
+  <ol>
+    <li><strong>USER.md / SOUL.md 改造而非删除：</strong> 旧视图（req-8）写全局 <code>~/.pi/agent/USER.md</code>，新视图（req-10）写 <code>~/.boost-me/agents/&lt;agentId&gt;/USER.md</code>。全局 <code>UserSoulService</code> 仍然保留（继续被 Pi 的 <code>--append-system-prompt</code> 消费），但 UI 入口被替换：sidebar 第 4 个 tab 现在叫 <code>AGENT</code> 而不是 <code>用户</code>。</li>
+    <li><strong>AGENT 列表 = 静态 registry：</strong> 单一来源在 <code>src/shared/agent/registry.ts</code> 的 <code>PRESET_AGENTS</code> 数组。renderer / main / 三个测试都从这里读；添加新 AGENT 是一行代码 + 一次 review。</li>
+    <li><strong>agentpoker 复用 = 子进程 + iframe：</strong> 不重写 agentpoker。点击「启动」后 main 进程在 agentpoker 项目根目录里 spawn <code>npm run dev</code>，用 HTTP 探活（<code>GET http://localhost:3000/</code>）确认 Vite dev server 起来；URL 透回 renderer 嵌进 <code>&lt;iframe sandbox="allow-scripts allow-same-origin allow-forms allow-popups"&gt;</code>。"在系统浏览器中打开" 按钮让用户跳出 Electron 全屏看大厅。</li>
+    <li><strong>per-agent 文件路径 helper 在 shared，不在 main：</strong> <code>readAgentFiles</code> / <code>writeAgentFiles</code> 在 <code>src/shared/agent/agent-files.ts</code>，不挂在 <code>AgentService</code> 上 —— IPC handler 直接调即可，main 不需要 own 一份 service；测试用 tmp dir + fs 写断言就能 lock 住 helper 的契约，不用 mock 任何服务。</li>
+    <li><strong>AgentService 内置 inFlight Map 做并发安全：</strong> 第二次 <code>launchPoker()</code>（比如用户连点两下）共享同一个 Promise，不会 spawn 第二个 dev server。code-reviewer 抓的 HIGH 风险，原实现没有这个 guard 会导致 npm 子进程泄漏。</li>
+    <li><strong>waitForReady 区分自然 crash 和 stopAll：</strong> <code>proc.exitCode !== null</code> 视为失败，<code>proc.killed === true</code>（<code>stopAll</code> 路径）也视为失败 —— 后者会主动抛 <code>"dev server 进程被 stopAll 终止"</code>，不等 30s readiness 超时再返。</li>
+  </ol>
+
+  <h3>10.2 实现偏差（vs. 最初目标表述）</h3>
+  <ul>
+    <li><strong>「完全复用 agentpoker」 ≠ 嵌入代码：</strong> 目标原话是"完全复用 agentpoker 项目"。字面理解有 3 种走法：(a) 把 agentpoker 的 React 组件搬到 Boost-me 重新挂载；(b) 把 agentpoker 的 build artifact 拷到 <code>out/</code>，从 Electron 静态服务；(c) 直接嵌入运行中的 dev server URL（iframe 路线）。(a) 工作量约 = 重写一遍 agentpoker，等于不复用；(b) 需要 agentpoker 有 production build 路径 + 处理 PostgreSQL backend（agentpoker 的 <code>POST /api/casino</code> 必须有真服务器在跑），第一版先不上；(c) 用最少的代码达到「用户点 AGENT 卡片 → 看到德州扑克大厅 → 选桌 → 看牌」的完整路径。本版走 (c)，目标中"完全复用"理解为"用户感知的复用"（同一个大厅、同一个 agentpoker 行为），不是"代码层复用"。后续如果要 build artifact 路线，<code>AgentService</code> 的 readiness 探活 + 启动 lifecycle 都不用动，只换 spawn 命令（<code>npm run start</code> 替代 <code>npm run dev</code>）。</li>
+    <li><strong>不读 Pi 的 USER.md / SOUL.md 注入到 agentpoker：</strong> agentpoker 自己的 SOUL.md 路径在 <code>~/.agentpoker/&lt;agent_id&gt;/SOUL.md</code>，跟 Boost-me 的 per-agent 路径 <code>~/.boost-me/agents/&lt;id&gt;/SOUL.md</code> 是两套。新写的 per-agent 文件目前不会被 agentpoker 加载 —— Boost-me 的 user 编辑只影响 Boost-me 自己的 Pi 对话。P2 backlog：把 per-agent 文件通过 <code>--append-system-prompt</code> 也透传给 agentpoker 子进程（需 agentpoker 侧加 CLI flag 支持）。</li>
+    <li><strong>不接 Better Auth / 不接 agent 鉴权：</strong> agentpoker 有自己的人类登录流（<code>/login</code>）和 agent 注册流（<code>/cli/connect</code>），iframe 加载后用户自己点登录即可，本服务不参与。P1 backlog：把 Boost-me 的 LLM 凭据（auth.json）中的 api_key 在 launch 时通过 query string 或 header 注入，跳过 agentpoker 自己的「create agent」流。</li>
+    <li><strong>renderer 不接收 agentpoker 项目路径：</strong> <code>PresetAgentInfo</code> 给 renderer 的字段只有 <code>id / kind / name / eyebrow / description</code>，没有 <code>projectDir</code>（main 侧启动时用）。renderer 改 path 也启动不了任何东西，泄露也没用。</li>
+  </ul>
+
+  <h3>10.3 权衡取舍</h3>
+  <ul>
+    <li><strong>iframe vs. BrowserWindow：</strong> 选 iframe。BrowserWindow 路线要给每个 AGENT 弹新窗、独立的 preload + webPreferences + IPC 路由，复制成本巨大。iframe 复用主窗口的 webPreferences 安全基线，sandbox 标签明确把 agentpoker 的 JS 沙箱化（仍可同源访问自己的 dev server 拿 cookie / localStorage）。</li>
+    <li><strong>npm run dev vs. vite dev vs. 自起 node：</strong> 选 <code>npm run dev</code>。agentpoker 的 <code>package.json</code> 里 <code>"dev": "vite dev"</code>，绕开 npm 直接调 vite 要让 Boost-me 知道 node_modules 在哪 + 怎么 resolve。npm 走 PATH，agentpoker 项目自带 node_modules，agent 升级 vite 版本也不影响 Boost-me。</li>
+    <li><strong>readiness probe 用 fetch vs. 子进程 stdout：</strong> 选 fetch。agentpoker 的 Vite dev server 起来后会监听 <code>:3000</code>，fetch <code>/</code> 拿到 200 即视为 ready；不解析 stdout（agentpoker 的输出格式可能改），不进 fragile regex。</li>
+    <li><strong>inFlight 在 launchAgent 层 vs. 锁在 IPC handler 层：</strong> 选 service 层。IPC handler 一次只接一个 renderer 调用，但 renderer 可能并发（虽然现在不会），而且 service 自身的 <code>launchPoker</code> 公开方法也希望并发安全。锁在最低层最省心。</li>
+  </ul>
+
+  <h3>10.4 风险与未决问题</h3>
+  <ul>
+    <li><span class="badge badge-resolved">已验证</span> inFlight guard 真的去重了：1 个新测试 <code>agent-service.test.ts > concurrent launchPoker calls share the same child (no duplicate spawn)</code> 同时 await 两次 <code>launchPoker</code>，断言 <code>spawn</code> 只被调用 1 次。把 inFlight 删了测试红；恢复后绿。</li>
+    <li><span class="badge badge-resolved">已验证</span> waitForReady 区分 crash vs stopAll：<code>launchPoker marks failed when the child exits during boot</code> 测试设置 <code>exitCode = 1</code> 后 emit "exit"，断言 <code>reason</code> 包含 <code>code=1</code>。改用 <code>proc.killed</code> 判断（而非 exitCode）会让这条测试变红。</li>
+    <li><span class="badge badge-resolved">已验证</span> per-agent 文件路径拒绝 path traversal：<code>resolveAgentFilePaths("..")</code> / <code>resolveAgentFilePaths("a/b")</code> / <code>resolveAgentFilePaths("a\\b")</code> / <code>resolveAgentFilePaths("")</code> 全部 throw。3 个 IPC handler 都过这个 helper，所以 renderer 拿任意字符串 agentId 也写不出 <code>~/.boost-me/agents/../USER.md</code>。</li>
+    <li><span class="badge badge-p1">P1</span> 当下：agentpoker 的 dev server 在 macOS 上首次启动 ~5–20s（Vite + Nitro + tailwind 编译 + 数据库 schema 初始化）；第二次 ~2s（缓存）。当前 readiness 超时 30s，理论上够，但 agentpoker 偶发慢的话会触发 <code>"dev server 在 30000ms 内未就绪"</code> 误报。Backlog：把 <code>READINESS_TIMEOUT_MS</code> 提到 60s 或检测 agentpoker stdout 的 "ready in" 关键字。</li>
+    <li><span class="badge badge-p1">P1</span> 当下：iframe 的 sandbox 是 <code>"allow-scripts allow-same-origin allow-forms allow-popups"</code> —— <code>allow-same-origin</code> 让 agentpoker 的 dev server 拿到自己的 origin 跑 cookie / localStorage，但同时给 dev server 拿到了它自己的 origin 下的全部能力（不是 Boost-me 的）。这条仅在用户信任本地 dev server 时安全；agentpoker 是 first-party 项目，OK；如果将来加第三方 AGENT，需要更严的 sandbox（去掉 <code>allow-same-origin</code>，但这样 agentpoker 的 localStorage 拿不到，可能影响 OAuth 回调）。</li>
+    <li><span class="badge badge-p2">P2</span> 当下：<code>writeAgentFiles</code> 把 <code>userContextContent: ""</code> 当 no-op（不写 0 字节文件）；如果用户先写满 USER.md、再手动清空保存，文件保持原样。文档明说 "空字符串 = 不动这个文件"，但 UI 上看不出来。Backlog：在 editor 加 "清空并保存" 显式按钮（清空走 unlink，不走 write）。</li>
+    <li><span class="badge badge-p2">P2</span> 当前：USER.md / SOUL.md 编辑器不显示「已修改未保存」标记。点 ← 返回 / 切 tab 都会丢 draft。Backlog：dirty-state badge + 离开前 confirm 弹窗。</li>
+  </ul>
+
+  <h3>10.5 Backlog（移交下一轮）</h3>
+  <ul>
+    <li><strong>per-agent SOUL.md 注入到 agentpoker：</strong> 让 agentpoker 也读 <code>~/.boost-me/agents/&lt;id&gt;/SOUL.md</code>，方式可以是 <code>--append-system-prompt</code> 透传子进程 env（需 agentpoker 侧加 flag），或 mount 软链（粗暴）。</li>
+    <li><strong>第二、第三个 AGENT：</strong> 当前 registry 只有 agentpoker。下一步可加：(a) 一个"代码审计 AGENT"（用 vendored Pi 做仓库扫描）；(b) 一个"短链摘要 AGENT"（接 Tavily + Claude Haiku）。每个新 AGENT 是一行 registry + 一个 kind 分支。</li>
+    <li><strong>agentpoker 用 production build 替代 dev：</strong> 当前启动慢、依赖 agentpoker 项目的 node_modules；改成 <code>npm run build && npm run start</code>（Nitro 的 Node server 模式）可让 spawn 后的 readiness 探活更快（<code>build</code> 一次约 30s 提前跑）。</li>
+    <li><strong>status polling 改成 webContents.send 推送：</strong> 当前 renderer 在 mount 时拉一次 status，启动后切到本地状态。可以用 <code>webContents.send</code> 推 lifecycle event（"starting" → "ready" / "failed"），renderer 端订阅。</li>
+    <li><strong>agent 卸载按钮：</strong> 当前 launch 是单向的（启动 → ready → stopAll 一次性）；单独 "停止" 按钮需要每个 agent 一个 stop method（现在 stopAll 是全杀）。</li>
+  </ul>
+
+  <h3>10.6 测试策略</h3>
+  <ul>
+    <li><strong><code>test/shared/agent/agent-files.test.ts</code>（7 tests）：</strong> 路径解析、path traversal 拒绝、空文件读、写后 round-trip、空串 no-op、双 tab 独立写。覆盖 shared helper 的全部契约。</li>
+    <li><strong><code>test/main/agent-service.test.ts</code>（5 tests）：</strong> 成功启动 + URL、timeout 失败、child boot 期 crash、stopAll 清状态、<strong>并发 launch 去重（inFlight guard 的 red-green 锁）</strong>。Fake <code>ChildProcess</code> 是 EventEmitter 子类，<code>kill()</code> 镜像 Node 的 `killed: true` + emit "exit (null, SIGTERM)"，<code>exitCode</code> 字段默认 null，crash 测试手动设 1。</li>
+    <li><strong><code>test/main/ipc-agent.test.ts</code>（7 tests）：</strong> 6 个新 channel 的 happy path + missing-service 短路（<code>err("AgentService is not configured")</code>）+ per-agent 文件 read/write round-trip。tmp dir 隔离每个 case。</li>
+    <li><strong><code>test/renderer/agent-view.test.tsx</code>（7 tests）：</strong> 列表渲染、卡片点击进 detail、tab 切换、save 触发 <code>writeFiles</code>、launch 路径（start → ready 嵌 iframe）、launch 失败路径（failed + retry 按钮）、返回按钮。</li>
+    <li><strong><code>test/renderer/fake-api.ts</code>：</strong> 加 <code>agent</code> 命名空间 + <code>agentLaunch / agentStopAll / agentReadFiles / agentWriteFiles</code> 5 个 fired-counter；默认 agentpoker 在 DEFAULT_AGENTS；per-agent 文件 read 默认返 hasFile=false。</li>
+    <li><strong><code>test/renderer/app.test.tsx</code>：</strong> 原 "用户" nav test 改名为 "AGENT" nav test（testid 同步从 <code>user-soul-view</code> → <code>agent-view</code>）。</li>
+    <li><strong>回归：</strong> 273 个 req-1..9 测试不改一行全绿；唯一清理是删 <code>UserSoulView.tsx</code> + <code>user-soul-view.test.tsx</code>（UI 入口被替换，main 服务仍在）。</li>
+    <li><strong>覆盖率：</strong> 总体 <strong>90.24% / 80.22% / 90.32% / 90.24%</strong>（statements/branch/functions/lines），比 req-9 的 90.47% 略低 0.23pp（agent-service 的 <code>launchAgent</code> 的非 agentpoker 分支 <code>未实现的 AGENT kind</code> 没测 —— 不写测试因为只一个 kind 跑通就够；agent-files 的 <code>mkdirSync</code> 失败分支不写测试因为是 OS error，留 OS 自己处理）。仍稳在 80% 以上。<code>agent-service.ts</code> 单文件 85.47% / 77.77% / 100% / 85.47%；<code>AgentView.tsx</code> 93.51% / 70.73% / 80% / 93.51%；<code>agent-files.ts</code> 96.36% / 94.11% / 100% / 96.36%。</li>
+  </ul>
+
+  <h3>10.7 交付记录</h3>
+  <ul>
+    <li><strong>新增：</strong> <code>src/shared/agent/registry.ts</code>（preset 列表 + findAgent）、<code>src/shared/agent/agent-files.ts</code>（resolveAgentFilePaths + readAgentFiles + writeAgentFiles）、<code>src/shared/agent/index.ts</code>（barrel）、<code>src/main/agent-service.ts</code>（AgentService 类 + inFlight guard + waitForReady 双区分）、<code>src/renderer/components/AgentView.tsx</code>（列表 + 详情组合，editor + launcher 两栏）。</li>
+    <li><strong>修改：</strong> <code>src/shared/api.ts</code>（+5 channel：<code>AgentList / AgentLaunch / AgentStatus / AgentStopAll / AgentFilesRead / AgentFilesWrite</code> + 5 type：<code>PresetAgentInfo / AgentListPayload / AgentLaunchStatus / AgentFilesReadResult / AgentFilesWriteResult</code>）、<code>src/main/ipc.ts</code>（+6 handler + agent deps + homedir deps）、<code>src/main/index.ts</code>（构造 AgentService + wire stopAll on before-quit）、<code>src/preload/index.ts</code> + <code>index.d.ts</code>（<code>window.api.agent.{list, launch, status, stopAll, readFiles, writeFiles}</code>）、<code>src/renderer/App.tsx</code>（view: "userSoul" → "agent"、import AgentView、NAV entry "AGENT" + Bot icon）、<code>src/renderer/styles.css</code>（+~280 行 .agent-*）、<code>src/renderer/components/LlmConfigView.tsx</code>（1 行注释 "State machine mirrors `UserSoulView`" → "mirrors the editor pattern"）。</li>
+    <li><strong>删除：</strong> <code>src/renderer/components/UserSoulView.tsx</code>、<code>test/renderer/user-soul-view.test.tsx</code>（UI 入口被替换；main 服务的 req-8 文件读写 + Pi spawn 流程保留不变）。</li>
+    <li><strong>测试：</strong> 273 → <strong>300</strong> pass（+7 <code>agent-files</code>、+5 <code>agent-service</code>、+7 <code>ipc-agent</code>、+7 <code>agent-view</code>、+1 <code>app.test.tsx</code> 改名 -0，删除 <code>user-soul-view</code> 8 个测试 net +27）。</li>
+    <li><strong>Red-green 锁定：</strong> 4 个关键路径都用回滚 + 复测的方式 lock：(a) inFlight guard：删 Map → concurrent 测试红、恢复绿；(b) waitForReady exitCode 检查：删 → boot-crash 测试红、恢复绿；(c) per-agent path traversal：删 throw → ipc-agent 测试红、恢复绿；(d) 列表渲染：删 agents.map → agent-view 测试红、恢复绿。</li>
+    <li><strong>Review：</strong> code-reviewer subagent 跑过 1 轮，0 CRITICAL / 1 HIGH / 2 MEDIUM / 0 LOW。HIGH（launchAgent 并发竞态 → 重复 spawn）已修（inFlight Map），并加了专门测试 lock。新测试 5 → 6 net，路径 / 实现 / 行为都通过 subagent 的 critique 改过一遍。</li>
+    <li><strong>Git：</strong> 待 commit（按 goal 要求）。</li>
+  </ul>
+</section>

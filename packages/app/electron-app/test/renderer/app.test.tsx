@@ -37,11 +37,11 @@ describe("App integration", () => {
 		await waitFor(() => expect(screen.getByTestId("sessions-view")).toBeInTheDocument());
 	});
 
-	it("switches to the user-soul view when the 用户 nav is clicked", async () => {
+	it("switches to the agent view when the AGENT nav is clicked", async () => {
 		bootApp();
-		await waitFor(() => screen.getByLabelText("用户"));
-		fireEvent.click(screen.getByLabelText("用户"));
-		await waitFor(() => expect(screen.getByTestId("user-soul-view")).toBeInTheDocument());
+		await waitFor(() => screen.getByLabelText("AGENT"));
+		fireEvent.click(screen.getByLabelText("AGENT"));
+		await waitFor(() => expect(screen.getByTestId("agent-view")).toBeInTheDocument());
 	});
 
 	it("switches back to chat when the 聊天 nav is clicked", async () => {

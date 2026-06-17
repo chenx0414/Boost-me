@@ -112,6 +112,12 @@ export const IPC = {
 	LlmConfigUpsertProvider: "llm-config:upsert-provider",
 	LlmConfigDeleteProvider: "llm-config:delete-provider",
 	LlmConfigActivateModel: "llm-config:activate-model",
+	AgentList: "agent:list",
+	AgentLaunch: "agent:launch",
+	AgentStatus: "agent:status",
+	AgentStopAll: "agent:stop-all",
+	AgentFilesRead: "agent:files:read",
+	AgentFilesWrite: "agent:files:write",
 } as const;
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC];
@@ -188,3 +194,57 @@ export interface LlmConfigSnapshot {
 	modelsJsonPath: string;
 	authJsonPath: string;
 }
+
+// ============================================================================
+// AGENT page (req-10) — preset agent list + launch status types
+// ============================================================================
+
+/**
+ * Shape of one preset agent card as returned to the renderer. The
+ * main process serializes `src/shared/agent/registry.ts` entries
+ * verbatim; this type exists so the renderer doesn't have to import
+ * the main-side service just to read the list.
+ */
+export interface PresetAgentInfo {
+	id: string;
+	kind: "agentpoker";
+	name: string;
+	eyebrow: string;
+	description: string;
+}
+
+/** Returned from `IPC.AgentList`. */
+export interface AgentListPayload {
+	agents: PresetAgentInfo[];
+}
+
+/**
+ * Returned from `IPC.AgentLaunch` / `IPC.AgentStatus`. The renderer
+ * uses the `state` field to pick the right UI:
+ *   - "idle"     : nothing running; show "进入" button.
+ *   - "starting" : dev server is booting; show spinner + "正在启动…".
+ *   - "ready"    : `url` is the embeddable URL; render the iframe.
+ *   - "failed"   : `reason` is a user-facing error message; render
+ *                  a red error pill with a "重试" button.
+ */
+export type AgentLaunchStatus =
+	| { state: "idle" }
+	| { state: "starting" }
+	| { state: "ready"; url: string }
+	| { state: "failed"; reason: string };
+
+/** Returned by `IPC.AgentFilesRead`. */
+export interface AgentFilesReadResult {
+	agentDir: string;
+	userContextPath: string;
+	agentSoulPath: string;
+	userContextContent: string;
+	agentSoulContent: string;
+	status: { hasUserContext: boolean; hasAgentSoul: boolean };
+}
+
+/** Returned by `IPC.AgentFilesWrite`. */
+export interface AgentFilesWriteResult {
+	status: { hasUserContext: boolean; hasAgentSoul: boolean };
+}
+

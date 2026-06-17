@@ -246,7 +246,7 @@ branch, never on `main`.
 - **Chat reducer**: pure `chatReducer` in `src/shared/message-reducer.ts` is the
   single source of truth for the renderer's chat state.
 - **Renderer view machine**: `App.tsx` owns a `view` state
-  (`"chat" | "sessions" | "settings" | "userSoul"`) and renders
+  (`"chat" | "sessions" | "settings" | "agent"`) and renders
   exactly one of the four views. Adding a 5th view means: add a
   member to the union, add a nav entry to `NAV`, and add a render
   branch — not a separate route. Sidebar nav mirrors the same `view`
@@ -382,3 +382,65 @@ When tweaking visuals, edit the tokens in `styles.css` (`:root` block) —
 than touching component files. The message index (`№ 001` etc.) is a CSS
 counter, not inline text: editing the message JSX will not change the
 visible index.
+
+## 11. AGENT page — preset agents (req-10)
+
+The 4th sidebar tab (`AGENT`, `Bot` icon, view key `"agent"`)
+replaces the prior `userSoul` editor. The new view is **a list of
+preset agents** — currently a single entry (the 德州扑克选手, powered
+by the agentpoker project) — and clicking a card opens a per-AGENT
+detail view that contains:
+
+- A per-AGENT `USER.md` / `SOUL.md` editor (path scoped to
+  `~/.boost-me/agents/<agentId>/{USER,SOUL}.md`, NOT the global
+  `~/.pi/agent/USER.md`). The global `UserSoulService` (req-7/8)
+  still feeds Pi's `--append-system-prompt` — the per-AGENT files
+  customize the agent's persona, not Pi's.
+- A `启动` button that asks the main process to spawn the agent
+  (agentpoker's `npm run dev` today; future agents register a new
+  `kind` and the launcher dispatches).
+- A `<iframe sandbox="allow-scripts allow-same-origin allow-forms allow-popups">`
+  that embeds the running dev server once it's reachable.
+
+Key contracts:
+
+- **AGENT 列表 = 静态 registry.** `src/shared/agent/registry.ts`
+  exports `PRESET_AGENTS: readonly PresetAgent[]`. renderer / main /
+  tests all read this single source. Adding a new agent = append one
+  entry + add a `kind` branch in `AgentService.launchAgent`.
+- **`AgentService` owns the launch pipeline**, with a per-id
+  `inFlight: Map<string, Promise<…>>` so concurrent `launchPoker()`
+  calls share the same child. `waitForReady` distinguishes natural
+  crash (`proc.exitCode !== null`) from `stopAll`-induced kill
+  (`proc.killed === true`) so deliberate shutdown doesn't surface as
+  a 30s "failed" timeout.
+- **`src/shared/agent/agent-files.ts` is the single helper** for
+  per-AGENT file I/O — path resolution (`resolveAgentFilePaths`),
+  read (`readAgentFiles`), write (`writeAgentFiles`). All three
+  reject path-traversal `agentId` values (`..`, `/`, `\`, empty).
+  IPC handlers call it directly; no `AgentFileService` is needed.
+- **6 new IPC channels**: `agent:list` / `agent:launch` /
+  `agent:status` / `agent:stop-all` / `agent:files:read` /
+  `agent:files:write`. The `agent` service is optional in
+  `handleIpc` deps (legacy tests pre-req-10 still pass without it);
+  the handlers short-circuit to `err("AgentService is not configured")`
+  when missing.
+- **`UserSoulView` is gone**, but the main-side `UserSoulService` +
+  the `user-soul:*` IPC channels remain. The Pi spawn path still
+  reads the global `~/.pi/agent/{USER,SOUL}.md` — only the *editor UI*
+  was removed. Do not delete `src/main/user-soul-service.ts`.
+- **agentpoker is "完全复用" via iframe**, not via code embed. The
+  reuse is user-perceived (the same lobby, the same `POST /api/casino`
+  backend) rather than source-level. Replacing the iframe with a
+  production-built artifact is a P2 backlog item.
+
+Adding a new AGENT kind:
+
+1. Append to `PRESET_AGENTS` in `src/shared/agent/registry.ts` with
+   a new `kind` literal and any kind-specific config (projectDir,
+   port, etc.).
+2. Extend `AgentService.launchAgent` with a `case "yourKind":`
+   branch that calls a kind-specific spawn helper.
+3. Add a preset-specific card CTA text in `AgentView.tsx` if the
+   kind warrants a different message. The shared editor + launcher
+   layout stays as-is.
