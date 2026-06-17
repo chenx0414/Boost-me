@@ -427,6 +427,16 @@ hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
 </ul>
 </div>
 
+<div class="delivery">
+<strong>5.13 后续: 飞书 app 端到端实测通过 (2026-06-17, §6 4.5 闭环):</strong>
+<ul>
+  <li><strong>实测结论:</strong> 用户在自己的飞书 app 里给 bot 发消息, 收到 LLM 生成的回复。完整的 inbound → session.prompt → extractReplyText → sendText 闭环工作。</li>
+  <li><strong>实测意义:</strong> §4.5 的"客户端就绪 + server 端路由就绪"现在升级为"端到端就绪": <code>feishu-chat-bot</code> 模式的 read+reply 循环可以接住真用户消息, 业务流端到端可用。</li>
+  <li><strong>未验证 (待后续):</strong> /setMain /cancelMain 命令(本地 16 个 fake 测试已覆盖, 但需要真飞书 app 输入 /setMain 实测); SIGTERM 在生产 supervisor 下触发的 graceful shutdown(本地手测通过); 飞书 user-bot 多轮对话(本次只测了单轮一问一答)。</li>
+  <li><strong>后续 backlog 不变:</strong> §4.2 escalation / dispatcher / writer 权限(产品方待确认); §4.3 desktop-shell 集成(等 wt/hermes-shell); §4.4 piBinary 路径校验(P2)。</li>
+</ul>
+</div>
+
 <hr>
 
 <h2>6. 待做报告 (2026-06-17)</h2>
@@ -479,7 +489,7 @@ hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
   <td>半天 (手动)</td>
   <td>飞书后台 + 本地 feishu-chat-bot</td>
   <td>SDK 替换 + server 路由就绪 (2026-06-17)</td>
-  <td><strong>2026-06-17 完成。</strong> §5.12。client→server→idle→SIGTERM happy path 全部通过。</td>
+  <td><strong>2026-06-17 完成。</strong> §5.12 + §5.13。client→server→idle→SIGTERM + 飞书 app 发消息收到回复 happy path 全部通过。</td>
 </tr>
 </tbody>
 </table>
@@ -501,7 +511,7 @@ hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
 <hr>
 
 <p style="color: #586069; font-size: 0.9em;">
-  最后更新: 2026-06-17 · 由 <code>wt/gateway-feishu</code> 分支上的 neat-freak 同步生成（§5.8 / §5.9 / §5.10 / §5.11 / §5.12 / §6）。
+  最后更新: 2026-06-17 · 由 <code>wt/gateway-feishu</code> 分支上的 neat-freak 同步生成（§5.8 / §5.9 / §5.10 / §5.11 / §5.12 / §5.13 / §6）。
 </p>
 
 </body>
