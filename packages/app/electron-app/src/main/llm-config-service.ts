@@ -86,14 +86,49 @@ export class LlmConfigService {
 	 * Read the current LLM config snapshot: the live model list from
 	 * Pi + the cached active pair + the on-disk file paths. Used by
 	 * the renderer's `LlmConfigView` on mount and after every mutation.
+	 *
+	 * Each model returned by the Pi subprocess has the four auth /
+	 * custom / hidden flags defaulted to `false` (see
+	 * `PiRpcClient.listAvailableModels`). We overlay the real values
+	 * here by reading `auth.json` and `models.json` directly — the
+	 * renderer must see the truth so the OAuth hint, the `自定义`
+	 * badge, and the ping's `baseUrl` all light up correctly.
 	 */
 	async list(): Promise<LlmConfigSnapshot> {
-		const [models, active] = await Promise.all([
+		const [models, active, auth, modelsJson] = await Promise.all([
 			this.piClient.listAvailableModels(),
 			Promise.resolve(this.piClient.getActiveModelInfo()),
+			Promise.resolve(readAuthJson(this.homedir)),
+			Promise.resolve(readModelsJson(this.homedir) ?? { providers: {} }),
 		]);
+		const enriched = models.map((m) => {
+			const cred = auth.credentials[m.provider];
+			const inModelsJson = m.provider in modelsJson.providers;
+			const modelsJsonEntry = modelsJson.providers[m.provider];
+			return {
+				...m,
+				// Per-model baseUrl lives on the provider entry, not on
+				// each model. Undefined for built-in providers with no
+				// override; the renderer falls back to a known hardcoded
+				// guess (Anthropic's API host) for those.
+				baseUrl: modelsJsonEntry?.baseUrl,
+				hasCredential: Boolean(cred) || m.hasCredential,
+				isUsingOAuth: cred?.type === "oauth",
+				// "Custom" means the user added this provider to
+				// models.json themselves. Built-in providers (anthropic,
+				// openai, ...) get a `false` here.
+				isCustom: inModelsJson,
+				// A provider is "hidden" when the user has emptied its
+				// model list — the entry stays in models.json so Pi's
+				// registry still recognises the name, but no models are
+				// exposed. (Pi itself does not surface hidden entries, so
+				// the list() result will not contain them in normal use;
+				// this branch is here as a defensive default.)
+				isHidden: inModelsJson && (modelsJsonEntry?.models ?? []).length === 0,
+			};
+		});
 		return {
-			models,
+			models: enriched,
 			activeProvider: active.provider,
 			activeModelId: active.modelId,
 			modelsJsonPath: this.modelsJsonPath,
@@ -214,7 +249,7 @@ export class LlmConfigService {
 				body = text;
 			}
 			const latencyMs = Date.now() - start;
-			const result: PingResult = parseProbeResponse(input.api, res.status, body, latencyMs);
+			const result: PingResult = parseProbeResponse(res.status, body, latencyMs);
 			return result;
 		} catch (error) {
 			const latencyMs = Date.now() - start;
@@ -226,9 +261,4 @@ export class LlmConfigService {
 			clearTimeout(timer);
 		}
 	}
-
-	// Expose auth.json read access for the IPC layer; OAuth entries
-	// are preserved as-is and the renderer never sees the raw key
-	// (only `hasCredential` is exposed in `LlmConfigSnapshot`).
-	readAuthJson = readAuthJson;
 }

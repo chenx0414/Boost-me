@@ -80,4 +80,15 @@ describe("LlmConfigProviderForm", () => {
 			expect.objectContaining({ name: "ollama", apiKey: "ollama" }),
 		);
 	});
+
+	it("switches the 名称 field to a <select> of built-in providers when kind=builtin", async () => {
+		render(<LlmConfigProviderForm onClose={() => undefined} onSaved={() => undefined} />);
+		fireEvent.change(screen.getByTestId("llm-config-form-kind"), { target: { value: "builtin" } });
+		// The 名称 control is now a select; it offers at least one built-in option
+		// (anthropic) and auto-fills the api dropdown on selection.
+		const nameSelect = screen.getByTestId("llm-config-form-name") as unknown as { tagName: string };
+		expect(nameSelect.tagName).toBe("SELECT");
+		fireEvent.change(screen.getByTestId("llm-config-form-name"), { target: { value: "anthropic" } });
+		expect((screen.getByTestId("llm-config-form-api") as unknown as { value: string }).value).toBe("anthropic-messages");
+	});
 });

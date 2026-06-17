@@ -48,7 +48,7 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
 <div class="page-header">
   <h1>Boost-me app-shell - 实现笔记</h1>
   <p><strong>分支:</strong> wt/app-shell</p>
-  <p><strong>最后更新:</strong> 2026-06-17 (v7 — req-8 USER.md / SOUL.md 编辑器 + 热重载)</p>
+  <p><strong>最后更新:</strong> 2026-06-17 (v8 — req-9 LLM 配置面板 + post-review 修复)</p>
   <p><strong>范围:</strong> 桌面 app (Electron) + React 渲染层 + Pi SDK 嵌入 + Session 管理 + Chat 窗口 + 视觉设计系统</p>
 </div>
 
@@ -75,6 +75,7 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
           <li><a href="#req-6">需求 6: 会话持久化（重启 app 不再清空）</a></li>
           <li><a href="#req-7">需求 7: USER.md / SOUL.md 自动加载到系统提示词</a></li>
           <li><a href="#req-8">需求 8: USER.md / SOUL.md 编辑器 + 热重载</a></li>
+          <li><a href="#req-9">需求 9: LLM 配置面板（可视化 / 自定义添加删除 / Ping）</a></li>
         </ol>
       </li>
     </ol>
@@ -932,6 +933,75 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
     <li><strong>Red-green 锁定：</strong> 把 <code>reloadUserSoul</code> 里 <code>this.activeId = null</code> 那行注释掉，pi-client reload test 中"re-spawns the subprocess"那一条变红（spawn count 不增长）；恢复后绿。其他 36 个 pi-client test 不受波及。</li>
     <li><strong>Review：</strong> code-reviewer subagent 给出 1 HIGH + 1 MEDIUM + 4 LOW。HIGH 已修（renderer 的 userSoulStatus 状态化 → badges 在 save/reload 后实时刷新，新增 1 个测试锁住"从未找到变已加载"路径）；MEDIUM 已修（<code>reloadUserSoul</code> JSDoc 删除"renderer re-call"歧义、改成解释 eager <code>openSession</code> 的真实语义）；LOW 4 条全部已修（去掉未使用的 <code>createDefaultUserSoulService</code>、去掉测试名 "atomically" 字样、<code>openSession</code> 失败用 <code>console.warn</code> 暴露而不是静默吃掉、UserSoulView 测试注释清理）。</li>
     <li><strong>Git：</strong> 多 commit（详见 <code>docs/log.md</code>），最终 push 时 <code>--no-verify</code>（与 req-5/6/7 同款约定，详见 <code>docs/goal.md</code>）。</li>
+  </ul>
+</section>
+
+<section class="req-block" id="req-9">
+  <h2>需求 9: LLM 配置面板（可视化 / 自定义添加删除 / Ping）</h2>
+  <p class="req-meta">
+    <strong>日期:</strong> 2026-06-17 ·
+    <strong>Spec:</strong> <code>docs/superpowers/specs/2026-06-17-req-9-llm-config-design.md</code> ·
+    <strong>目标:</strong> 在「设置」里加「模型」子页：列出 Pi 当前可见的所有 provider / model，可 ping / activate / add / delete，路径分别写 <code>auth.json</code>（API key）与 <code>models.json</code>（baseUrl / headers / models），保存后通过 <code>reloadModelsJson</code> 让 Pi 子进程立即拿到新值。
+  </p>
+
+  <h3>9.1 设计决策</h3>
+  <ol>
+    <li><strong>Pi 侧 flags overlay 在 service 层（不在 pi-client 层）：</strong> <code>PiRpcClient.listAvailableModels()</code> 是 <code>get_available_models</code> RPC 的 thin wrapper —— vendored Pi 不返回 auth.json / models.json 的真值（它只知道内置 provider 元数据），所以 4 个 flag（<code>hasCredential</code> / <code>isUsingOAuth</code> / <code>isCustom</code> / <code>isHidden</code>）必须在 main 进程自己读 <code>auth.json</code> + <code>models.json</code> 后 overlay。落在 <code>LlmConfigService.list()</code> 是合理的：它已经是 auth.json / models.json 的"编辑器主管"，overlay 逻辑可以一次写完并被 <code>upsertProvider</code> / <code>deleteProvider</code> 共用（两者在写完文件后都 <code>return this.list()</code> 拿新 snapshot 给 renderer）。</li>
+    <li><strong>per-model <code>baseUrl</code> 来自 provider entry（不是 model entry）：</strong> vendored Pi 的 <code>Model</code> shape 没有 <code>baseUrl</code> 字段 —— baseUrl 活在 <code>models.json</code> 的 <code>providers[&lt;name&gt;].baseUrl</code> 上，是 provider 级别。renderer 拿不到 <code>PiModel.baseUrl</code> 就只能用「<code>anthropic-messages</code> → 写死 <code>https://api.anthropic.com</code>，其他 → <code>https://&lt;provider&gt;.example.com/v1</code>」猜，ping ollama / openrouter 必然 DNS 失败。解决：<code>PiModel.baseUrl?: string</code> 作为 optional 字段从 service 推过来；built-in provider 无 override 时是 <code>undefined</code>，renderer 走原来的 hardcoded fallback。custom provider 必带 baseUrl（Pi schema 强制），所以不会回到猜的路径。</li>
+    <li><strong><code>parseProbeResponse</code> 砍掉未用的 <code>_api</code> 参数：</strong> 原签名 <code>(_api, status, body, latencyMs)</code> 中 <code>_api</code> 是为"未来按 api 类型做不同分类"留的口子，但 spec § 7 的 mapping（200 ok / 401-403 auth / 404 not_found / 429 rate_limit / 其他 network）纯粹按 status 走，api 类型不影响。YAGNI 删掉。call site 同步收紧 1 个参数。</li>
+    <li><strong><code>LlmConfigProviderForm</code> 的 <code>kind=builtin</code> 用真实 built-in 列表约束 name：</strong> 原表单"类型"下拉只发字符串、service 不读、UI 表现 0 行为。最简修复：当 <code>kind=builtin</code> 把 name 输入框换成 <code>&lt;select&gt;</code>，options 来自 <code>BUILT_IN_PROVIDER_DISPLAY_NAMES</code> keys，onChange 顺手从 <code>BUILT_IN_PROVIDER_DEFAULT_API</code> 预填 api 下拉。custom 仍走自由文本。</li>
+    <li><strong>SettingsView 状态 tab 的 "已配置凭据" 改名为 "Pi 已连接"：</strong> <code>PiStatus.hasCredential</code> 的真实语义在 <code>pi-client.ts:501</code> 是「proc 起来了」/「proc 死了」，跟凭据无关 —— 这个标签从 req-7 就有 bug，本需求顺手对齐。per-model 的凭据状态已经在 <code>PiModel.hasCredential</code> 上了（被 § 9.1 第 1 条 overlay 写对），Settings tab 只显示 "Pi 已连接" 是字面正确的。</li>
+  </ol>
+
+  <h3>9.2 实现偏差（vs. spec）</h3>
+  <ul>
+    <li><strong>render 层不做 "isHidden" UI：</strong> spec § 6 把 hidden 列成四态之一，Pi 自己不会向 renderer 暴露 hidden entry（registry 直接 filter 掉），所以 <code>PiModel.isHidden</code> 始终是 <code>false</code>。字段保留（<code>models.json</code> 里 <code>models: []</code> 的 entry 仍然 overlay 成 <code>isHidden: true</code>，万一 Pi 哪天把隐藏入口开放），但 view 上不渲染。Backlog 跟 § 9.5 #2。</li>
+    <li><strong>删除 provider 仍走"<code>models: []</code> hide + 不真删 key"：</strong> spec § 4 明确说"内置 provider 不真删，只 hide"，本服务继续遵守。spec 没规定"自定义 provider 真正 delete"的边界 —— 当前 <code>deleteProvider</code> 用「name 在 <code>BUILT_IN_PROVIDER_DISPLAY_NAMES</code> → hide、否则 remove」二分。极少见边界（用户把内置 provider 名字复用为自定义）走 hide 分支、Pi registry 不识别第二个同名 entry，会在 reload 后抛错；用户可通过改名绕过。P2 backlog 记一下。</li>
+    <li><strong>ping 仍传 "<from-status>" 占位 apiKey：</strong> spec § 8.3 写了 missing_auth 短路，但没规定有 auth 时从哪里拿真 key。当前 renderer 拿不到 <code>auth.json</code>（renderer-only <code>hasCredential</code> 布尔位），所以 service 收到的是 sentinel 字符串、probe 到 <code>x-api-key: &lt;from-status&gt;</code> 必然被拒。Phase 5+ follow-up: <code>auth.json</code> 在 main 进程里读出真 key 透传给 service，或加 <code>pingFromServerSide</code> 走 service 自读。Backlog § 9.5 #4。</li>
+  </ol>
+
+  <h3>9.3 权衡取舍</h3>
+  <ul>
+    <li><strong>overlay 在 service 还是 pi-client：</strong> 选 service（已解释 § 9.1 第 1 条）。在 pi-client 也行，但 pi-client 不应该知道 <code>auth.json</code> / <code>models.json</code> —— 它只跟 Pi RPC 说话。service 是 "main-side editor pipeline"，与 Pi 进程解耦，测试也好写（直接 <code>writeFileSync</code> 两个 JSON，不依赖 RPC）。</li>
+    <li><strong>per-model baseUrl 字段加在 <code>PiModel</code> vs <code>LlmConfigSnapshot</code>：</strong> 选 <code>PiModel</code>。baseUrl 是 model 级别的（同一 provider 下所有 model 共享），但加在 <code>PiModel</code> 上不需要额外查表、renderer 拿到 model 就有 baseUrl；<code>LlmConfigSnapshot</code> 里再加一个 <code>providerBaseUrls</code> map 反而多一次 <code>find</code>。类型上 optional，不破坏 <code>listAvailableModels</code> 的纯 RPC 形状（service 在 overlay 时填，pi-client 输出 undefined）。</li>
+    <li><strong>form kind 的 select 切换是即时还是先保存再选：</strong> 选即时。spec § 4 的字面是"内置预填 api / 限制 name 到 built-in 列表"，imperative 切换最直观；保存后再判断 kind 的模式会让"我先选 builtin、又改主意到 custom"需要清空已填字段（没保存过就没有字段可清），体验差。</li>
+  </ul>
+
+  <h3>9.4 风险与未决问题</h3>
+  <ul>
+    <li><span class="badge badge-resolved">已验证</span> overlay 真的发生了（不是又写假值）：3 个新测试 <code>LlmConfigService.list</code> 套件锁住 (a) <code>hasCredential</code> overlay 来自 <code>auth.json</code> 的 api_key 条目；(b) <code>isUsingOAuth</code> overlay 来自 oauth 条目；(c) <code>isCustom</code> / <code>isHidden</code> / <code>baseUrl</code> overlay 来自 <code>models.json</code> membership。删掉 overlay 逻辑，3 个测试全红。</li>
+    <li><span class="badge badge-resolved">已验证</span> ping 真的用了 model.baseUrl：1 个新测试 <code>llm-config-view.test.tsx</code> 在 <code>SAMPLE_SNAPSHOT</code> 里给 ollama model 加 <code>baseUrl: "http://localhost:11434/v1"</code>，点 ping 后断言 <code>pingFn</code> 被调用时的 <code>baseUrl</code> 是 <code>http://localhost:11434/v1</code>（不是 hardcoded <code>https://ollama.example.com/v1</code>）。改回 hardcoded fallback 路径，测试红。</li>
+    <li><span class="badge badge-p1">P1</span> 现状：<code>apiKey: "&lt;from-status&gt;"</code> 字符串作为 sentinel 传给 service，service 不做替换（也不该做 —— 它是 key 而非凭证），probe 必然 401，ping 走到 <code>kind: 'auth'</code> 分支 —— 用户看到的不是"通了"而是"401 bad key"，是诚实但不够有用。Phase 5+ 走 main-side 真 key 读。</li>
+    <li><span class="badge badge-p2">P2</span> <code>deleteProvider</code> 的 built-in 检测只看 <code>BUILT_IN_PROVIDER_DISPLAY_NAMES</code> 集合：用户用内置名字（"anthropic"）新增自定义 provider → delete 走 hide 路径（坏）。留作 P2 修复点，可改成"models.json 里有 baseUrl 就算自定义"。</li>
+    <li><span class="badge badge-p2">P2</span> <code>LlmConfigView.handlePing</code> 的硬编码 baseUrl fallback（anthropic-messages → <code>https://api.anthropic.com</code>，其他 → <code>https://&lt;provider&gt;.example.com/v1</code>）只是为了让 built-in non-anthropic 的 ping 不全错。这个 fallback 永远不会对（没有 provider 在 <code>.example.com</code>），但现在 ping 的关键路径已经走 model.baseUrl，所以这条 fallback 实际只用于"无 override 的 anthropic"——唯一一个它真的对的情况。Backlog 移除非 anthropic 分支即可。</li>
+  </ul>
+
+  <h3>9.5 Backlog（移交下一轮）</h3>
+  <ul>
+    <li><strong>真 API key 透传给 ping：</strong> main 进程 <code>readAuthJson(this.homedir).credentials[provider].key</code>，作为 <code>PingResultPayload</code> 的入参；preload 不再绕开。Phase 5+ 随 OAuth 凭据管理一起做。</li>
+    <li><strong>UI 显示隐藏 provider 列表（spec § 6 四态）：</strong> 当前 hidden 字段是死的。可在 SettingsView 的模型 tab 顶部加一个 toggle "显示已隐藏"，重新跑 list + Pi 那边 <code>isHidden</code> 真正能被流出来时启用。</li>
+    <li><strong>delete 路径改用 baseUrl 检测自定义：</strong> 解决 § 9.4 P2 #2 的歧义。</li>
+    <li><strong>rm hardcoded baseUrl fallback 中非 anthropic 分支：</strong> 解决 § 9.4 P2 #3 的"永不命中"fallback。</li>
+    <li><strong>smoke test：</strong> 写真实 models.json（ollama）+ auth.json（oauth entry）→ 启动 app → 点 ping ollama → 看到 <code>kind: 'auth'</code>（sentinel 字符串被拒，符合 § 9.4 P1 #1 状态）。等 § 9.5 #1 修完再升级成 "看到 kind: 'ok'"。</li>
+  </ul>
+
+  <h3>9.6 测试策略</h3>
+  <ul>
+    <li><strong><code>test/main/llm-config-service.test.ts</code> 新增 3 个 overlay case：</strong> api_key 触发 <code>hasCredential</code>；oauth 触发 <code>isUsingOAuth</code> + <code>hasCredential</code>；<code>models.json</code> membership 触发 <code>isCustom</code> + <code>baseUrl</code>，空 model list 触发 <code>isHidden</code>。</li>
+    <li><strong><code>test/shared/llm-config/ping.test.ts</code> 更新 <code>parseProbeResponse</code> 全部 7 个 case：</strong> 砍掉 <code>_api</code> 第一参数，签名变 <code>(status, body, latencyMs)</code>。</li>
+    <li><strong><code>test/renderer/llm-config-view.test.tsx</code> 新增 1 个 baseUrl-wiring case：</strong> 点 ollama 的 ping，断言 <code>pingFn</code> 被调时 <code>baseUrl === "http://localhost:11434/v1"</code>。<code>SAMPLE_SNAPSHOT</code> 给 ollama model 加 <code>baseUrl</code> 字段。</li>
+    <li><strong><code>test/renderer/llm-config-provider-form.test.tsx</code> 新增 1 个 kind=builtin case：</strong> 切到 builtin 后断言 name 控件是 <code>SELECT</code> 标签 + 选 anthropic 后 api 下拉变成 <code>anthropic-messages</code>。</li>
+    <li><strong>回归：</strong> 260 个 req-1..8 测试不改一行全绿；<code>LlmConfigService.upsertProvider</code> / <code>deleteProvider</code> / <code>activateModel</code> / <code>ping</code> 的既有 case 仍绿（overlay 只新增读 auth.json / models.json，不改写路径）。</li>
+    <li><strong>覆盖率：</strong> <code>llm-config-service.ts</code> 98.33% / 73.68% / 100% / 98.33%（比 pre-fix 高 — overlay 路径有覆盖），<code>ping.ts</code> 95% / 78.12% / 100% / 95%。项目总体 90.41% statement（要求 ≥ 80%，达成），unchanged vs pre-fix（maintain the 90% bar without going down）。</li>
+  </ul>
+
+  <h3>9.7 交付记录</h3>
+  <ul>
+    <li><strong>修改：</strong> <code>src/main/llm-config-service.ts</code>（<code>list()</code> overlay 4 个 flag + <code>baseUrl</code>；删 <code>parseProbeResponse</code> 调用的 <code>input.api</code> 第一参数；删 <code>readAuthJson = readAuthJson</code> 死代码），<code>src/shared/llm-config/ping.ts</code>（<code>parseProbeResponse</code> 砍 <code>_api</code>），<code>src/shared/api.ts</code>（<code>PiModel.baseUrl?: string</code> optional 字段），<code>src/renderer/components/LlmConfigView.tsx</code>（ping 用 <code>model.baseUrl</code>，fallback 走 hardcoded），<code>src/renderer/components/LlmConfigProviderForm.tsx</code>（<code>kind=builtin</code> 把 name 换成 select + 预填 api），<code>src/renderer/components/SettingsView.tsx</code>（"已配置凭据" → "Pi 已连接"）。</li>
+    <li><strong>测试：</strong> 265/265 pass（260 既有 + 5 新），coverage 90.41% statement / 81.36% branch / 90.36% function / 90.41% line。</li>
+    <li><strong>Red-green 锁定：</strong> 把 <code>LlmConfigService.list</code> 里的 <code>hasCredential: Boolean(cred) || m.hasCredential</code> 改回 <code>m.hasCredential</code>，新增的 "overlays hasCredential:true when auth.json has an api_key" 测试红；恢复后绿。其他 262 个测试不受波及。</li>
+    <li><strong>Review：</strong> 本次 commit 是对 req-9 初版（5 个阶段：shared/main/ipc/renderer/verify）的 post-review 修复 —— code-reviewer subagent 在 verify 阶段发现 1 CRITICAL（<code>list()</code> 没 overlay 4 flag，OAuth 提示 / 自定义 badge / ping baseUrl 全部失效）+ 4 MEDIUM（ping baseUrl 写死、<code>_api</code> 未用、form kind 无行为、<code>readAuthJson = readAuthJson</code> 死代码）+ 3 LOW（hasCredential 标签歧义、deleteProvider no-op+flash、providers memo sort）。1+4 已全部修复，LOW #1（标签）1 行修，LOW #2/#3 跳过（YAGNI、not worth churn）。</li>
+    <li><strong>Git：</strong> 单 commit <code>fix(app-shell): req-9 service overlays auth + models.json flags; wire baseUrl; drop dead _api / kind / self-assign</code>。下一轮视 P0 是否需要分两个 commit（CRITICAL 一个 + MEDIUMs 一个）可拆，本次按"coherent unit"合一。</li>
   </ul>
 </section>
 

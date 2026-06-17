@@ -73,7 +73,7 @@ export function SettingsView({ status, sessions }: SettingsViewProps): JSX.Eleme
 							<dd>{status?.sessionId ?? "（无）"}</dd>
 							<dt>会话文件 / File</dt>
 							<dd>{status?.sessionFile ?? "（无文件）"}</dd>
-							<dt>已配置凭据</dt>
+							<dt>Pi 已连接</dt>
 							<dd>{status?.hasCredential ? "是" : "否"}</dd>
 						</dl>
 					</div>

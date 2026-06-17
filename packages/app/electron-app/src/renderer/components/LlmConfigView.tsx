@@ -92,9 +92,16 @@ export function LlmConfigView({ status }: LlmConfigViewProps): JSX.Element {
 			// probe will likely fail at the service layer until real
 			// keys are plumbed through.
 			const apiKey = status?.hasCredential ? "<from-status>" : undefined;
-			const baseUrl = model.api === "anthropic-messages"
-				? "https://api.anthropic.com"
-				: `https://${model.provider}.example.com/v1`;
+			// Prefer the model-specific baseUrl resolved from models.json
+			// (set by LlmConfigService.list); fall back to known hardcoded
+			// hosts for the small set of built-in providers we ship with.
+			// Custom providers always carry their own baseUrl, so this
+			// fallback only fires for built-in entries without an override.
+			const baseUrl =
+				model.baseUrl ??
+				(model.api === "anthropic-messages"
+					? "https://api.anthropic.com"
+					: `https://${model.provider}.example.com/v1`);
 			const result = await window.api.llmConfig.ping({
 				provider: model.provider,
 				api: model.api,

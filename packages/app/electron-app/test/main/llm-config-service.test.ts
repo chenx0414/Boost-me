@@ -55,6 +55,122 @@ describe("LlmConfigService.list", () => {
 		expect(pi.listAvailableModels).toHaveBeenCalled();
 		expect(pi.getActiveModelInfo).toHaveBeenCalled();
 	});
+
+	it("overlays hasCredential:true when auth.json has an api_key for the provider", async () => {
+		pi.listAvailableModels.mockResolvedValueOnce([
+			{
+				provider: "anthropic",
+				id: "claude-sonnet-4-20250514",
+				reasoning: true,
+				input: ["text"],
+				contextWindow: 200000,
+				maxTokens: 8192,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				api: "anthropic-messages",
+				hasCredential: false,
+				isUsingOAuth: false,
+				isCustom: false,
+				isHidden: false,
+			},
+		]);
+		writeFileSync(
+			join(tmp, "auth.json"),
+			JSON.stringify({ credentials: { anthropic: { type: "api_key", key: "sk-x" } } }),
+		);
+		const snap = await service.list();
+		expect(snap.models[0]?.hasCredential).toBe(true);
+		expect(snap.models[0]?.isUsingOAuth).toBe(false);
+	});
+
+	it("overlays isUsingOAuth:true when auth.json has an oauth entry", async () => {
+		pi.listAvailableModels.mockResolvedValueOnce([
+			{
+				provider: "anthropic",
+				id: "claude-sonnet-4-20250514",
+				reasoning: true,
+				input: ["text"],
+				contextWindow: 200000,
+				maxTokens: 8192,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				api: "anthropic-messages",
+				hasCredential: false,
+				isUsingOAuth: false,
+				isCustom: false,
+				isHidden: false,
+			},
+		]);
+		writeFileSync(
+			join(tmp, "auth.json"),
+			JSON.stringify({
+				credentials: {
+					anthropic: { type: "oauth", refresh: "r", access: "a", expires: 0 },
+				},
+			}),
+		);
+		const snap = await service.list();
+		expect(snap.models[0]?.hasCredential).toBe(true);
+		expect(snap.models[0]?.isUsingOAuth).toBe(true);
+	});
+
+	it("overlays isCustom + baseUrl from models.json membership", async () => {
+		pi.listAvailableModels.mockResolvedValueOnce([
+			{
+				provider: "ollama",
+				id: "llama3.1:8b",
+				reasoning: false,
+				input: ["text"],
+				contextWindow: 128000,
+				maxTokens: 32000,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				api: "openai-completions",
+				hasCredential: false,
+				isUsingOAuth: false,
+				isCustom: false,
+				isHidden: false,
+			},
+			{
+				provider: "anthropic",
+				id: "claude-sonnet-4-20250514",
+				reasoning: true,
+				input: ["text"],
+				contextWindow: 200000,
+				maxTokens: 8192,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				api: "anthropic-messages",
+				hasCredential: false,
+				isUsingOAuth: false,
+				isCustom: false,
+				isHidden: false,
+			},
+		]);
+		writeFileSync(
+			join(tmp, "models.json"),
+			JSON.stringify({
+				providers: {
+					ollama: {
+						api: "openai-completions",
+						baseUrl: "http://localhost:11434/v1",
+						models: [{ id: "llama3.1:8b" }],
+					},
+					anthropic: { api: "anthropic-messages", models: [] },
+				},
+			}),
+		);
+		const snap = await service.list();
+		// Custom ollama entry has a baseUrl and a non-empty model list
+		expect(snap.models.find((m) => m.provider === "ollama")).toMatchObject({
+			isCustom: true,
+			isHidden: false,
+			baseUrl: "http://localhost:11434/v1",
+		});
+		// Empty model list marks the provider as hidden (defensive default;
+		// Pi itself does not surface hidden entries in listAvailableModels,
+		// but the overlay must not lie if a stray entry shows up).
+		expect(snap.models.find((m) => m.provider === "anthropic")).toMatchObject({
+			isCustom: true,
+			isHidden: true,
+		});
+	});
 });
 
 describe("LlmConfigService.upsertProvider", () => {

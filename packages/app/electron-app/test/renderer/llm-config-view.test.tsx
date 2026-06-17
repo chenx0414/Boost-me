@@ -36,6 +36,7 @@ const SAMPLE_SNAPSHOT: LlmConfigSnapshot = {
 			isUsingOAuth: false,
 			isCustom: true,
 			isHidden: false,
+			baseUrl: "http://localhost:11434/v1",
 		},
 	],
 	activeProvider: "anthropic",
@@ -119,6 +120,28 @@ describe("LlmConfigView", () => {
 			expect(screen.getByTestId("llm-config-ping-result")).toHaveTextContent("通");
 		});
 		expect(pingFn).toHaveBeenCalled();
+	});
+
+	it("uses model.baseUrl from the snapshot when pinging a custom provider", async () => {
+		const pingFn = vi.fn(async () => ({ ok: true, data: { ok: true, latencyMs: 80 } satisfies PingResultPayload }));
+		mutateWindowApi({
+			llmConfig: {
+				list: vi.fn(async () => ({ ok: true, data: SAMPLE_SNAPSHOT })),
+				ping: pingFn,
+				upsertProvider: vi.fn(),
+				deleteProvider: vi.fn(),
+				activateModel: vi.fn(),
+			},
+		});
+		render(<LlmConfigView status={SAMPLE_STATUS} />);
+		await waitFor(() => screen.getByTestId("llm-config-view"));
+		const pingBtn = screen.getByTestId("llm-config-ping-ollama-llama3.1:8b");
+		fireEvent.click(pingBtn);
+		await waitFor(() => {
+			expect(pingFn).toHaveBeenCalledWith(
+				expect.objectContaining({ provider: "ollama", baseUrl: "http://localhost:11434/v1" }),
+			);
+		});
 	});
 
 	it("activates a model when the activate button is clicked", async () => {

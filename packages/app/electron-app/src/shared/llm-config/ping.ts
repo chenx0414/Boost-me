@@ -93,7 +93,7 @@ export function buildProbe(input: PingInput): PingProbe {
 
 /** Classify a probe response into the `PingResult` union. Used by the
  *  service after fetch returns. */
-export function parseProbeResponse(_api: string, status: number, body: unknown, latencyMs: number): PingResult {
+export function parseProbeResponse(status: number, body: unknown, latencyMs: number): PingResult {
 	if (status >= 200 && status < 300) {
 		return { ok: true, latencyMs };
 	}
@@ -108,7 +108,6 @@ export function parseProbeResponse(_api: string, status: number, body: unknown, 
 		return { ok: false, kind: "rate_limit", message, latencyMs };
 	}
 	// 5xx or any other non-2xx status — surface as a generic network error.
-	// _api is reserved for future api-specific mapping.
 	return { ok: false, kind: "network", message, latencyMs };
 }
 

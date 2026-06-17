@@ -145,6 +145,14 @@ export interface PiModel {
 	isUsingOAuth: boolean;
 	isCustom: boolean;
 	isHidden: boolean;
+	/**
+	 * Resolved base URL for the provider (from `models.json`). The ping
+	 * path uses this directly when present; built-in providers with no
+	 * override get `undefined` and the renderer falls back to a known
+	 * hardcoded guess (Anthropic's API host for `anthropic-messages`,
+	 * `https://<provider>.example.com/v1` for everything else).
+	 */
+	baseUrl?: string;
 }
 
 export type PingKind = "auth" | "not_found" | "rate_limit" | "network" | "timeout" | "missing_auth";

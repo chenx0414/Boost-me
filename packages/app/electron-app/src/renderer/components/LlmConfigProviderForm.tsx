@@ -11,6 +11,7 @@
 import { useState, type JSX } from "react";
 import { X } from "lucide-react";
 import type { LlmConfigSnapshot, ProviderUpsertInput } from "../../shared/api";
+import { BUILT_IN_PROVIDER_DEFAULT_API, BUILT_IN_PROVIDER_DISPLAY_NAMES } from "../../shared/llm-config/builtin-providers";
 
 export interface LlmConfigProviderFormProps {
 	onClose: () => void;
@@ -87,11 +88,33 @@ export function LlmConfigProviderForm({ onClose, onSaved }: LlmConfigProviderFor
 				</label>
 				<label>
 					名称
-					<input
-						data-testid="llm-config-form-name"
-						value={name}
-						onChange={(e) => setName(e.target.value)}
-					/>
+					{kind === "builtin" ? (
+						<select
+							data-testid="llm-config-form-name"
+							value={name}
+							onChange={(e) => {
+								setName(e.target.value);
+								// Auto-fill `api` from the built-in default
+								// when the user picks a known provider; saves
+								// the user from hunting the dropdown.
+								const next = BUILT_IN_PROVIDER_DEFAULT_API[e.target.value];
+								if (next) setApi(next as ApiKind);
+							}}
+						>
+							<option value="">请选择…</option>
+							{Object.keys(BUILT_IN_PROVIDER_DISPLAY_NAMES).map((id) => (
+								<option key={id} value={id}>
+									{BUILT_IN_PROVIDER_DISPLAY_NAMES[id]}
+								</option>
+							))}
+						</select>
+					) : (
+						<input
+							data-testid="llm-config-form-name"
+							value={name}
+							onChange={(e) => setName(e.target.value)}
+						/>
+					)}
 				</label>
 				<label>
 					API key

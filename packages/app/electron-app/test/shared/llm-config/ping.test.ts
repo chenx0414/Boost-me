@@ -79,7 +79,7 @@ describe("buildProbe", () => {
 
 describe("parseProbeResponse", () => {
 	it("returns ok for 200 + parseable body", () => {
-		expect(parseProbeResponse("openai-completions", 200, { data: [{ id: "gpt-4o" }] }, 123)).toEqual({
+		expect(parseProbeResponse(200, { data: [{ id: "gpt-4o" }] }, 123)).toEqual({
 			ok: true,
 			latencyMs: 123,
 		});
@@ -88,7 +88,6 @@ describe("parseProbeResponse", () => {
 	it("returns ok for anthropic 200 even with empty content", () => {
 		expect(
 			parseProbeResponse(
-				"anthropic-messages",
 				200,
 				{ id: "msg_x", content: [], usage: { input_tokens: 0, output_tokens: 0 } },
 				80,
@@ -100,7 +99,7 @@ describe("parseProbeResponse", () => {
 	});
 
 	it("maps 401 to kind:'auth'", () => {
-		expect(parseProbeResponse("openai-completions", 401, { error: { message: "Incorrect API key" } }, 50)).toEqual({
+		expect(parseProbeResponse(401, { error: { message: "Incorrect API key" } }, 50)).toEqual({
 			ok: false,
 			kind: "auth",
 			message: "Incorrect API key",
@@ -109,28 +108,28 @@ describe("parseProbeResponse", () => {
 	});
 
 	it("maps 403 to kind:'auth'", () => {
-		expect(parseProbeResponse("anthropic-messages", 403, { error: { message: "Forbidden" } }, 60)).toMatchObject({
+		expect(parseProbeResponse(403, { error: { message: "Forbidden" } }, 60)).toMatchObject({
 			ok: false,
 			kind: "auth",
 		});
 	});
 
 	it("maps 404 to kind:'not_found'", () => {
-		expect(parseProbeResponse("openai-completions", 404, { error: { message: "model not found" } }, 60)).toMatchObject({
+		expect(parseProbeResponse(404, { error: { message: "model not found" } }, 60)).toMatchObject({
 			ok: false,
 			kind: "not_found",
 		});
 	});
 
 	it("maps 429 to kind:'rate_limit'", () => {
-		expect(parseProbeResponse("openai-completions", 429, { error: { message: "slow down" } }, 60)).toMatchObject({
+		expect(parseProbeResponse(429, { error: { message: "slow down" } }, 60)).toMatchObject({
 			ok: false,
 			kind: "rate_limit",
 		});
 	});
 
 	it("maps 5xx to kind:'network'", () => {
-		expect(parseProbeResponse("openai-completions", 503, { error: { message: "Service Unavailable" } }, 60)).toMatchObject({
+		expect(parseProbeResponse(503, { error: { message: "Service Unavailable" } }, 60)).toMatchObject({
 			ok: false,
 			kind: "network",
 		});
