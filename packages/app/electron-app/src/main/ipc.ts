@@ -3,7 +3,7 @@
  *
  * The renderer never imports anything from the Pi SDK directly; it goes
  * through contextBridge. This file is the only place that wires the
- * SessionStore + PiClient to ipcMain channels.
+ * SessionStore + PiClient + UserSoulService to ipcMain channels.
  *
  * Tests can call `handleIpc(store, fakeIpcMain)` to assert the right
  * channels are registered with the right handlers, without booting Electron.
@@ -11,7 +11,8 @@
 
 import type { PiClient } from "./pi-client";
 import type { SessionStore } from "./session-store";
-import { IPC, type ApiResult, type ChatMessage, type ChatUpdateEvent, err, ok, type PiStatus, type SessionId, type SessionInfo } from "../shared/api";
+import type { UserSoulService } from "./user-soul-service";
+import { IPC, type ApiResult, type ChatMessage, type ChatUpdateEvent, type PiStatus, type UserSoulReadResult, err, ok, type SessionId, type SessionInfo } from "../shared/api";
 
 /** Minimal subset of `ipcMain` we depend on; lets us inject a mock in tests. */
 export interface IpcMainLike {
@@ -29,10 +30,17 @@ export interface HandleIpcDeps {
 	store: SessionStore;
 	client: PiClient;
 	ipc: IpcMainLike;
+	/**
+	 * USER.md / SOUL.md editor service. Optional so legacy tests
+	 * (which only exercise the session + chat channels) can keep
+	 * instantiating `handleIpc` without one. Production wiring in
+	 * `src/main/index.ts` always provides it.
+	 */
+	userSoul?: UserSoulService;
 }
 
 export function handleIpc(deps: HandleIpcDeps): void {
-	const { store, client, ipc } = deps;
+	const { store, client, ipc, userSoul } = deps;
 
 	ipc.handle(IPC.SessionList, async (): Promise<ApiResult<SessionInfo[]>> => {
 		try {
@@ -114,6 +122,46 @@ export function handleIpc(deps: HandleIpcDeps): void {
 				...client.getStatus(),
 				sessionId: store.getActive(),
 			};
+			return ok(status);
+		} catch (e) {
+			return err(messageOf(e));
+		}
+	});
+
+	// USER.md / SOUL.md editor (req-8). All three channels short-
+	// circuit to an err envelope when the service is not wired (e.g.
+	// in legacy tests that pre-date req-8); the renderer never sees
+	// a raw throw.
+	ipc.handle(IPC.UserSoulRead, async (): Promise<ApiResult<UserSoulReadResult>> => {
+		if (!userSoul) {
+			return err("UserSoulService is not configured");
+		}
+		try {
+			const result = await userSoul.read();
+			return ok(result);
+		} catch (e) {
+			return err(messageOf(e));
+		}
+	});
+
+	ipc.handle(IPC.UserSoulWrite, async (_e, payload: { userContextContent?: string; agentSoulContent?: string }): Promise<ApiResult<{ hasUserContext: boolean; hasAgentSoul: boolean }>> => {
+		if (!userSoul) {
+			return err("UserSoulService is not configured");
+		}
+		try {
+			const status = await userSoul.write(payload ?? {});
+			return ok(status);
+		} catch (e) {
+			return err(messageOf(e));
+		}
+	});
+
+	ipc.handle(IPC.UserSoulReload, async (): Promise<ApiResult<{ hasUserContext: boolean; hasAgentSoul: boolean }>> => {
+		if (!userSoul) {
+			return err("UserSoulService is not configured");
+		}
+		try {
+			const status = await userSoul.reload();
 			return ok(status);
 		} catch (e) {
 			return err(messageOf(e));

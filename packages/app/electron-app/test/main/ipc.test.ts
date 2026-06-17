@@ -3,6 +3,7 @@ import { broadcastChatUpdate, handleIpc, type IpcMainLike, type WindowBroadcaste
 import { IPC } from "../../src/shared/api";
 import type { PiClient } from "../../src/main/pi-client";
 import type { SessionStore } from "../../src/main/session-store";
+import type { UserSoulService } from "../../src/main/user-soul-service";
 
 function makeFakeIpc(): IpcMainLike & { handlers: Map<string, (e: unknown, ...args: unknown[]) => Promise<unknown> | unknown> } {
 	const handlers = new Map<string, (e: unknown, ...args: unknown[]) => Promise<unknown> | unknown>();
@@ -226,5 +227,103 @@ describe("broadcastChatUpdate", () => {
 		// Should not throw.
 		broadcastChatUpdate(null, { sessionId: "s1", messageId: "m1", isStreaming: false });
 		expect(true).toBe(true);
+	});
+});
+
+/**
+ * USER.md / SOUL.md editor channels (req-8). The service is injected
+ * into `handleIpc`; the IPC layer wraps every call in an `ApiResult`
+ * envelope so the renderer never sees raw throws.
+ */
+function makeFakeUserSoul(overrides: Partial<UserSoulService> = {}): UserSoulService {
+	return {
+		read: vi.fn(async () => ({
+			userContextPath: "/p/USER.md",
+			userContextContent: "u",
+			agentSoulPath: "/p/SOUL.md",
+			agentSoulContent: "s",
+			userSoulStatus: { hasUserContext: true, hasAgentSoul: true },
+		})),
+		write: vi.fn(async () => ({ hasUserContext: true, hasAgentSoul: true })),
+		reload: vi.fn(async () => ({ hasUserContext: true, hasAgentSoul: true })),
+		getUserContextPath: vi.fn(() => "/p/USER.md"),
+		getAgentSoulPath: vi.fn(() => "/p/SOUL.md"),
+		getStatus: vi.fn(() => ({ hasUserContext: true, hasAgentSoul: true })),
+		...overrides,
+	} as unknown as UserSoulService;
+}
+
+describe("USER.md / SOUL.md IPC (req-8)", () => {
+	it("registers all three user-soul invoke channels when a service is provided", () => {
+		const ipc = makeFakeIpc();
+		const store = makeFakeStore();
+		handleIpc({ store, client: makeFakeClient(), ipc, userSoul: makeFakeUserSoul() });
+		expect(ipc.handlers.has(IPC.UserSoulRead)).toBe(true);
+		expect(ipc.handlers.has(IPC.UserSoulWrite)).toBe(true);
+		expect(ipc.handlers.has(IPC.UserSoulReload)).toBe(true);
+	});
+
+	it("user-soul:read returns the service payload as an ok envelope", async () => {
+		const ipc = makeFakeIpc();
+		const store = makeFakeStore();
+		const userSoul = makeFakeUserSoul();
+		handleIpc({ store, client: makeFakeClient(), ipc, userSoul });
+		const handler = ipc.handlers.get(IPC.UserSoulRead);
+		const result = await handler?.({}, undefined);
+		expect(result).toMatchObject({
+			ok: true,
+			data: { userContextContent: "u", agentSoulContent: "s", userSoulStatus: { hasUserContext: true, hasAgentSoul: true } },
+		});
+	});
+
+	it("user-soul:write forwards the payload to the service", async () => {
+		const ipc = makeFakeIpc();
+		const store = makeFakeStore();
+		const userSoul = makeFakeUserSoul();
+		handleIpc({ store, client: makeFakeClient(), ipc, userSoul });
+		const handler = ipc.handlers.get(IPC.UserSoulWrite);
+		const result = await handler?.({}, { userContextContent: "new" });
+		expect(result).toMatchObject({ ok: true, data: { hasUserContext: true, hasAgentSoul: true } });
+		expect((userSoul.write as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith({ userContextContent: "new" });
+	});
+
+	it("user-soul:reload triggers the service reload hook and returns the refreshed status", async () => {
+		const ipc = makeFakeIpc();
+		const store = makeFakeStore();
+		const userSoul = makeFakeUserSoul();
+		handleIpc({ store, client: makeFakeClient(), ipc, userSoul });
+		const handler = ipc.handlers.get(IPC.UserSoulReload);
+		const result = await handler?.({}, undefined);
+		expect(result).toMatchObject({ ok: true, data: { hasUserContext: true, hasAgentSoul: true } });
+		expect(userSoul.reload).toHaveBeenCalled();
+	});
+
+	it("user-soul channels return err envelope when the service is not wired", async () => {
+		const ipc = makeFakeIpc();
+		const store = makeFakeStore();
+		// No userSoul — should still register the channels but every call
+		// resolves to an err envelope (so the renderer can show a clear
+		// "service unavailable" message).
+		handleIpc({ store, client: makeFakeClient(), ipc });
+		const readHandler = ipc.handlers.get(IPC.UserSoulRead);
+		const writeHandler = ipc.handlers.get(IPC.UserSoulWrite);
+		const reloadHandler = ipc.handlers.get(IPC.UserSoulReload);
+		expect(await readHandler?.({}, undefined)).toMatchObject({ ok: false, error: expect.stringMatching(/not configured/) });
+		expect(await writeHandler?.({}, { userContextContent: "x" })).toMatchObject({ ok: false, error: expect.stringMatching(/not configured/) });
+		expect(await reloadHandler?.({}, undefined)).toMatchObject({ ok: false, error: expect.stringMatching(/not configured/) });
+	});
+
+	it("user-soul channels surface service throws as err envelopes", async () => {
+		const ipc = makeFakeIpc();
+		const store = makeFakeStore();
+		const userSoul = makeFakeUserSoul({
+			read: vi.fn(async () => {
+				throw new Error("disk full");
+			}) as unknown as UserSoulService["read"],
+		});
+		handleIpc({ store, client: makeFakeClient(), ipc, userSoul });
+		const handler = ipc.handlers.get(IPC.UserSoulRead);
+		const result = await handler?.({}, undefined);
+		expect(result).toEqual({ ok: false, error: "disk full" });
 	});
 });

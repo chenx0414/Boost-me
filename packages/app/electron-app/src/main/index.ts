@@ -16,6 +16,7 @@ import { SessionStore } from "./session-store";
 import { broadcastChatUpdate, handleIpc } from "./ipc";
 import { createMainWindow } from "./window";
 import { defaultSessionDir } from "../shared/sessions";
+import { UserSoulService } from "./user-soul-service";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 
@@ -38,6 +39,18 @@ async function bootstrap(): Promise<void> {
 		userSoulConfig: { homedir: homedir() },
 	});
 	const store = new SessionStore(pi, { cwd, fallbackName: "New chat" });
+	// req-8: USER.md / SOUL.md editor + hot reload. The service owns
+	// the file paths and the editor pipeline; the reload hook is wired
+	// to the Pi client so the next prompt picks up the new file
+	// content via a fresh `--append-system-prompt` flag. The hook
+	// returns void because the renderer doesn't need the active id
+	// (it keeps its own state); the client preserves `activeId` anyway.
+	const userSoul = new UserSoulService({
+		homedir: homedir(),
+		reloadHook: async () => {
+			await pi.reloadUserSoul();
+		},
+	});
 
 	mainWindow = createMainWindow({
 		preloadPath: join(__dirname, "../preload/index.js"),
@@ -50,6 +63,7 @@ async function bootstrap(): Promise<void> {
 		ipc: {
 			handle: (channel, listener) => ipcMain.handle(channel, listener),
 		},
+		userSoul,
 	});
 
 	pi.onUpdate((event) => {

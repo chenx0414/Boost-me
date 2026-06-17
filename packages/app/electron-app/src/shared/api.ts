@@ -66,6 +66,24 @@ export interface PiStatus {
 	};
 }
 
+/**
+ * Payload returned from `IPC.UserSoulRead` — the editor pre-fills its
+ * textareas with `userContextContent` / `agentSoulContent` and shows
+ * the resolved paths in a "文件位置" hint. The `userSoulStatus` mirrors
+ * the `PiStatus.userSoulStatus` field (kept in sync via a refresh on
+ * read, since the editor is the only consumer that cares).
+ */
+export interface UserSoulReadResult {
+	userContextPath: string;
+	userContextContent: string;
+	agentSoulPath: string;
+	agentSoulContent: string;
+	userSoulStatus: {
+		hasUserContext: boolean;
+		hasAgentSoul: boolean;
+	};
+}
+
 /** Result envelope returned from every IPC handler. */
 export type ApiResult<T> =
 	| { ok: true; data: T }
@@ -86,6 +104,9 @@ export const IPC = {
 	ChatAbort: "chat:abort",
 	ChatOnUpdate: "chat:on-update",
 	Status: "status:get",
+	UserSoulRead: "user-soul:read",
+	UserSoulWrite: "user-soul:write",
+	UserSoulReload: "user-soul:reload",
 } as const;
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC];

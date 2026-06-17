@@ -986,4 +986,89 @@ describe("PiRpcClient", () => {
 			expect(spawnArgs).not.toContain("--append-system-prompt");
 		});
 	});
+
+	// ------------------------------------------------------------------
+	// USER.md / SOUL.md hot reload (req-8)
+	//
+	// The vendored Pi collects the `--append-system-prompt` flag at
+	// startup, so the only way to make a new file content take effect
+	// is to restart the RPC subprocess. `reloadUserSoul()` does this
+	// and re-opens the active session on the new proc so the user
+	// does not lose their chat context.
+	// ------------------------------------------------------------------
+
+	describe("USER.md / SOUL.md hot reload (req-8)", () => {
+		let homeDir: string;
+		beforeEach(() => {
+			mockedSpawn.mockClear();
+			homeDir = mkdtempSync(join(tmpdir(), "pi-client-reload-"));
+			mkdirSync(join(homeDir, ".pi", "agent"), { recursive: true });
+		});
+		afterEach(() => {
+			rmSync(homeDir, { recursive: true, force: true });
+		});
+
+		it("re-spawns the subprocess on reload so the next prompt sees the new --append-system-prompt", async () => {
+			writeFileSync(join(homeDir, ".pi", "agent", "USER.md"), "first user");
+			const fake = setupFake();
+			const client = new PiRpcClient({
+				cwd: "/test",
+				cliPath: "/fake/cli.js",
+				userSoulConfig: { homedir: homeDir },
+			});
+			// Force the initial spawn.
+			await create(fake, client, "a");
+			await new Promise((r) => setTimeout(r, 0));
+			const initialSpawnCount = mockedSpawn.mock.calls.length;
+			expect(initialSpawnCount).toBe(1);
+			const initialArgs = mockedSpawn.mock.calls[0]?.[1] as string[] | undefined;
+			expect(initialArgs).toContain("--append-system-prompt");
+			const initialFlagIdx = initialArgs!.indexOf("--append-system-prompt");
+			expect(initialArgs![initialFlagIdx + 1]).toContain("first user");
+			// Edit the file on disk; the proc that already spawned saw
+			// the *old* value. Now ask the client to reload. Wire up a
+			// fresh fake first so the next lazy-spawn goes through it.
+			writeFileSync(join(homeDir, ".pi", "agent", "USER.md"), "second user");
+			// Emit exit on the original fake's child so `restartProc`'s
+			// wait loop unblocks (the fake's `proc.kill` is a no-op stub
+			// that doesn't emit exit on its own).
+			fake.exit(0);
+			const fake2 = setupFake();
+			await client.reloadUserSoul();
+			// The reload itself should have re-spawned (it re-opens the
+			// active session on the new proc, which goes through rpc()).
+			const newSpawnCount = mockedSpawn.mock.calls.length;
+			expect(newSpawnCount).toBeGreaterThan(initialSpawnCount);
+			const newArgs = mockedSpawn.mock.calls[newSpawnCount - 1]?.[1] as string[] | undefined;
+			expect(newArgs).toContain("--append-system-prompt");
+			const newFlagIdx = newArgs!.indexOf("--append-system-prompt");
+			expect(newArgs![newFlagIdx + 1]).toContain("second user");
+			expect(newArgs![newFlagIdx + 1]).not.toContain("first user");
+		});
+
+		it("preserves activeId across reload so the renderer can re-open the same session", async () => {
+			const fake = setupFake();
+			const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
+			const info = await create(fake, client, "a");
+			await new Promise((r) => setTimeout(r, 0));
+			expect(client.getStatus().sessionId).toBe(info.id);
+			fake.exit(0);
+			const fake2 = setupFake();
+			const activeAfter = await client.reloadUserSoul();
+			expect(activeAfter).toBe(info.id);
+			expect(client.getStatus().sessionId).toBe(info.id);
+		});
+
+		it("returns null when there is no active session", async () => {
+			const fake = setupFake();
+			const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
+			// Never called createSession, so activeId is null. Force a
+			// spawn so the reload has something to restart.
+			await new Promise((r) => setTimeout(r, 0));
+			fake.exit(0);
+			const fake2 = setupFake();
+			const activeAfter = await client.reloadUserSoul();
+			expect(activeAfter).toBeNull();
+		});
+	});
 });

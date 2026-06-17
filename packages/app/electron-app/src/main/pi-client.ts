@@ -106,6 +106,16 @@ export interface PiClient {
 	prompt(id: SessionId, content: string): Promise<void>;
 	abort(id: SessionId): Promise<void>;
 	onUpdate(observer: ChatObserver): () => void;
+	/**
+	 * Restart the Pi RPC subprocess so the next prompt picks up the
+	 * current contents of USER.md / SOUL.md. The in-memory `activeId`
+	 * and chat history are preserved; the next `rpc()` call lazily
+	 * spawns a fresh subprocess (with the new `--append-system-prompt`
+	 * flag), and `openSession(activeId)` re-issues `switch_session` on
+	 * the new proc to restore the active session. Returns the active
+	 * session id (unchanged) or `null` if no session is active.
+	 */
+	reloadUserSoul(): Promise<SessionId | null>;
 	dispose(): Promise<void>;
 }
 
@@ -499,6 +509,108 @@ export class PiRpcClient implements PiClient {
 				});
 			});
 		}
+	}
+
+	// ---------- USER.md / SOUL.md hot reload (req-8) ----------
+
+	/**
+	 * Restart the Pi subprocess so the next prompt picks up the current
+	 * USER.md / SOUL.md content. The subprocess is the only place
+	 * where the formatted append-system-prompt lives (it is collected
+	 * at startup by the vendored `resource-loader`), so the only way
+	 * to make a new value take effect is to spawn a fresh proc.
+	 *
+	 * `activeId` and the in-memory chat history are preserved; the
+	 * `restartProc` step below clears `activeId` momentarily so the
+	 * eager `openSession(id)` call goes through the `switch_session`
+	 * branch on the new proc, restoring the leaf + history. If the
+	 * eager re-open fails (e.g. the new proc died again), the user's
+	 * next prompt will retry via the normal `openSession` path.
+	 *
+	 * In-flight RPCs at the time of restart are rejected with a clear
+	 * error so the renderer can show a toast and let the user retry.
+	 */
+	async reloadUserSoul(): Promise<SessionId | null> {
+		// Capture the active id *before* restarting — after `restartProc`
+		// we want to re-open the same session on the new proc, which
+		// requires going through the `activeId !== id` branch of
+		// `openSession` (the early-return branch would short-circuit
+		// because we never reset `activeId`).
+		const id = this.activeId;
+		await this.restartProc();
+		if (id) {
+			// Clear activeId so the openSession below issues a fresh
+			// `switch_session` (or `new_session`) RPC on the new proc.
+			// The renderer can re-render the chat with the cached
+			// history we kept in `this.history`.
+			this.activeId = null;
+			// Re-open the active session on the new proc. Failures are
+			// non-fatal: a `switch_session` RPC failure (e.g. the new
+			// proc died again) just means the next prompt will retry.
+			// A `Session not found` (id missing from metadata) is the
+			// same — the user can pick another session from the
+			// sidebar. Logged so the developer console surfaces it.
+			try {
+				await this.openSession(id);
+			} catch (error) {
+				// eslint-disable-next-line no-console
+				console.warn(
+					`PiRpcClient.reloadUserSoul: re-open of session ${id} failed: ${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
+		}
+		return id;
+	}
+
+	/**
+	 * Stop the current subprocess, reject in-flight RPCs, and reset
+	 * internal state so the next `rpc()` lazily re-spawns. Used by
+	 * `reloadUserSoul` (req-8) and could be reused by future features
+	 * (e.g. a "restart Pi" button in Settings).
+	 *
+	 * Not part of the public `PiClient` interface — restart is a
+	 * private implementation detail of the spawn-based client.
+	 */
+	private async restartProc(): Promise<void> {
+		// Capture `proc` in a local so the SIGTERM handler can null it
+		// without us touching `this.proc` twice.
+		const proc = this.proc;
+		this.proc = null;
+		this.exitError = null;
+		this.stderrTail = [];
+		const restartError = new Error("Pi RPC subprocess was restarted (USER.md / SOUL.md hot reload)");
+		for (const [, pending] of this.pending) {
+			pending.reject(restartError);
+		}
+		this.pending.clear();
+		if (proc) {
+			try {
+				proc.kill("SIGTERM");
+			} catch {
+				// ignore
+			}
+			// Wait for the child to actually exit before returning; this
+			// prevents a race where the next `ensureProc()` runs while
+			// the old proc is still draining its stdio.
+			await new Promise<void>((resolve) => {
+				const t = setTimeout(() => resolve(), 500);
+				proc.once("exit", () => {
+					clearTimeout(t);
+					resolve();
+				});
+				// If the proc already exited before we attached the
+				// listener, the `exit` event won't fire — guard with a
+				// short poll.
+				if (proc.exitCode !== null) {
+					clearTimeout(t);
+					resolve();
+				}
+			});
+		}
+		// Also clear the per-turn assistant message id: the in-flight
+		// turn (if any) is gone with the subprocess, and a stale id
+		// would otherwise attach a new turn's bubble to the old id.
+		this.currentAssistantMessageId = null;
 	}
 
 	// ---------- RPC plumbing ----------
