@@ -14,16 +14,16 @@
 ## 一、需求：
 
 先阅读：
-- @docs/goal存档/ 下的过往 goal
+- @docs/goal存档/memory-runtime/ 下的过往 goal
 - @docs/implementation-notes.html
 - @docs/d-reports/ 
 - @docs/handoff/ 的交接文档
 - @docs/spec/ 下的设计文档
-- @docs/superpowers/ 
+- @docs/superpowers/plans 
 - 下面的 `### 其他背景知识` 
 来获取充足的相关上下文，再完成以下需求：
 
-在当前 memory-runtime 分支，把 TencentDB-Agent-Memory 包成 Boost-me 原生记忆层，嵌入 Pi runtime
+
 
 ### 要求：  
 

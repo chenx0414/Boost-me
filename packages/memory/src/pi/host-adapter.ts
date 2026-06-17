@@ -16,8 +16,7 @@ const SKILL_NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
 /**
  * PiHostAdapter — TdaiCore.HostAdapter implementation for the Pi runtime.
  *
- * Spec D3: directly implements HostAdapter (not a wrapper around LocalMemoryRuntime).
- * Spec deviation noted: TdaiCore's HostAdapter.hostType is a literal union
+ * Spec deviation: TdaiCore's HostAdapter.hostType is a literal union
  * ("openclaw" | "hermes" | "standalone"); we use "standalone" because Pi is
  * a standalone host (no OpenClaw, no Hermes gateway). The "platform" field
  * on the returned RuntimeContext is set to "pi" to preserve Pi-specific

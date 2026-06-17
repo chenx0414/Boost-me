@@ -85,7 +85,8 @@ const NOOP_LOGGER: Logger = {
  * once TdaiCore covers all 17 tool methods, single runtime is the
  * source of truth.
  *
- * Round-2 safety mechanisms preserved:
+ * Safety mechanisms (carried forward from the round-2 subagent review,
+ * see docs/d-reports/2026-06-16-memory-runtime-review.html):
  * - Concurrent before_agent_start yields one runtime (in-flight dedup)
  * - lastPrompt cleanup on agent_end (no stale userText into next turn)
  * - PiHostAdapter skill I/O [A-Za-z0-9._-]+ name whitelist
