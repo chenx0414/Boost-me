@@ -93,6 +93,30 @@ branch, never on `main`.
   Don't reintroduce the deterministic fallback as the default — keep it
   as a last-resort when no turn boundary has been seen yet.
 
+### 8. USER.md / SOUL.md auto-loading (req-7)
+
+- `PiRpcClient` accepts a `userSoulConfig: { homedir, agentDir?, logger? }`
+  option. When set, `ensureProc` runs `loadUserAndSoul(userSoulConfig)`
+  and appends `--append-system-prompt <blocks>` to the spawn argv if any
+  blocks were discovered. **Do not change the spawn argv shape when
+  removing `userSoulConfig`** — legacy callers (tests, hot-reload paths)
+  must keep the bare `[cli, "--mode", "rpc"]` shape.
+- Vendored Pi is **not** modified to do this auto-loading. The app-shell
+  injects the content via the existing `--append-system-prompt` flag
+  (collected by `packages/coding-agent/src/core/resource-loader.ts` and
+  injected by `buildSystemPrompt`). If you need richer injection
+  (per-turn reload, project-cwd override), go through
+  `loadUserAndSoul` in `src/shared/user-soul.ts`, not by patching Pi.
+- Discovery order, XML-block format, and read-error behaviour are
+  frozen by the spec — see
+  `docs/superpowers/specs/2026-06-17-req-7-user-soul-design.md` § 4–7.
+  Tests in `test/shared/user-soul.test.ts` and the req-7 block in
+  `test/main/pi-client.test.ts` lock them down.
+- `PiStatus.userSoulStatus` (optional field on
+  `src/shared/api.ts`) exposes `{ hasUserContext, hasAgentSoul }` to the
+  renderer for future SettingsView / sidebar badges. Additive only —
+  legacy consumers ignore it.
+
 ## Key Patterns
 
 - **Build pipeline**: `electron-vite` (mirrors Hermes desktop). Three
@@ -135,6 +159,16 @@ branch, never on `main`.
   `ChatEmptyState` hero pills can seed the composer without lifting
   `draft` state to `App`. Any new "seed the composer from outside" hook
   should go through the ref API, not by lifting state.
+- **USER.md / SOUL.md loader**: `loadUserAndSoul` in
+  `src/shared/user-soul.ts` is a pure helper that takes
+  `{ homedir, agentDir?, logger? }` and returns
+  `{ userContextFile?, agentSoulFile?, formattedAppend }`. The
+  `formattedAppend` string is the exact value of the
+  `--append-system-prompt` flag (USER + "\n\n" + SOUL when both
+  present, "" when neither). Tests inject `homedir` as a tmp dir; the
+  production caller (`src/main/index.ts`) passes `homedir()`.
+  Logged warnings go through the injected `logger` (defaults to
+  `console.warn`).
 
 ## Environment Variables
 
@@ -153,8 +187,8 @@ Run `pi /login` once to populate.
 cd packages/app/electron-app
 npm run build                    # electron-vite build all three targets
 npm run typecheck                # tsc --noEmit on node + web
-npx vitest --run                 # 97 tests
-npx vitest --run --coverage      # + v8 coverage report (89.25% statement)
+npx vitest --run                 # 140 tests
+npx vitest --run --coverage      # + v8 coverage report (89.82% statement)
 npx vitest --run test/main/pi-client.test.ts   # one suite
 ```
 
@@ -225,6 +259,8 @@ the RPC subprocess.
 - [`docs/handoff/`](docs/handoff/) — session handoff docs (read first when resuming)
 - [`docs/spec/`](docs/spec/) — design specs
 - [`docs/goal存档/`](docs/goal存档/) — completed / archived goals
+- [`docs/superpowers/specs/`](docs/superpowers/specs/) — design specs written via the
+  brainstorming skill (currently: req-7 USER.md / SOUL.md)
 - `packages/coding-agent/docs/sdk.md` — Pi SDK reference
 - `packages/coding-agent/docs/rpc.md` — RPC protocol reference (what `pi --mode rpc` speaks)
 - `packages/coding-agent/examples/sdk/` — 13 worked SDK examples (start at `01-minimal.ts`)
