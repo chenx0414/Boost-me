@@ -263,6 +263,210 @@ describe("runFeishuChatBotMode — message handling", () => {
 	});
 });
 
+describe("runFeishuChatBotMode — error handling", () => {
+	test("sendText failure on normal reply → logged, bot does not crash, next message still works", async () => {
+		const fake = makeFakeFeishuSocket();
+		const session = makeFakeSession([]);
+		const logs: string[] = [];
+		const exitSpy = vi
+			.spyOn(process, "exit")
+			.mockImplementation(((code?: number) => {
+				throw new Error(`__exit__${code ?? ""}`);
+			}) as never);
+
+		// Drive scripted replies directly via the messages array; this
+		// avoids the shift() consumption issue across two prompts.
+		const replies = ["will fail to send", "again"];
+		session.promptSpy.mockImplementation(async (text: string) => {
+			const reply = replies.shift() ?? "(no scripted reply)";
+			session.messages.push({ role: "user", content: text });
+			session.messages.push({ role: "assistant", content: reply });
+		});
+
+		// First reply's sendText throws; second succeeds.
+		fake.sendTextShouldFail = (_chatId, text) =>
+			text === "will fail to send" ? "feishu: 99991663 token revoked" : null;
+
+		const promise = runFeishuChatBotMode(session.runtime as never, {
+			createSocket: (() => fake) as never,
+			log: (m) => logs.push(m),
+		});
+		await new Promise((r) => setImmediate(r));
+
+		// First message: sendText throws on the reply.
+		fake.emitMessage({
+			chatId: "oc_chat_err",
+			chatType: "p2p",
+			senderId: "ou_user1",
+			messageId: "om_first",
+			text: "hi",
+		});
+		await new Promise((r) => setTimeout(r, 20));
+
+		// Second message: scripted reply succeeds.
+		fake.emitMessage({
+			chatId: "oc_chat_err",
+			chatType: "p2p",
+			senderId: "ou_user1",
+			messageId: "om_second",
+			text: "again",
+		});
+		await new Promise((r) => setTimeout(r, 20));
+
+		// Bot must still be alive: prompt was called twice, only the
+		// successful reply made it into sentTexts, and the failure was logged.
+		expect(session.promptSpy).toHaveBeenCalledTimes(2);
+		expect(fake.sentTexts.map((s) => s.text)).toEqual(["again"]);
+		expect(logs.join("\n")).toMatch(/sendText failed for chatId=oc_chat_err.*99991663/);
+
+		process.emit("SIGTERM" as NodeJS.Signals);
+		await expect(promise).rejects.toThrow(/__exit__0/);
+		exitSpy.mockRestore();
+	});
+
+	test("sendText failure on /setMain → logged, mainChatId was already persisted, reply skipped", async () => {
+		writeFileSync(join(tmpDir, "feishu.json"), JSON.stringify({ appId: "a", appSecret: "b" }));
+		const fake = makeFakeFeishuSocket();
+		const session = makeFakeSession([]);
+		const logs: string[] = [];
+		const exitSpy = vi
+			.spyOn(process, "exit")
+			.mockImplementation(((code?: number) => {
+				throw new Error(`__exit__${code ?? ""}`);
+			}) as never);
+
+		// Confirmation reply fails; setMain write itself succeeds.
+		fake.sendTextShouldFail = () => "feishu: network timeout";
+
+		const promise = runFeishuChatBotMode(session.runtime as never, {
+			createSocket: (() => fake) as never,
+			log: (m) => logs.push(m),
+		});
+		await new Promise((r) => setImmediate(r));
+
+		fake.emitMessage({
+			chatId: "oc_admin",
+			chatType: "p2p",
+			senderId: "ou_admin",
+			messageId: "om_set_fail",
+			text: "/setMain",
+		});
+		await new Promise((r) => setTimeout(r, 20));
+
+		const updated = JSON.parse(
+			require("node:fs").readFileSync(join(tmpDir, "feishu.json"), "utf-8"),
+		);
+		// The persistence already happened (the spec says /setMain should
+		// not be rolled back if the reply fails — mainChatId is the source
+		// of truth, the reply is just for UX).
+		expect(updated.mainChatId).toBe("oc_admin");
+		expect(session.promptSpy).not.toHaveBeenCalled();
+		expect(fake.sentTexts).toEqual([]);
+		expect(logs.join("\n")).toMatch(/\/setMain failed.*network timeout/);
+
+		process.emit("SIGTERM" as NodeJS.Signals);
+		await expect(promise).rejects.toThrow(/__exit__0/);
+		exitSpy.mockRestore();
+	});
+
+	test("session.prompt failure → logged via handleMessage catch, bot keeps running", async () => {
+		const fake = makeFakeFeishuSocket();
+		// First prompt throws; second (same session.scriptedReplies) still works
+		// because we use the options-form to scope the throw to a single message.
+		const session = makeFakeSession(["ok"]);
+		const logs: string[] = [];
+		const exitSpy = vi
+			.spyOn(process, "exit")
+			.mockImplementation(((code?: number) => {
+				throw new Error(`__exit__${code ?? ""}`);
+			}) as never);
+
+		let promptCalls = 0;
+		const originalPrompt = session.promptSpy.getMockImplementation();
+		session.promptSpy.mockImplementation(async (text: string) => {
+			promptCalls++;
+			if (promptCalls === 1) throw new Error("LLM upstream 503");
+			if (originalPrompt) return originalPrompt(text);
+		});
+
+		const promise = runFeishuChatBotMode(session.runtime as never, {
+			createSocket: (() => fake) as never,
+			log: (m) => logs.push(m),
+		});
+		await new Promise((r) => setImmediate(r));
+
+		// First message: prompt throws → no reply expected.
+		fake.emitMessage({
+			chatId: "oc_prompt_err",
+			chatType: "p2p",
+			senderId: "ou_user1",
+			messageId: "om_p1",
+			text: "boom",
+		});
+		await new Promise((r) => setTimeout(r, 20));
+
+		// Second message: prompt succeeds → reply sent.
+		fake.emitMessage({
+			chatId: "oc_prompt_err",
+			chatType: "p2p",
+			senderId: "ou_user1",
+			messageId: "om_p2",
+			text: "ok",
+		});
+		await new Promise((r) => setTimeout(r, 20));
+
+		expect(session.promptSpy).toHaveBeenCalledTimes(2);
+		expect(fake.sentTexts.map((s) => s.text)).toEqual(["ok"]);
+		expect(logs.join("\n")).toMatch(/handleMessage failed.*LLM upstream 503/);
+
+		process.emit("SIGTERM" as NodeJS.Signals);
+		await expect(promise).rejects.toThrow(/__exit__0/);
+		exitSpy.mockRestore();
+	});
+
+	test("empty assistant reply (extractReplyText returns '') → logged, no sendText called", async () => {
+		const fake = makeFakeFeishuSocket();
+		// No scripted reply → messages stays empty after prompt runs.
+		const session = makeFakeSession([]);
+		const logs: string[] = [];
+		const exitSpy = vi
+			.spyOn(process, "exit")
+			.mockImplementation(((code?: number) => {
+				throw new Error(`__exit__${code ?? ""}`);
+			}) as never);
+
+		// Force empty assistant content by stuffing an empty string as
+		// the only assistant reply (extractReplyText trims and rejects empties).
+		session.promptSpy.mockImplementation(async (text: string) => {
+			session.messages.push({ role: "user", content: text });
+			session.messages.push({ role: "assistant", content: "   " });
+		});
+
+		const promise = runFeishuChatBotMode(session.runtime as never, {
+			createSocket: (() => fake) as never,
+			log: (m) => logs.push(m),
+		});
+		await new Promise((r) => setImmediate(r));
+
+		fake.emitMessage({
+			chatId: "oc_empty",
+			chatType: "p2p",
+			senderId: "ou_user1",
+			messageId: "om_empty",
+			text: "are you there?",
+		});
+		await new Promise((r) => setTimeout(r, 20));
+
+		expect(session.promptSpy).toHaveBeenCalledTimes(1);
+		expect(fake.sentTexts).toEqual([]);
+		expect(logs.join("\n")).toMatch(/no reply text for messageId=om_empty/);
+
+		process.emit("SIGTERM" as NodeJS.Signals);
+		await expect(promise).rejects.toThrow(/__exit__0/);
+		exitSpy.mockRestore();
+	});
+});
+
 describe("extractReplyText", () => {
 	test("returns empty when no messages", () => {
 		expect(extractReplyText([])).toBe("");

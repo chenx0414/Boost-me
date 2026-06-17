@@ -18,6 +18,10 @@ export interface FakeFeishuSocket {
 	stateListeners: Array<(state: FeishuSocketState, errorMessage?: string) => void>;
 	messageListeners: Array<(msg: FeishuInboundMessage) => void>;
 	sentTexts: Array<{ chatId: string; text: string }>;
+	/** Configure per-call sendText failure. null = never fails.
+	 *  A function returning a string throws Error(msg); returning
+	 *  null/undefined lets the call succeed normally. */
+	sendTextShouldFail: ((chatId: string, text: string) => string | null) | null;
 }
 
 export function makeFakeFeishuSocket(): FakeFeishuSocket {
@@ -28,6 +32,7 @@ export function makeFakeFeishuSocket(): FakeFeishuSocket {
 		stateListeners,
 		messageListeners,
 		sentTexts,
+		sendTextShouldFail: null,
 		onState(cb) {
 			stateListeners.push(cb);
 			return () => {
@@ -46,6 +51,8 @@ export function makeFakeFeishuSocket(): FakeFeishuSocket {
 			/* immediate */
 		},
 		async sendText(chatId, text) {
+			const fail = fake.sendTextShouldFail?.(chatId, text);
+			if (fail) throw new Error(fail);
 			sentTexts.push({ chatId, text });
 			return { messageId: `om_${Math.random().toString(36).slice(2, 10)}` };
 		},
