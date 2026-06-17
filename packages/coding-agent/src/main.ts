@@ -43,7 +43,7 @@ import { SettingsManager } from "./core/settings-manager.ts";
 import { printTimings, resetTimings, time } from "./core/timings.ts";
 import { hasTrustRequiringProjectResources, ProjectTrustStore } from "./core/trust-manager.ts";
 import { runMigrations, showDeprecationWarnings } from "./migrations.ts";
-import { InteractiveMode, runPrintMode, runRpcMode } from "./modes/index.ts";
+import { InteractiveMode, runFeishuChatBotMode, runPrintMode, runRpcMode } from "./modes/index.ts";
 import { initTheme, stopThemeWatcher } from "./modes/interactive/theme/theme.ts";
 import { handleConfigCommand, handlePackageCommand } from "./package-manager-cli.ts";
 import { isLocalPath, normalizePath, resolvePath } from "./utils/paths.ts";
@@ -99,6 +99,9 @@ function resolveAppMode(parsed: Args, stdinIsTTY: boolean, stdoutIsTTY: boolean)
 	if (parsed.mode === "rpc") {
 		return "rpc";
 	}
+	if (parsed.mode === "feishu-chat-bot") {
+		return "feishu-chat-bot";
+	}
 	if (parsed.mode === "json") {
 		return "json";
 	}
@@ -108,8 +111,24 @@ function resolveAppMode(parsed: Args, stdinIsTTY: boolean, stdoutIsTTY: boolean)
 	return "interactive";
 }
 
-function toPrintOutputMode(appMode: AppMode): Exclude<Mode, "rpc"> {
-	return appMode === "json" ? "json" : "text";
+function toPrintOutputMode(appMode: AppMode): Exclude<Mode, "rpc" | "feishu-chat-bot"> {
+	switch (appMode) {
+		case "json":
+			return "json";
+		case "rpc":
+		case "feishu-chat-bot":
+			// Dispatched earlier; should never reach here. Treat as text
+			// so the type narrows.
+			return "text";
+		case "interactive":
+		case "print":
+			return "text";
+		default: {
+			// Exhaustiveness: any new AppMode must be handled here.
+			const _exhaustive: never = appMode;
+			return _exhaustive;
+		}
+	}
 }
 
 function isPlainRuntimeMetadataCommand(parsed: Args): boolean {
@@ -779,6 +798,12 @@ export async function main(args: string[], options?: MainOptions) {
 	if (appMode === "rpc") {
 		printTimings();
 		await runRpcMode(runtime);
+	} else if (appMode === "feishu-chat-bot") {
+		printTimings();
+		// The feishu-chat-bot mode only needs a small subset of the
+		// runtime; cast at the boundary to keep the mode decoupled from
+		// the heavier AgentSessionRuntime type.
+		await runFeishuChatBotMode(runtime as unknown as Parameters<typeof runFeishuChatBotMode>[0]);
 	} else if (appMode === "interactive") {
 		const interactiveMode = new InteractiveMode(runtime, {
 			migratedProviders,

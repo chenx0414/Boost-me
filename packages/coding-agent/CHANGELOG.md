@@ -5,6 +5,8 @@
 ### Added
 
 - Added first-run interactive theme detection from the terminal background.
+- Added `--mode feishu-chat-bot` (WebSocket long-conn to Feishu, message → `session.prompt` → reply loop; reads `~/.pi/agent/feishu.json`; supports `/setMain` / `/cancelMain` chat commands).
+- Added `~/.pi/agent/feishu.json` read/write helpers (`readFeishuConfig` / `writeFeishuConfig`) plus a `getFeishuConfigPath()` config-path resolver.
 
 ### Fixed
 

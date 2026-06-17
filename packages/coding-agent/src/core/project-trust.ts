@@ -8,7 +8,7 @@ import {
 	type ProjectTrustStore,
 } from "./trust-manager.ts";
 
-export type AppMode = "interactive" | "print" | "json" | "rpc";
+export type AppMode = "interactive" | "print" | "json" | "rpc" | "feishu-chat-bot";
 
 export interface ResolveProjectTrustedOptions {
 	cwd: string;

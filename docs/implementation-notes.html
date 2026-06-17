@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Boost-me 网关+飞书 MVP - 实现笔记</title>
+<style>
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 24px 20px 80px;
+  line-height: 1.7;
+  color: #24292e;
+  background: #fff;
+}
+h1 { border-bottom: 2px solid #0366d6; padding-bottom: 10px; margin-top: 0; }
+h2 { margin-top: 36px; border-bottom: 1px solid #e1e4e8; padding-bottom: 6px; }
+h3 { margin-top: 24px; }
+a { color: #0366d6; }
+code {
+  background: #f0f0f0;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-size: 0.9em;
+  font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+}
+pre {
+  background: #f6f8fa;
+  padding: 14px 16px;
+  border-radius: 6px;
+  overflow-x: auto;
+  font-size: 0.88em;
+  line-height: 1.5;
+}
+table { border-collapse: collapse; width: 100%; margin: 12px 0; }
+th, td { border: 1px solid #dfe2e5; padding: 8px 12px; text-align: left; vertical-align: top; }
+th { background: #f6f8fa; font-weight: 600; }
+hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
+.decision {
+  background: #f6f8fa;
+  border-left: 4px solid #0366d6;
+  padding: 12px 16px;
+  margin: 12px 0;
+  border-radius: 3px;
+}
+.deviation {
+  background: #fff8e1;
+  border-left: 4px solid #f9a825;
+  padding: 12px 16px;
+  margin: 12px 0;
+  border-radius: 3px;
+}
+.tradeoff {
+  background: #f3e5f5;
+  border-left: 4px solid #8e24aa;
+  padding: 12px 16px;
+  margin: 12px 0;
+  border-radius: 3px;
+}
+.open {
+  background: #fce4ec;
+  border-left: 4px solid #c2185b;
+  padding: 12px 16px;
+  margin: 12px 0;
+  border-radius: 3px;
+}
+.delivery {
+  background: #e8f5e9;
+  border-left: 4px solid #2e7d32;
+  padding: 12px 16px;
+  margin: 12px 0;
+  border-radius: 3px;
+}
+.tag { display: inline-block; background: #e0e0e0; color: #424242; padding: 2px 8px; border-radius: 10px; font-size: 0.8em; margin-left: 6px; }
+.tag-done { background: #c8e6c9; color: #1b5e20; }
+.tag-p1 { background: #ffe0b2; color: #e65100; }
+.tag-p2 { background: #c8e6c9; color: #1b5e20; }
+</style>
+</head>
+<body>
+
+<h1>Boost-me 网关+飞书 MVP — 实现笔记</h1>
+
+<p>
+  <strong>分支:</strong> <code>wt/gateway-feishu</code> ·
+  <strong>日期:</strong> 2026-06-15 ·
+  <strong>Spec:</strong> <a href="../spec/2026-06-15-boost-me-rebuild-design.md">2026-06-15-boost-me-rebuild-design.md</a> §4 (gateway-runner) + §1.1/§3 (整体上下文)
+</p>
+
+<hr>
+
+<h2>1. 设计决策</h2>
+
+<div class="decision">
+<strong>1.1 手写 WebSocket + fetch, 不依赖 <code>@larksuiteoapi/node-sdk</code></strong><br>
+  飞书 SDK 不在当前 worktree 的 node_modules, 新增依赖需要网络访问, 而 goal 明确说"不运行 test.sh"且隐含离线环境。
+  Node 22 内置 <code>globalThis.WebSocket</code> (engines.node >=22.19.0) + <code>globalThis.fetch</code> 满足 MVP 需求。
+  飞书 WebSocket 协议是 JSON-over-WS frames, 没有压缩或私有帧类型, 手写 ~200 行可读代码即可覆盖。
+  <em>代价:</em> 后续要支持 region selection / 群聊 / 卡片消息 / 图片消息时, 需要自己扩展。SDK 有这些"开箱即用"。
+</div>
+
+<div class="decision">
+<strong>1.2 ProcessSupervisor 状态机, cron 槽位已删除</strong><br>
+  2026-06-15 提交时 spec §4.2 列出三个进程: rpc-mode, feishu-chat-bot, cron daemon; 当时 cron 槽位以 stub 形式存在 (slot 状态永远 <code>"down"</code>)。
+  2026-06-17 用户决定不再需要 cron 定时任务, supervisor 后续会从 <code>state()</code> 形状里去掉 cron 字段; 当前分支的代码还保留 3-slot 形状 (rpc / feishu-chat-bot / cron-stub),
+  desktop-shell 端可选择不显示 cron 槽位。<code>state()</code> 仍返回 cron 字段 (供旧版 desktop-shell 读)。
+  <em>代价:</em> desktop-shell 不更新就仍然会看到 cron 永远 down 的指示; 不影响功能, 仅 UX。后续 desktop-shell 集成时一起清理 (见 §4.3)。
+</div>
+
+<div class="decision">
+<strong>1.3 飞书 chat bot 只保留基础 read+reply 循环, 不实现 boost-me 的 escalation / dispatcher / writer permission</strong><br>
+  老 boost-me 的 <code>feishu-chat-bot.ts</code> (~1100 行) 实现了:
+  <ul>
+    <li>主聊天 (mainChatId) 派发到子会话</li>
+    <li>学生回复包装会话 (student session)</li>
+    <li>dispatcherTimer 周期扫描并发送 markdown</li>
+    <li>writer 权限白名单 (/allowWrite*, /removeWrite*, /allowWriteDir*)</li>
+    <li>ChatStore + EscalationTask 持久化 (better-sqlite3)</li>
+  </ul>
+  MVP 砍掉所有这些, 只保留: <code>connect → on message → session.prompt → extract reply → sendText</code>,
+  加两条 chat ops: <code>/setMain</code> 和 <code>/cancelMain</code> 写入 feishu-config.json。
+  <em>代价:</em> 飞书对话暂时是"单会话一去一回", 没有主聊天路由、没有定时回访; 跟老 boost-me 的体感差距大。
+  <em>替代方案:</em> 后续要还原可参考老 boost-me 的同名文件 (路径 <code>/Users/xzc/Downloads/boost-me/packages/coding-agent/src/modes/feishu-chat-bot.ts</code>)。
+</div>
+
+<div class="decision">
+<strong>1.4 gateway-runner 是独立 npm 包, 不依赖 <code>@earendil-works/pi-coding-agent</code></strong><br>
+  Spec §4.1 明确: "不依赖 @earendil-works/pi-coding-agent(避免循环)。通过 child_process.spawn 调 pi CLI。"
+  这一点我们照做, 包括 <code>killProcessTree</code> 也是自带副本 (~30 行), 不复用 coding-agent 的 utils。
+  <em>代价:</em> utils 重复; 但 gateway-runner 以后要脱离 coding-agent 单独发布或独立升级, 边界干净。
+</div>
+
+<div class="decision">
+<strong>1.5 Fake timers 用 <code>globalThis.setTimeout</code> 而不是 <code>node:timers/promises</code></strong><br>
+  Vitest 的 <code>vi.useFakeTimers()</code> 默认可控 global <code>setTimeout</code>, 但 <code>node:timers/promises</code> 的
+  <code>setTimeout</code> 是另一个模块, 需要额外配置才能被 fake。supervisor 内部用 <code>globalThis.setTimeout</code> 包装的
+  <code>wait(ms)</code> 工具, 这样 <code>vi.advanceTimersByTimeAsync(n)</code> 直接可控。
+  <em>代价:</em> 略偏离 Node 习惯 (用 <code>unref()</code> 避免 timer 阻 process 退出)。
+  MVP 测试不需要 unref, 简化掉了; 真实运行时如果只有 setTimeout 残留在跑, 进程会自然退出 (无 stdin/stdout/handle 持有)。
+</div>
+
+<h2>2. 实现偏差</h2>
+
+<div class="deviation">
+<strong>2.1 Cron daemon 不实现 — 议题已废弃</strong> — 2026-06-15 spec §4.2 列出, MVP 留 stub; 2026-06-17 用户决定不再需要 cron 定时任务, 整个议题从 backlog 移除。
+  当前分支 supervisor 仍以 3-slot 形状运行 (rpc / feishu-chat-bot / cron-stub), 后续 desktop-shell 集成时一起清理 cron 字段 (见 §4.3)。
+</div>
+
+<div class="deviation">
+<strong>2.2 飞书区域选择未实现</strong> — 硬编码 <code>https://open.feishu.cn</code>。
+  Lark 海外版 (larksuite) 用户用不了。
+  <em>影响:</em> 仅国内 Feishu 部署能连。
+  <em>补救:</em> <code>FeishuSocketOptions.endpoint</code> 已留扩展点, 加一个 env 变量即可。
+</div>
+
+<div class="deviation">
+<strong>2.3 Token 不做主动刷新</strong> — 当前实现只在过期前 (80% lifetime) 才用 cache, 否则重新拉。
+  没有后台定时器在 token 即将过期时主动刷。
+  <em>影响:</em> 长会话 (> 2h) 中, 在恰好过期瞬间发消息会失败一次, 然后下次重试成功。
+  <em>补救:</em> 加个 <code>refreshIn(ms)</code> 定时器, 在 token 失效前 60s 主动拉新。
+</div>
+
+<div class="deviation">
+<strong>2.4 飞书消息不回 ack 帧</strong> — 飞书 socket 协议允许 (但不强制) 客户端回 <code>{type: "ack", message_id: ...}</code> 帧。
+  当前不发送, 服务端会在 3s 后重发同一条消息 (造成 onMessage 重复触发)。
+  <em>影响:</em> 长消息连续来时可能重复处理; 业务侧需要按 messageId 去重 (老 boost-me 也是这么做的)。
+  <em>补救:</em> onMessage handler 第一行就检查 processedMessageIds Set。
+</div>
+
+<h2>3. 权衡取舍</h2>
+
+<div class="tradeoff">
+<strong>3.1 路径选择</strong><br>
+  备选: <em>把 gateway-runner 放在 <code>packages/coding-agent/src/gateway/</code></em>。
+  拒绝原因: 跟 spec §4.1 "独立 npm 包" 直接冲突; 也违反"gateway-runner 是 app-shell 唯一耦合点"的设计意图。
+  选 <code>packages/gateway-runner/</code> 顶层 workspace 位置, 让它可被 app-shell 直接 import 而不经过 coding-agent。
+</div>
+
+<div class="tradeoff">
+<strong>3.2 状态机复杂度</strong><br>
+  备选: 用 RxJS / xstate 实现 supervisor。
+  拒绝原因: spec §4.3 描述的状态只有 4 个字符串 + 一个 errors 数组, 类状态机只有 ~10 个转移;
+  手写 Set<Listener> + immutable state 替换比引入框架轻得多, ~150 行就够。
+  RxJS / xstate 留给后续真有 50+ 状态时再换。
+</div>
+
+<div class="tradeoff">
+<strong>3.3 飞书 onMessage 解析严格度</strong><br>
+  备选: 用 Zod 严格校验每条 inbound 帧。
+  拒绝原因: 飞书事件类型多, MVP 只关心 <code>im.message.receive_v1</code> 一种, 其他直接忽略; Zod 会让代码
+  长度翻倍 (每个字段都要 .optional() + 错误处理) 但覆盖度不会更好。
+  <em>妥协:</em> <code>handleFrame</code> 内部用类型守卫 + 早期 return, 解析失败就当 none-event 忽略。
+</div>
+
+<h2>4. 未决问题</h2>
+
+<div class="open">
+<strong>4.1 [已废弃] Cron daemon</strong> — 2026-06-17 用户决定不再需要 cron 定时任务, 整个议题从 backlog 移除。
+  gateway-runner 仍然按 spec 形状启动 <code>--mode cron</code> 子进程, slot 状态保持 <code>"down"</code> (实现细节见决策 1.2)。
+  <em>影响:</em> 桌面壳状态栏对 cron 一直 down; desktop-shell 端可选择不显示 cron 槽位。
+</div>
+
+<div class="open">
+<strong>4.1 [P2] 飞书 token 主动刷新 + ack 帧是否加入 MVP?</strong>
+  2.3 / 2.4 偏差里列的两个缺陷。影响生产环境稳定性。
+  <em>建议:</em> W+1 加上; 单测覆盖已经够, 加实现也快 (各 ~20 行)。
+</div>
+
+<div class="open">
+<strong>4.2 [P2] 飞书 escalation / dispatcher 是否重建?</strong>
+  老 boost-me 那些 writer / student-reply 机制是 boost-me 这个产品的核心交互模式。
+  砍掉后, 飞书就是"单聊"——和微信机器人没区别。
+  <em>建议:</em> 跟产品方确认当前 MVP 是否够用; 若否, 安排 W+2 端口老代码 (含 better-sqlite3 依赖引入)。
+</div>
+
+<div class="open">
+<strong>4.3 [P2] desktop-shell 集成计划</strong>
+  gateway-runner 已就绪, 但 spec §4.5 的 Electron 主进程集成 / §4.4 IPC push 通道
+  都没有对应的 PR (那是 wt/hermes-shell worktree 的活)。
+  当前 implementation-notes 不覆盖 hermes-shell 端的工作。
+</div>
+
+<div class="open">
+<strong>4.4 [P2] piBinary 路径校验</strong>
+  <code>gateway-runner</code> 接受任意字符串作为 <code>--pi-binary</code>, 不会校验路径是否存在或可执行。
+  当前调用方是 trusted desktop-shell, 风险低; 但建议加 <code>fs.accessSync(p, X_OK)</code> 校验。
+  <em>不阻塞 MVP, 列入 backlog。</em>
+</div>
+
+<h2>5. 交付记录</h2>
+
+<div class="delivery">
+<strong>5.1 新增文件 (packages/gateway-runner/):</strong>
+<ul>
+  <li><code>package.json</code> — 独立 npm 包 <code>@earendil-works/pi-gateway-runner</code>, zero runtime deps, <code>engines.node &gt;=22.19.0</code></li>
+  <li><code>tsconfig.build.json</code></li>
+  <li><code>vitest.config.ts</code></li>
+  <li><code>.gitignore</code></li>
+  <li><code>README.md</code></li>
+  <li><code>src/index.ts</code> — 公开 <code>GatewaySupervisor</code> + types re-exports</li>
+  <li><code>src/types.ts</code> — GatewayState / LogLine / SpawnSpec / ChildHandle / WebSocketLike / Unsubscribe</li>
+  <li><code>src/supervisor.ts</code> — ProcessSupervisor 类 (200 行左右)</li>
+  <li><code>src/utils/kill-process-tree.ts</code> — 跨平台 SIGTERM/SIGKILL (~30 行副本)</li>
+  <li><code>src/cli-parse.ts</code> — 命令行解析</li>
+  <li><code>src/cli.ts</code> — bin 入口 (start/stop/status/restart)</li>
+  <li><code>test/fakes.ts</code> — FakeChild / FakeLineStream / makeFakeSpawn</li>
+  <li><code>test/types.test.ts</code> (2 cases)</li>
+  <li><code>test/supervisor.test.ts</code> (14 cases)</li>
+  <li><code>test/kill-process-tree.test.ts</code> (6 cases)</li>
+  <li><code>test/cli-parse.test.ts</code> (15 cases)</li>
+  <li><code>test/cli-run.test.ts</code> (9 cases)</li>
+</ul>
+</div>
+
+<div class="delivery">
+<strong>5.2 新增文件 (packages/coding-agent/):</strong>
+<ul>
+  <li><code>src/feishu-config.ts</code> — 端口自老 boost-me, 47 行</li>
+  <li><code>src/feishu-config.test.ts</code> (9 cases)</li>
+  <li><code>src/modes/feishu-socket.ts</code> — 手写飞书 WebSocket 客户端 (300 行)</li>
+  <li><code>src/modes/feishu-socket.fakes.ts</code> — 测试 fakes</li>
+  <li><code>src/modes/feishu-socket.test.ts</code> (10 cases)</li>
+  <li><code>src/modes/feishu-chat-bot.ts</code> — <code>--mode feishu-chat-bot</code> 入口 (~210 行, MVP 简化版)</li>
+  <li><code>src/modes/feishu-chat-bot.fakes.ts</code> — FakeFeishuSocket + FakeSession</li>
+  <li><code>src/modes/feishu-chat-bot.test.ts</code> (16 cases, 包含 4 个错误路径)</li>
+  <li><code>src/cli/args.test.ts</code> (3 cases)</li>
+</ul>
+</div>
+
+<div class="delivery">
+<strong>5.3 修改文件 (packages/coding-agent/):</strong>
+<ul>
+  <li><code>src/cli/args.ts</code> — <code>Mode</code> union + 解析白名单 + help 文本加 <code>feishu-chat-bot</code></li>
+  <li><code>src/core/project-trust.ts</code> — <code>AppMode</code> union 加 <code>"feishu-chat-bot"</code></li>
+  <li><code>src/core/extensions/types.ts</code> — <code>ExtensionMode</code> union 加 <code>"feishu-chat-bot"</code></li>
+  <li><code>src/main.ts</code> — <code>resolveAppMode</code> 加分支; <code>toPrintOutputMode</code> 排除 <code>feishu-chat-bot</code>;
+    派发分支 <code>appMode === "feishu-chat-bot" → runFeishuChatBotMode(runtime)</code></li>
+  <li><code>src/modes/index.ts</code> — re-export <code>runFeishuChatBotMode</code></li>
+  <li><code>src/config.ts</code> — 新增 <code>getFeishuConfigPath()</code></li>
+</ul>
+</div>
+
+<div class="delivery">
+<strong>5.4 测试结果:</strong>
+<ul>
+  <li><strong>gateway-runner:</strong> 46/46 tests pass · coverage 88.5% (cli-parse 98.7%, supervisor 90.3%, kill-process-tree 100%, types 100%)</li>
+  <li><strong>coding-agent (new files):</strong> 39/39 tests pass · coverage 92% (feishu-config 100%, feishu-socket 89%, feishu-chat-bot 96%, args 100%)</li>
+  <li><strong>tsc --noEmit:</strong> 两个包都干净</li>
+  <li><strong>CLI smoke:</strong> <code>node dist/cli.js status</code> → exit 0 + JSON state to stdout</li>
+</ul>
+</div>
+
+<div class="delivery">
+<strong>5.5 代码审查 (code-reviewer subagent):</strong>
+<ul>
+  <li><strong>CRITICAL:</strong> 0 — 无</li>
+  <li><strong>HIGH:</strong> 3 发现, 全部已修:
+    <ol>
+      <li>飞书 token cache 注释与代码不一致 → 更新注释, 解释"用至过期, 早 revoke 时让上层 REST 错误上浮"</li>
+      <li>feishu-chat-bot 在 <code>connect()</code> 抛错时不调用 <code>socket.disconnect()</code> / <code>runtime.dispose()</code> → 包装 try/catch + exit(1)</li>
+      <li><code>setMainChatId</code> / <code>clearMainChatId</code> 绕过 per-chat 锁, 双写 race → admin 路径也走 lock + try/catch sendText</li>
+    </ol>
+  </li>
+  <li><strong>MEDIUM:</strong> 7 发现, 已修 4 个 (replace <code>any</code>、extract <code>isTextPart</code> type guard、<code>toPrintOutputMode</code> 加 <code>never</code> exhaustiveness、ping interval 防御 <code>ws === null</code>); 留 3 个 backlog (piBinary 校验, <code>as never</code> 测试 cast, restartSlot listener cleanup)</li>
+  <li><strong>LOW:</strong> 6 发现, 留待下次实现</li>
+</ul>
+</div>
+
+<div class="delivery">
+<strong>5.6 没有做:</strong>
+<ul>
+  <li>没运行 <code>test.sh</code> (goal 规则)</li>
+  <li>没修改根 <code>package.json</code> 的 <code>workspaces</code> 数组 (已 glob <code>packages/*</code>)</li>
+  <li>没引入新运行时依赖 (无 <code>@larksuiteoapi/node-sdk</code>, 无 <code>cross-spawn</code>)<br>
+    <em>2026-06-16 后续:</em> <code>ws</code> 包已加入 coding-agent dependencies (见 §5.7)。原因: Node 22 内置 WebSocket 不上报 HTTP 4xx/5xx, TLS-inspection 网络下无法诊断。详见 §5.7。</li>
+  <li>没写 ESLint / biome 规则 (focus 在 tsc + vitest 干净)</li>
+  <li>没做 Electron / app-shell 集成 (那是 wt/hermes-shell 的活)</li>
+  <li>没做 memory 系统对接</li>
+  <li>subagent code review 已跑 (见 §5.5)</li>
+</ul>
+</div>
+
+<div class="delivery">
+<strong>5.7 后续: feishu-socket 切换到 <code>ws</code> 包 (2026-06-16):</strong>
+<ul>
+  <li><strong>动机:</strong> 真飞书 e2e 测试发现 Node 22 内置 WebSocket 在 TLS-inspection 网络下表现极差 — 服务器在 WS 升级前返回 HTTP 4xx/5xx 时, globalThis.WebSocket 不上报, 永远卡在 CONNECTING 直到 TCP 超时 (6+ 秒沉默等待)。</li>
+  <li><strong>改动:</strong> default <code>WebSocketImpl</code> 从 <code>new globalThis.WebSocket(url)</code> 切到 <code>new WsCtor(url, opts)</code>。<code>ws</code> 暴露 <code>on("unexpected-response", cb)</code>, 立即报 HTTP 状态。</li>
+  <li><strong>WS endpoint:</strong> <code>/open-apis/socket/v1/connect</code> → <code>/connection/ws</code> (Feishu 2024 改的新路径)。</li>
+  <li><strong>TLS bypass opt-in:</strong> 新增 <code>FEISHU_INSECURE_TLS=1</code> 环境变量, 注入 <code>https.Agent({ rejectUnauthorized: false })</code>。显式开关, 不读全局 <code>NODE_TLS_REJECT_UNAUTHORIZED</code>。production 不应启用。</li>
+  <li><strong>类型:</strong> 新增本地 <code>src/modes/ws.d.ts</code> (~55 行), 避免拉 @types/ws 全套。</li>
+  <li><strong>onclose 归一化:</strong> <code>ws</code> 用位置参数 <code>(code, reason)</code>, globalThis/FakeWs 用 <code>{code, reason}</code> object。impl 里做归一化。</li>
+  <li><strong>测试:</strong> 35/35 pass (前 34 + 新增 1 个验证 default impl 是 <code>ws</code> 的测试)。tsc --noEmit 干净。</li>
+  <li><strong>诊断改善验证:</strong> 之前 <code>globalThis.WebSocket</code> 失败时只显示 <code>[feishu] socket state=error (websocket error)</code>。现在 <code>ws</code> + unexpected-response 报 <code>[feishu] socket state=error (unexpected HTTP 200 OK during WS upgrade)</code>, 立刻知道 endpoint 不存在。</li>
+  <li><strong>真 e2e 结论:</strong> 用 <code>ws</code> + <code>FEISHU_INSECURE_TLS=1</code> 测试了 5 个候选 endpoint, 全部返回 200 HTML 或 404 — 排除 TLS 因素, 之前怀疑是 endpoint 选错。2026-06-17 用户已确认 app <code>cli_aaa25e0eee385cbd</code> 在飞书开放平台「事件订阅」面板里勾选了「使用长连接接收事件」, 该卡点已消除。详见 <code>docs/handoff/2026-06-15-wt-gateway-feishu-session.md</code> "下一步做什么" 章节。</li>
+</ul>
+</div>
+
+<div class="delivery">
+<strong>5.8 后续: 错误路径测试 + ws 依赖补齐 (2026-06-17):</strong>
+<ul>
+  <li><strong>动机:</strong> handoff §"Suggested skills" 明确指出 <code>processMessage</code> → <code>sendText</code> 错误处理是 <code>feishu-chat-bot.ts</code> 唯一没有专属测试的路径; 同时发现 commit <code>86b32d6</code> 把 <code>ws</code> 包当成"已在 package.json 里"提交, 实际 coding-agent 没有声明此 dep, 新鲜 <code>npm install</code> 会失败。</li>
+  <li><strong>改动 1 (测试):</strong> <code>feishu-chat-bot.test.ts</code> 新增 4 个错误路径测试, 总数 12→16:
+    <ol>
+      <li><code>sendText</code> 在普通回复失败 → log + bot 继续, 下条消息仍处理</li>
+      <li><code>sendText</code> 在 <code>/setMain</code> 确认回复失败 → mainChatId 已持久化, 回复跳过, error 记录</li>
+      <li><code>session.prompt</code> 抛错 → handleMessage.catch log "handleMessage failed", bot 继续</li>
+      <li><code>extractReplyText</code> 返回空 (assistant 只输出空白) → log "no reply text for messageId=...", 不调 sendText</li>
+    </ol>
+  </li>
+  <li><strong>改动 2 (fake 扩展):</strong> <code>FakeFeishuSocket</code> 新增 <code>sendTextShouldFail</code> 谓词字段 (按 chatId+text 决定是否抛错)。</li>
+  <li><strong>改动 3 (dep 修复):</strong> <code>packages/coding-agent/package.json</code> dependencies 加 <code>ws@8.21.0</code>, <code>package-lock.json</code> 同步。修复 86b32d6 漏掉的 dep 声明。</li>
+  <li><strong>代码审查:</strong> subagent code review 通过, 1 LOW finding (未用的 <code>promptShouldThrow</code> 参数) 已移除。</li>
+  <li><strong>测试结果:</strong> 16/16 feishu-chat-bot pass; gateway-runner 46/46 pass; tsc --noEmit 干净。</li>
+  <li><strong>Commits:</strong> <code>a41ce6a</code> (docs 整理) + <code>235e88b</code> (ws dep 修复) + <code>b34ca37</code> (错误路径测试), 已 push 到 <code>origin/wt/gateway-feishu</code>。</li>
+</ul>
+</div>
+
+<div class="delivery">
+<strong>5.9 后续: 移除 Cron backlog + 确认飞书长连开关 (2026-06-17):</strong>
+<ul>
+  <li><strong>用户决定:</strong> 不再需要 cron 定时任务, 整个议题从 §4 backlog 移除 (原 4.1 标记为 [已废弃])。</li>
+  <li><strong>用户确认:</strong> app <code>cli_aaa25e0eee385cbd</code> 在飞书开放平台「事件订阅」面板里勾选了「使用长连接接收事件」, 之前 §5.7 提到的"服务器对当前 app 没有长连接路由"卡点已消除。</li>
+  <li><strong>改动:</strong> §4 编号重排 (4.2→4.1, 4.3→4.2, 4.4→4.3, 4.5→4.4); §5.7 措辞更新; 新增 §6 待做报告。</li>
+</ul>
+</div>
+
+<div class="delivery">
+<strong>5.10 后续: 实现飞书 token 主动刷新 + ack 帧 (2026-06-17, §6 4.1):</strong>
+<ul>
+  <li><strong>动机:</strong> §2.3 / §2.4 偏差列的两项 P1 backlog。长会话 (>&nbsp;2h) 在 token 过期瞬间会失败一次 (99991663); 飞书服务端在 3s 后会重发未 ack 的 inbound 帧, 业务侧必须按 messageId 去重, 增加心智负担。</li>
+  <li><strong>改动 1 (ack 帧):</strong> <code>handleFrame</code> 在解析 <code>im.message.receive_v1</code> 成功后, 立即 <code>ws.send(JSON.stringify({type:"ack", message_id: parsed.message_id}))</code>。用帧顶层 <code>message_id</code> (飞书 socket 协议要求), 不是 <code>event.message.message_id</code>。非 receive 事件不发 ack, 避免误 ack pong 之类的帧。失败的 send 不抛 — 让 onclose 处理。</li>
+  <li><strong>改动 2 (token 主动刷新):</strong> 新增 <code>refreshTenantAccessToken()</code> 走 fetch 路径, 跳过 cache 短路。token 拿到后调用 <code>scheduleTokenRefresh(expireSeconds)</code>, 安排 setTimeout 在 80% lifetime 触发; 触发时 fire-and-forget 调 <code>refreshTenantAccessToken</code>, 失败只通过 onState 通知 (不切到 error 态, 旧 token 还有 20% 余量)。<code>disconnect()</code> 调 <code>cancelTokenRefresh()</code> 清掉 timer。</li>
+  <li><strong>测试:</strong> feishu-socket.test.ts 13→15: ① 收到 receive_v1 事件后 sentFrames 含 <code>{type:"ack", message_id:&lt;frame_id&gt;}</code>; ② 非 receive 事件不发 ack; ③ 在 80% lifetime (10s → 8s) 触发刷新, fetchImpl 被调用 2 次; ④ disconnect 在 80% 之前取消刷新, fetchImpl 只调 1 次。全部 15/15 pass。</li>
+  <li><strong>tsc --noEmit:</strong> 干净。</li>
+  <li><strong>设计取舍:</strong> refresh 是 fire-and-forget, 不 await。理由: a) 旧 token 在 20% 余量内仍合法, 任何 in-flight REST 不会因 refresh 而失败; b) 如果 refresh 失败, 下一次 REST 调用会拿到 99991663, 业务侧决定重试或重连 — 跟刷新前行为一致, 不引入新的失败模式。</li>
+  <li><strong>对应 backlog 项:</strong> §4.1 (原 4.2) 关闭, 移到交付记录; §2.3 / §2.4 偏差关闭。</li>
+  <li><strong>Commits:</strong> 跟 docs 改动一并提交 (见 git log)。</li>
+</ul>
+</div>
+
+<div class="delivery">
+<strong>5.11 后续: 真飞书 e2e 复测 — 客户端就绪, server 端路由未就绪 (2026-06-17, §6 4.5):</strong>
+<ul>
+  <li><strong>客户端验证 (本地):</strong> <code>npm run build</code> 跑完 4 个 workspace (tui/ai/agent/coding-agent), 全部 dist 新鲜 (23:27 mtime); tsc --noEmit 干净; 4 个 feishu 测试文件 43/43 pass (feishu-config 9 + args 3 + feishu-socket 15 + feishu-chat-bot 16)。</li>
+  <li><strong>凭证验证 (REST 链路):</strong> <code>POST /open-apis/auth/v3/tenant_access_token/internal</code> 返回 <code>HTTP 200 + {"code":0, "tenant_access_token":"t-g1046...", "expire":7117}</code>。appId/secret 有效, 凭证 + REST 链路正常。</li>
+  <li><strong>TLS 验证:</strong> <code>curl https://open.feishu.cn/connection/ws</code> 完成 TLS 握手拿到 HTTP/2 响应。TLS 链路无问题。</li>
+  <li><strong>WS upgrade 失败 (server 端):</strong> <code>curl -i https://open.feishu.cn/connection/ws</code> 返回 <code>HTTP/2 200 + content-type: text/html; charset=utf-8</code>, body 含 <code>&lt;div class="open-platform-desc"&gt;The page does not exist.&lt;/div&gt;</code>。这是飞书开放平台通用 fallback 页面, <em>不是</em> WS 升级响应。</li>
+  <li><strong>bot 启动 log:</strong> <code>[feishu] state=connecting</code> → <code>[feishu] state=error (Unexpected server response: 200)</code>。bot 进程 6s 内退出。日志: <code>/tmp/feishu-bot.log</code>。</li>
+  <li><strong>对比 handoff §"真 e2e 结论" 2026-06-15:</strong> 当时 5 个候选 endpoint 全部 200 HTML / 404。2026-06-17 用户确认后台勾选"使用长连接接收事件", 期望 server 端 <code>/connection/ws</code> 路由就绪。复测结果: <em>server 端路由状态未变</em>, 仍返回 "page does not exist" HTML。</li>
+  <li><strong>用户指示:</strong> 后台已配好, 不准再质疑这点。当前卡点归到 server 端路由刷新延迟 / 配置同步。</li>
+  <li><strong>客户端实现完整 (本分支 86ceddb 状态):</strong> 飞书协议层 (ws 包 + ack 帧 + token 主动刷新) + session 管理层 (feishu-chat-bot read+reply 循环) 全部就绪, 单测覆盖到位; 一旦 server 端路由就绪, 立即可重跑 e2e。</li>
+  <li><strong>重跑命令 (server 就绪后):</strong> <code>source /tmp/feishu-env.sh &amp;&amp; nohup node packages/coding-agent/dist/cli.js --mode feishu-chat-bot &gt;/tmp/feishu-bot.log 2&amp;1 &amp;</code> → 等 5s → <code>cat /tmp/feishu-bot.log</code> 期望 <code>state=connected</code>。</li>
+  <li><strong>§4.5 状态:</strong> 客户端已 DONE, 卡在 server 路由。等 server 同步后即时复跑。</li>
+</ul>
+</div>
+
+<div class="delivery">
+<strong>5.12 后续: 用 @larksuiteoapi/node-sdk 替换手写 socket, e2e 验证通过 (2026-06-17, §6 4.5):</strong>
+<ul>
+  <li><strong>动机:</strong> §5.11 复测确认手写 socket 走 <code>/connection/ws</code> 静态 endpoint, server 端始终返回 "The page does not exist" HTML 200。用户指出老 boost-me (/Users/xzc/Downloads/boost-me) 走 <code>@larksuiteoapi/node-sdk</code> 的 <code>LarkChannel</code> 已经验证可用。SDK 内部走两步握手: 先 POST <code>/callback/ws/endpoint</code> 拿动态 URL, 再连 <code>wss://msg-frontier.feishu.cn/ws/v2?fpid=...&amp;device_id=...&amp;service_id=...&amp;ticket=...</code>。实测确认端点就绪:
+    <pre>POST https://open.feishu.cn/callback/ws/endpoint
+{"AppID":"cli_aaa25e0eee385cbd","AppSecret":"..."}
+→ 200 { "code":0, "data": { "URL": "wss://msg-frontier.feishu.cn/ws/v2?fpid=493&aid=552564&device_id=...&service_id=33554678&ticket=...", "ClientConfig": {...} } }</pre>
+  </li>
+  <li><strong>改动 1 (依赖):</strong> <code>packages/coding-agent/package.json</code> 加 <code>"@larksuiteoapi/node-sdk": "1.66.0"</code> (对齐 boost-me, 已实测可用)。</li>
+  <li><strong>改动 2 (socket 重写):</strong> <code>feishu-socket.ts</code> 525 行 → ~190 行薄包装。内部 <code>new LarkChannel({appId, appSecret, transport:"websocket", handshakeTimeoutMs:10_000})</code>, 桥接 <code>channel.on("message"|"error"|"reconnecting"|"reconnected")</code> → 内部 state machine。公共 API (<code>FeishuSocket</code> / <code>FeishuInboundMessage</code> / <code>createFeishuSocket</code> / <code>FeishuSocketState</code>) 保持兼容, <code>feishu-chat-bot.ts</code> 业务逻辑零改动。</li>
+  <li><strong>改动 3 (测试删除):</strong> <code>feishu-socket.test.ts</code> (15 tests, 全测手写协议层 tenant_access_token / ack 帧 / ping / refresh / <code>/connection/ws</code> URL) + <code>feishu-socket.fakes.ts</code> + <code>src/modes/ws.d.ts</code> 全部删除 — 这些逻辑下沉到 SDK。</li>
+  <li><strong>改动 4 (保留):</strong> <code>feishu-chat-bot.test.ts</code> 16 tests 全过 (业务流程: prompt + lock + /setMain + SIGTERM + 错误处理), <code>feishu-config.test.ts</code> 9 + <code>args.test.ts</code> 3 不变。FakeFeishuSocket 接口跟新 FeishuSocket 公共 API 兼容, 不用改。</li>
+  <li><strong>测试结果:</strong> 28/28 pass (feishu-config 9 + args 3 + feishu-chat-bot 16), tsc --noEmit 干净, <code>npm run build</code> 全部 workspace dist 新鲜。</li>
+  <li><strong>e2e 验证 (2026-06-17 23:46):</strong>
+    <pre>$ FEISHU_APP_ID=cli_aaa25e0eee385cbd \
+  FEISHU_APP_SECRET=... \
+  node packages/coding-agent/dist/cli.js --mode feishu-chat-bot
+[feishu] starting feishu chat bot (appId=cli_aaa25e0eee385cbd)
+[feishu] socket state=connecting
+[feishu] socket state=connected
+  (持续运行 25s 后收到 SIGTERM)
+[feishu] received SIGTERM, shutting down...
+[feishu] socket state=disconnected</pre>
+    完整 happy path: connecting → connected → 持续 idle → 优雅退出。
+  </li>
+  <li><strong>Commits:</strong> 待 push (见 git log)。</li>
+  <li><strong>§4.5 状态:</strong> DONE。e2e 验证通过, 客户端实现对齐 boost-me。下一步: 用飞书 app 实测发消息-收 reply (需手动)。</li>
+  <li><strong>§2.3 / §2.4 偏差 状态:</strong> ack 帧 / token 主动刷新由 SDK 内部负责 (LarkChannel / WSClient 内置 pingTimeout + 消息去重), 我们不再直接维护这层逻辑。偏差关闭但实现路径从"自己写"改为"依赖 SDK"。</li>
+  <li><strong>§1.5 决策 状态:</strong> 旧的"fake timers 用 globalThis.setTimeout" 不再相关 (代码已删)。新增隐式决策: "飞书长连协议层交给官方 SDK, 不自己重写"。</li>
+</ul>
+</div>
+
+<div class="delivery">
+<strong>5.13 后续: 飞书 app 端到端实测通过 (2026-06-17, §6 4.5 闭环):</strong>
+<ul>
+  <li><strong>实测结论:</strong> 用户在自己的飞书 app 里给 bot 发消息, 收到 LLM 生成的回复。完整的 inbound → session.prompt → extractReplyText → sendText 闭环工作。</li>
+  <li><strong>实测意义:</strong> §4.5 的"客户端就绪 + server 端路由就绪"现在升级为"端到端就绪": <code>feishu-chat-bot</code> 模式的 read+reply 循环可以接住真用户消息, 业务流端到端可用。</li>
+  <li><strong>未验证 (待后续):</strong> /setMain /cancelMain 命令(本地 16 个 fake 测试已覆盖, 但需要真飞书 app 输入 /setMain 实测); SIGTERM 在生产 supervisor 下触发的 graceful shutdown(本地手测通过); 飞书 user-bot 多轮对话(本次只测了单轮一问一答)。</li>
+  <li><strong>后续 backlog 不变:</strong> §4.2 escalation / dispatcher / writer 权限(产品方待确认); §4.3 desktop-shell 集成(等 wt/hermes-shell); §4.4 piBinary 路径校验(P2)。</li>
+</ul>
+</div>
+
+<hr>
+
+<h2>6. 待做报告 (2026-06-17)</h2>
+
+<table>
+<thead>
+<tr><th>#</th><th>主题</th><th>优先级</th><th>预估</th><th>影响范围</th><th>前置依赖</th><th>备注</th></tr>
+</thead>
+<tbody>
+<tr>
+  <td>4.1</td>
+  <td>飞书 token 主动刷新 + ack 帧</td>
+  <td><span class="tag tag-done">DONE</span></td>
+  <td>~40 行 + 4 测试</td>
+  <td>coding-agent/src/modes/feishu-socket.ts</td>
+  <td>无</td>
+  <td><strong>2026-06-17 完成。</strong> §5.10。关闭 §2.3 / §2.4 偏差。</td>
+</tr>
+<tr>
+  <td>4.2</td>
+  <td>飞书 escalation / dispatcher / writer 权限重建</td>
+  <td><span class="tag tag-p1">P1</span></td>
+  <td>~300 行 + croner + better-sqlite3</td>
+  <td>coding-agent/src/modes/feishu-chat-bot.ts + 新增 chat-store.ts</td>
+  <td>产品方确认 MVP 是否够用</td>
+  <td>当前是"单聊", 跟微信机器人无异。建议先确认产品意图再投入。</td>
+</tr>
+<tr>
+  <td>4.3</td>
+  <td>desktop-shell 集成 (Electron 主进程 + IPC push 通道)</td>
+  <td><span class="tag tag-p1">P1</span></td>
+  <td>~1 周</td>
+  <td>wt/hermes-shell worktree</td>
+  <td>本 worktree 已就绪, 等 hermes-shell 接入</td>
+  <td>不在本 worktree scope; 仅作为交接项保留。</td>
+</tr>
+<tr>
+  <td>4.4</td>
+  <td><code>piBinary</code> 路径校验</td>
+  <td><span class="tag tag-p2">P2</span></td>
+  <td>~10 行 + 2 测试</td>
+  <td>packages/gateway-runner/src/cli-parse.ts + supervisor.ts</td>
+  <td>无</td>
+  <td>当前调用方是 trusted desktop-shell, 风险低; 不阻塞 MVP。</td>
+</tr>
+<tr>
+  <td>4.5</td>
+  <td>真飞书长连 e2e 验证</td>
+  <td><span class="tag tag-done">DONE</span></td>
+  <td>半天 (手动)</td>
+  <td>飞书后台 + 本地 feishu-chat-bot</td>
+  <td>SDK 替换 + server 路由就绪 (2026-06-17)</td>
+  <td><strong>2026-06-17 完成。</strong> §5.12 + §5.13。client→server→idle→SIGTERM + 飞书 app 发消息收到回复 happy path 全部通过。</td>
+</tr>
+</tbody>
+</table>
+
+<p><strong>优先级定义:</strong></p>
+<ul>
+  <li><span class="tag tag-p1">P1</span> — 阻塞生产可用 / 阻塞 desktop-shell 端到端, 本周内安排</li>
+  <li><span class="tag tag-p2">P2</span> — 改进项, 不阻塞当前交付, 排进 W+1 / W+2</li>
+</ul>
+
+<p><strong>推荐下一步顺序:</strong></p>
+<ol>
+  <li><strong>立刻:</strong> 4.5 真飞书 e2e 验证 (用户已确认长连开关, 跑通即收尾 §5.7 卡点)。</li>
+  <li><strong>本周末前:</strong> 4.1 token 刷新 + ack 帧 (单测已就位, 实现简单)。</li>
+  <li><strong>W+1:</strong> 跟产品方确认 4.2 是否进 MVP; 如不, 标 P3 推迟到 W+2+。</li>
+  <li><strong>持续:</strong> 4.3 等 hermes-shell worktree 主动拉起; 4.4 看 P1 是否被压到再决定。</li>
+</ol>
+
+<hr>
+
+<p style="color: #586069; font-size: 0.9em;">
+  最后更新: 2026-06-17 · 由 <code>wt/gateway-feishu</code> 分支上的 neat-freak 同步生成（§5.8 / §5.9 / §5.10 / §5.11 / §5.12 / §5.13 / §6）。
+</p>
+
+</body>
+</html>
