@@ -10,7 +10,7 @@
 
 import { EventEmitter } from "node:events";
 import { Writable, Readable } from "node:stream";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
@@ -61,6 +61,9 @@ vi.mock("node:child_process", () => ({
 }));
 
 import { PiRpcClient } from "../../src/main/pi-client";
+import { spawn } from "node:child_process";
+
+const mockedSpawn = vi.mocked(spawn);
 
 function setupFake() {
 	currentFake = makeFakeChild();
@@ -899,6 +902,88 @@ describe("PiRpcClient", () => {
 			await dp;
 			expect(trashed).toContain(filePath);
 			expect(internal.metadata.has(id)).toBe(false);
+		});
+	});
+
+	// ------------------------------------------------------------------
+	// USER.md / SOUL.md (req-7)
+	//
+	// The vendored Pi supports a `--append-system-prompt` flag; the
+	// app-shell pre-loads USER.md and SOUL.md (from the agent dir /
+	// config dir) and forwards the formatted XML blocks as the flag
+	// value when spawning the RPC subprocess. The renderer can later
+	// surface the loaded status via `PiStatus.userSoulStatus`.
+	// ------------------------------------------------------------------
+
+	describe("USER.md / SOUL.md (req-7)", () => {
+		let homeDir: string;
+		beforeEach(() => {
+			mockedSpawn.mockClear();
+			homeDir = mkdtempSync(join(tmpdir(), "pi-client-user-soul-"));
+			mkdirSync(join(homeDir, ".pi", "agent"), { recursive: true });
+		});
+		afterEach(() => {
+			rmSync(homeDir, { recursive: true, force: true });
+		});
+
+		it("spawns the CLI with --append-system-prompt when USER.md is present", async () => {
+			writeFileSync(join(homeDir, ".pi", "agent", "USER.md"), "User profile.");
+			const fake = setupFake();
+			const client = new PiRpcClient({
+				cwd: "/test",
+				cliPath: "/fake/cli.js",
+				userSoulConfig: { homedir: homeDir },
+			});
+			await create(fake, client, "a");
+			// Force the lazy spawn.
+			await new Promise((r) => setTimeout(r, 0));
+			const spawnArgs = mockedSpawn.mock.calls[0]?.[1] as string[] | undefined;
+			expect(spawnArgs).toBeDefined();
+			const idx = spawnArgs!.indexOf("--append-system-prompt");
+			expect(idx).toBeGreaterThanOrEqual(0);
+			expect(spawnArgs![idx + 1]).toContain("<user_context>");
+			expect(spawnArgs![idx + 1]).toContain("User profile.");
+		});
+
+		it("spawns the CLI without --append-system-prompt when neither file exists", async () => {
+			const fake = setupFake();
+			const client = new PiRpcClient({
+				cwd: "/test",
+				cliPath: "/fake/cli.js",
+				userSoulConfig: { homedir: homeDir },
+			});
+			await create(fake, client, "a");
+			await new Promise((r) => setTimeout(r, 0));
+			const spawnArgs = mockedSpawn.mock.calls[0]?.[1] as string[] | undefined;
+			expect(spawnArgs).toBeDefined();
+			expect(spawnArgs).not.toContain("--append-system-prompt");
+		});
+
+		it("getStatus surfaces userSoulStatus with the discovered files", async () => {
+			writeFileSync(join(homeDir, ".pi", "agent", "USER.md"), "User profile.");
+			const fake = setupFake();
+			const client = new PiRpcClient({
+				cwd: "/test",
+				cliPath: "/fake/cli.js",
+				userSoulConfig: { homedir: homeDir },
+			});
+			await create(fake, client, "a");
+			const status = client.getStatus();
+			expect(status.userSoulStatus).toEqual({
+				hasUserContext: true,
+				hasAgentSoul: false,
+			});
+		});
+
+		it("does not pass --append-system-prompt when userSoulConfig is omitted", async () => {
+			const fake = setupFake();
+			// No userSoulConfig at all — default behaviour (legacy callers).
+			const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
+			await create(fake, client, "a");
+			await new Promise((r) => setTimeout(r, 0));
+			const spawnArgs = mockedSpawn.mock.calls[0]?.[1] as string[] | undefined;
+			expect(spawnArgs).toBeDefined();
+			expect(spawnArgs).not.toContain("--append-system-prompt");
 		});
 	});
 });

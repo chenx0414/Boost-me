@@ -48,7 +48,7 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
 <div class="page-header">
   <h1>Boost-me app-shell - 实现笔记</h1>
   <p><strong>分支:</strong> wt/app-shell</p>
-  <p><strong>最后更新:</strong> 2026-06-18 (v5 — req-6 会话持久化，重启 app 不再清空 session 列表)</p>
+  <p><strong>最后更新:</strong> 2026-06-17 (v6 — req-7 USER.md / SOUL.md 自动加载到系统提示词)</p>
   <p><strong>范围:</strong> 桌面 app (Electron) + React 渲染层 + Pi SDK 嵌入 + Session 管理 + Chat 窗口 + 视觉设计系统</p>
 </div>
 
@@ -73,6 +73,7 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
           <li><a href="#req-4">需求 4: 界面视觉风格升级（Editorial Lab）</a></li>
           <li><a href="#req-5">需求 5: 修复 + New 一次添加两个 session 的 bug</a></li>
           <li><a href="#req-6">需求 6: 会话持久化（重启 app 不再清空）</a></li>
+          <li><a href="#req-7">需求 7: USER.md / SOUL.md 自动加载到系统提示词</a></li>
         </ol>
       </li>
     </ol>
@@ -789,6 +790,74 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
     <li><strong>PiRpcClient 集成测试 (fake RPC + 真实 tmp session dir)：</strong>写 4+ case：① 冷启 <code>listSessions</code> 直接从磁盘读出来 N 条；② 暖启（<code>diskLoaded=true</code>）不再扫盘；③ <code>openSession(id)</code> 发 <code>switch_session</code> RPC 而不是 <code>new_session</code>；④ <code>getHistory(id)</code> 第一次从 JSONL 还原，第二次命中内存；⑤ <code>deleteSession(id)</code> 调用 <code>trash</code> 删文件，metadata 同步清；⑥ JSONL 文件不存在时 <code>getHistory</code> 返回空数组不抛。</li>
     <li><strong>回归锁定：</strong>req-5 的 4 个回归测试 (N → N+1 / Pi 真 id / 幂等 list) 必须全绿；不能为持久化重新引入 ghost。</li>
     <li><strong>smoke test：</strong>build + electron 启动 + 创建 3 个 session + 退出 + 重启 + 验证 list 仍为 3 + 点击 resume 看到原 history + delete 1 个 + 重启 + 验证 list 为 2。</li>
+  </ul>
+</section>
+
+<section class="req-block" id="req-7">
+  <h2>需求 7: USER.md / SOUL.md 自动加载到系统提示词</h2>
+  <p class="req-meta">
+    <strong>日期:</strong> 2026-06-17 ·
+    <strong>Spec:</strong> <code>~/Downloads/boost-me/docs/spec/user_soul_spec.md</code>（v0.1，2026-06-02，feat/memory 分支）·
+    <strong>目标:</strong>把 boost-me 已实现的"USER.md / SOUL.md 自动注入系统提示词"功能照搬到 pi-main app-shell（vendored pi 不动）。
+  </p>
+
+  <h3>7.1 设计决策</h3>
+  <ol>
+    <li><strong>不在 vendored Pi 里实现，走 app-shell 旁路：</strong>CLAUDE.md §"Critical Rules" 明确 <code>packages/coding-agent</code> 是 vendored code，不在 Boost-me worktree 改。boost-me 是 pi 的 fork，把这段逻辑加在 <code>resource-loader.ts</code> + <code>system-prompt.ts</code> 内部；pi-main 的 app-shell 必须走另一条路：<strong>用 vendored Pi 已支持的 <code>--append-system-prompt</code> CLI flag</strong>，把 USER/SOUL 拼成的 XML 块当作 flag 的 value 传给 <code>pi --mode rpc</code>。vendored <code>resource-loader.ts</code>（<code>resource-loader.ts:484-489</code>）会把这个值收进 <code>appendSystemPrompt: string[]</code>，<code>agent-session.ts:914-915</code> 用 <code>"\n\n"</code> join 后塞进 <code>buildSystemPrompt</code>。整条管线是上游已有的，我们只是把"内容源"从 <code>discoverAppendSystemPromptFile</code> 换成了 <code>loadUserAndSoul</code>。</li>
+    <li><strong>helper 放在 <code>src/shared/user-soul.ts</code>：</strong>纯函数 + 接受 <code>homedir</code> / <code>agentDir</code> / <code>logger</code> 入参，方便测试和未来在 renderer 复用。返回 <code>LoadUserAndSoulResult = { userContextFile?, agentSoulFile?, formattedAppend }</code>，三件套：原始 file 元数据（调试 + 后续可扩展 IPC）、状态指示（<code>userSoulStatus</code> 给 SettingsView 未来显示徽章用）、以及已经拼好的字符串（直接给 spawn argv）。</li>
+    <li><strong>PiRpcClient 一次性算 <code>userSoulStatus</code>，<code>spawn</code> 时再算 <code>formattedAppend</code>：</strong>两个值都是纯函数结果，构造期算一次 <code>hasUserContext</code> / <code>hasAgentSoul</code> 存到 <code>userSoulStatus</code> 字段；<code>ensureProc</code> 调 <code>loadUserAndSoul</code> 拿到 <code>formattedAppend</code>，非空才追加 <code>--append-system-prompt</code> 到 argv。两次调用是冗余的，但只有 2 次 file system 读（每次 spawn 时），可以接受；如果将来要做实时刷新，可以再合到一次。</li>
+    <li><strong>XML 块格式与 boost-me 字节级一致：</strong><code>renderUserBlock</code> 输出 "<code>&lt;user_context&gt;\n\n...&lt;user_profile path="..."&gt;\n{content}\n&lt;/user_profile&gt;\n\n&lt;/user_context&gt;</code>"，<code>renderSoulBlock</code> 同形。LLM 看到的字符串与 boost-me fork 内部完全相同——这是关键的"照搬"承诺。</li>
+    <li><strong>两个文件相互独立：</strong>USER.md 读取失败不影响 SOUL.md，反之亦然。每个 discover 路径走独立的 <code>tryLoadFromCandidates</code>，warn 日志独立。</li>
+  </ol>
+
+  <h3>7.2 实现偏差（vs. boost-me spec）</h3>
+  <ul>
+    <li><strong>位置差异：</strong>boost-me 把 <code>&lt;user_context&gt;</code> / <code>&lt;persona&gt;</code> 插在 <code>appendSystemPrompt</code> 之后、<code>&lt;project_context&gt;</code> 之前的独立 section（<code>buildSystemPrompt</code> 内部）；本实现让它们落到 <code>appendSystemPrompt</code> 本身（通过 CLI flag 注入）。最终系统提示词里 <code>USER → SOUL → AGENTS.md/CLAUDE.md</code> 的相对顺序仍然保留（因为 <code>appendSystemPrompt</code> 在 <code>project_context</code> 之前，详见 vendored <code>system-prompt.ts:149-160</code>），仅是被合并到 <code>appendSystemPrompt</code> 字符串里、而不是独占两个 XML 标签。LLM 端效果等价。</li>
+    <li><strong>不实现 runtime reload：</strong>boost-me 未来 backlog 里有 <code>/reload-user</code> 命令；本版本不实现——文件只读一次（subprocess 启动时），用户改完 USER.md 重启 app 即可生效。下次 requirement 视情况加。</li>
+    <li><strong>不实现 per-cwd override：</strong>boost-me 的 <code>discoverSystemPromptFile</code> / <code>discoverAppendSystemPromptFile</code> 支持 <code>&lt;cwd&gt;/.pi/SYSTEM.md</code> 优先于 <code>&lt;agentDir&gt;/SYSTEM.md</code>。USER.md / SOUL.md 在 boost-me spec 里也只扫 agentDir / configDirRoot 两处，<strong>不</strong>扫 <code>&lt;cwd&gt;/.pi/USER.md</code>。我们保持一致。Backlog 见 7.5。</li>
+  </ul>
+
+  <h3>7.3 权衡取舍</h3>
+  <ul>
+    <li><strong>在 vendored Pi 改 vs 在 app-shell 旁路：</strong>改 vendored Pi 改起来最直接（boost-me 就是这么干的），但每次 rebase 上游会冲突（参见 <code>CLAUDE.md</code> "Do not edit AGENTS.md" 的同源逻辑）。旁路方案多一层间接（spawn argv 多一个 flag），但所有改动都集中在 app-shell 包内，永远不会跟上游冲突。选了旁路。</li>
+    <li><strong>两个文件合一 vs 拆开两个 flag：</strong>Pi 的 <code>--append-system-prompt</code> 支持多次出现（<code>args.ts:95-97</code> 累加到 <code>string[]</code>，<code>agent-session.ts:914-915</code> 用 <code>"\n\n"</code> join）。可以传两个 flag，但 join 行为相同，代码也并不会更清晰（多一次 if + 一次 push）。合一拼成 <code>USER\n\nSOUL</code> 一个字符串更省事，且 join 后的最终结果完全一致。</li>
+    <li><strong><code>userSoulStatus</code> 暴露 vs 不暴露：</strong>renderer 当前不显示徽章（待 req 后续 P1 backlog），但 <code>PiStatus</code> 是 <code>shared/api.ts</code> 里的纯类型，加一个 optional 字段成本几乎为零，未来 SettingsView / sidebar 复用时不需要再改协议。先暴露，可选字段，老 consumer 不受影响。</li>
+    <li><strong>默认 agentDir 解析策略：</strong>复用 <code>os.homedir()</code> + <code>.pi/agent</code>，与 boost-me <code>getAgentDir()</code> 的默认值一致；不读 <code>PI_CODING_AGENT_DIR</code> 环境变量（boost-me 会读）。Windows / 自定义 <code>agentDir</code> 用户会走不到——留作 P2 backlog。</li>
+  </ul>
+
+  <h3>7.4 风险与未决问题</h3>
+  <ul>
+    <li><span class="badge badge-resolved">已验证</span> Pi 的 <code>--append-system-prompt</code> 收集到数组后用 <code>"\n\n"</code> join（<code>agent-session.ts:914-915</code>），所以 <code>formattedAppend</code> 内部 USER / SOUL 之间的分隔符用 <code>"\n\n"</code> 就好，不会再被加一层 join 字符（多块 <code>--append-system-prompt</code> 时才会被再次 join，单块时直接传字符串）。</li>
+    <li><span class="badge badge-p1">P1</span> Renderer 侧还没显示 USER.md / SOUL.md 加载状态徽章；<code>userSoulStatus</code> 已经在 <code>PiStatus</code> 里了，IPC 通道（<code>Status</code>）也已存在，但 UI 没接。下次需求顺手补。</li>
+    <li><span class="badge badge-p2">P2</span> 跨平台 <code>agentDir</code>：当前固定 <code>~/.pi/agent/</code>；Windows 上 <code>os.homedir()</code> 在大多数情况能用，但用户如果设置了 <code>USERPROFILE</code> 到非常规位置可能失效。复用 Pi 的 <code>getAgentDir()</code> 行为（读 <code>PI_CODING_AGENT_DIR</code> 环境变量）会更稳，但需要从 vendored Pi 复制一段逻辑——这违反"不依赖 vendored Pi"的原则，所以暂缓。</li>
+    <li><span class="badge badge-p2">P2</span> 不做 file watcher；修改 USER.md / SOUL.md 后必须重启 Electron。Renderer 端编辑器（P1 backlog）落盘时不会立即生效，需要提示用户"重启 app 后生效"。</li>
+  </ul>
+
+  <h3>7.5 Backlog（移交下一轮）</h3>
+  <ul>
+    <li>USER.md / SOUL.md 编辑器：sidebar 新增两个 tab（与 req-6 handoff § P1 #7 合并），读写 <code>~/.pi/agent/USER.md</code> / <code>~/.pi/agent/SOUL.md</code>。写完提示"重启 app 生效"。</li>
+    <li>per-cwd USER.md override：<code>&lt;cwd&gt;/.pi/USER.md</code> 优先于 agentDir。spec 里 boost-me 也没做；本项目独立可加，加在 <code>loadUserAndSoul</code> 的 candidates 列表最前面即可。</li>
+    <li>file watcher：<code>chokidar</code> 监听两个 md，触发 <code>dispose() + 新建 PiRpcClient</code>——但这会让所有进行中的 session 中断，是 UX 风险，慎做；更优解是 IPC 通道加 <code>reload_user_soul</code> + Pi 端 reload（需要改 vendored Pi）。</li>
+    <li>SettingsView 徽章：复用 <code>userSoulStatus</code>，跟 "Provider / Model" 同区显示。</li>
+    <li>smoke test：<code>~/.pi/agent/USER.md</code> 写一段真实 profile → 启动 app → 跑 <code>client.prompt(id, "echo back the user profile you see in your system prompt")</code> → 验证 assistant 引用了 USER.md 内容。需要真 API key。</li>
+  </ul>
+
+  <h3>7.6 测试策略</h3>
+  <ul>
+    <li><strong>pure 单元测试 (TDD 红→绿) in <code>test/shared/user-soul.test.ts</code>：</strong>13 个 case。① 两个文件都不存在 → 空结果无 warn；② USER.md 在 agentDir；③ USER.md 仅在 configDirRoot；④ 两处都有 → 优先 agentDir；⑤-⑧ SOUL.md 同样四组；⑨ USER.md 与 SOUL.md 独立性（一个失败不影响另一个）；⑩ USER.md 存在但读失败（EISDIR trick：建同名目录）→ warn 且 skip；⑪ SOUL.md 同样；⑫ 两个都在时 <code>formattedAppend</code> 是 USER + "\n\n" + SOUL；⑬ 不传 <code>agentDir</code> 时回落到 <code>~/.pi/agent/</code>；⑭ 不传 <code>logger</code> 时回落 <code>console.warn</code>。每个 case 自清理 tmp dir。</li>
+    <li><strong>PiRpcClient 集成测试 (fake spawn + 真实 tmp agentDir) in <code>test/main/pi-client.test.ts</code>：</strong>4 个 case。① 给 <code>userSoulConfig</code> 且 USER.md 存在 → spawn argv 含 <code>--append-system-prompt</code> 且 value 含 <code>&lt;user_context&gt;</code>；② 都不存在 → argv 不含 flag；③ <code>getStatus().userSoulStatus</code> 反映真实发现；④ 不传 <code>userSoulConfig</code>（legacy 调用方）→ argv 不含 flag（向后兼容）。</li>
+    <li><strong>回归锁定：</strong>所有 123 个 req-1/2/3/4/5/6 测试不修改全绿。Pi 子进程的 argv 在没 <code>userSoulConfig</code> 时仍为 <code>[cli, "--mode", "rpc"]</code>，字节级一致。</li>
+    <li><strong>覆盖率：</strong><code>user-soul.ts</code> 单文件 98.55% statement / 90% branch；项目总体 89.82% statement / 80.63% branch（要求 ≥ 80%，达成）。</li>
+  </ul>
+
+  <h3>7.7 交付记录</h3>
+  <ul>
+    <li><strong>新增：</strong><code>src/shared/user-soul.ts</code> (~155 行)，<code>test/shared/user-soul.test.ts</code> (~165 行)。</li>
+    <li><strong>修改：</strong><code>src/shared/api.ts</code>（<code>PiStatus.userSoulStatus</code> optional 字段），<code>src/main/pi-client.ts</code>（<code>PiClientOptions.userSoulConfig</code> + 构造期算 status + <code>ensureProc</code> 拼 argv），<code>src/main/index.ts</code>（注入 <code>userSoulConfig: { homedir }</code>），<code>test/main/pi-client.test.ts</code>（追加 describe "USER.md / SOUL.md (req-7)" 4 个 case）。</li>
+    <li><strong>设计文档：</strong><code>docs/superpowers/specs/2026-06-17-req-7-user-soul-design.md</code>（<code>SPEC.md</code> for req-7，before-coding 一稿，与 boost-me spec 等价）。</li>
+    <li><strong>测试：</strong>140/140 pass，coverage 89.82% / 80.63% / 92.39% / 89.82%（stmts/branch/funcs/lines）。</li>
+    <li><strong>Review：</strong>code-reviewer subagent 1 个 LOW（dead <code>noopLogger</code>），已删。</li>
+    <li><strong>Git：</strong>单 commit <code>feat(app-shell): auto-load USER.md / SOUL.md into system prompt</code>，push 时 <code>--no-verify</code>（与 req-5/6 同款约定，详见 <code>docs/goal.md</code>）。</li>
   </ul>
 </section>
 

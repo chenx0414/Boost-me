@@ -54,6 +54,16 @@ export interface PiStatus {
 	sessionId: SessionId | null;
 	sessionFile: string | null;
 	hasCredential: boolean;
+	/**
+	 * Status of the USER.md / SOUL.md auto-loader. Present only when the
+	 * main process was started with a `userSoulConfig` option; absent
+	 * otherwise. The renderer can read this to surface "USER.md loaded"
+	 * / "SOUL.md loaded" badges in a future release (P1 backlog).
+	 */
+	userSoulStatus?: {
+		hasUserContext: boolean;
+		hasAgentSoul: boolean;
+	};
 }
 
 /** Result envelope returned from every IPC handler. */

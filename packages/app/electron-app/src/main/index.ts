@@ -28,7 +28,15 @@ async function bootstrap(): Promise<void> {
 	// Pi's per-cwd session dir. Resolved here (not inside PiRpcClient)
 	// so the test suite can pass a tmp dir without touching the OS env.
 	const sessionDir = defaultSessionDir(homedir(), cwd);
-	const pi = new PiRpcClient({ cwd, sessionDir });
+	// req-7: auto-load USER.md / SOUL.md (if present) and forward to Pi
+	// as `--append-system-prompt` so every spawned session has the
+	// user's profile and Pi's persona in its system prompt. See
+	// `src/shared/user-soul.ts` for the discovery order.
+	const pi = new PiRpcClient({
+		cwd,
+		sessionDir,
+		userSoulConfig: { homedir: homedir() },
+	});
 	const store = new SessionStore(pi, { cwd, fallbackName: "New chat" });
 
 	mainWindow = createMainWindow({

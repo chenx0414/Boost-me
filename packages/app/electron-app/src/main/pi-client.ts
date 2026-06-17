@@ -34,6 +34,7 @@ import { fileURLToPath } from "node:url";
 import type { ChatMessage, ChatUpdateEvent, PiStatus, SessionId, SessionInfo } from "../shared/api";
 import { newId, assistantIdFor } from "../shared/messages";
 import { scanSessionDir, toSessionInfo, parseSessionHistory, type InternalSession } from "../shared/sessions";
+import { loadUserAndSoul, type LoadUserAndSoulOptions, type LoadUserAndSoulResult } from "../shared/user-soul";
 
 const execFileAsync = promisify(execFile);
 
@@ -80,6 +81,16 @@ export interface PiClientOptions {
 	 * the call without spawning a subprocess.
 	 */
 	trash?: (filePath: string) => Promise<void>;
+	/**
+	 * Optional configuration for the USER.md / SOUL.md auto-loader.
+	 * When provided, the client reads `~/.pi/agent/USER.md` and
+	 * `~/.pi/agent/SOUL.md` (or the explicit `agentDir` override) at
+	 * subprocess-spawn time and forwards their content to Pi via the
+	 * `--append-system-prompt` flag. See `src/shared/user-soul.ts` for
+	 * the discovery order and XML-block format. When omitted, no
+	 * auto-loading happens (legacy / test default).
+	 */
+	userSoulConfig?: LoadUserAndSoulOptions;
 }
 
 export type ChatObserver = (event: ChatUpdateEvent) => void;
@@ -172,6 +183,14 @@ export class PiRpcClient implements PiClient {
 	private readonly cliPath: string;
 	private readonly sessionDir: string | undefined;
 	private readonly trash: (filePath: string) => Promise<void>;
+	private readonly userSoulConfig: LoadUserAndSoulOptions | undefined;
+	/**
+	 * Pre-computed USER.md / SOUL.md status for `getStatus().userSoulStatus`.
+	 * Computed once at construction (the same `loadUserAndSoul` result is
+	 * also used in `ensureProc` to build the spawn argv). The renderer
+	 * consumes the status without re-reading the disk.
+	 */
+	private readonly userSoulStatus: { hasUserContext: boolean; hasAgentSoul: boolean } | undefined;
 	private readonly metadata: Map<SessionId, InternalSession> = new Map();
 	private readonly history: Map<SessionId, ChatMessage[]> = new Map();
 	/**
@@ -194,6 +213,19 @@ export class PiRpcClient implements PiClient {
 		this.cliPath = options.cliPath ?? findDefaultCliPath();
 		this.sessionDir = options.sessionDir;
 		this.trash = options.trash ?? defaultTrash;
+		this.userSoulConfig = options.userSoulConfig;
+		// Compute the user/soul status once at construction. The
+		// formatted blocks are not retained — they are emitted in
+		// `ensureProc` as the `--append-system-prompt` flag value.
+		if (this.userSoulConfig) {
+			const result: LoadUserAndSoulResult = loadUserAndSoul(this.userSoulConfig);
+			this.userSoulStatus = {
+				hasUserContext: result.userContextFile !== undefined,
+				hasAgentSoul: result.agentSoulFile !== undefined,
+			};
+		} else {
+			this.userSoulStatus = undefined;
+		}
 	}
 
 	// ---------- PiClient surface ----------
@@ -390,6 +422,7 @@ export class PiRpcClient implements PiClient {
 			sessionId: this.activeId,
 			sessionFile: null,
 			hasCredential: this.proc !== null,
+			userSoulStatus: this.userSoulStatus,
 		};
 	}
 
@@ -473,7 +506,21 @@ export class PiRpcClient implements PiClient {
 	private async ensureProc(): Promise<void> {
 		if (this.proc) return;
 		if (this.exitError) throw this.exitError;
-		const proc = spawn("node", [this.cliPath, "--mode", "rpc"], {
+		// Build the spawn argv. The base shape is `[cli, "--mode", "rpc"]`;
+		// when a `userSoulConfig` was provided, the formatted USER/SOUL
+		// blocks (if any were discovered) are forwarded as the value of
+		// the `--append-system-prompt` flag, which the vendored
+		// `resource-loader` collects and `buildSystemPrompt` injects
+		// into the system prompt (see the `appendSystemPrompt` field of
+		// `BuildSystemPromptOptions`). See `src/shared/user-soul.ts`.
+		const argv: string[] = [this.cliPath, "--mode", "rpc"];
+		if (this.userSoulConfig) {
+			const formatted = loadUserAndSoul(this.userSoulConfig).formattedAppend;
+			if (formatted.length > 0) {
+				argv.push("--append-system-prompt", formatted);
+			}
+		}
+		const proc = spawn("node", argv, {
 			cwd: this.cwd,
 			stdio: ["pipe", "pipe", "pipe"],
 			env: { ...process.env },
