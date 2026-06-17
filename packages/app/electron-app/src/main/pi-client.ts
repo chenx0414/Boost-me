@@ -31,7 +31,7 @@ import { unlink } from "node:fs/promises";
 import { promisify } from "node:util";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ChatMessage, ChatUpdateEvent, PiStatus, SessionId, SessionInfo } from "../shared/api";
+import type { ChatMessage, ChatUpdateEvent, PiModel, PiStatus, SessionId, SessionInfo } from "../shared/api";
 import { newId, assistantIdFor } from "../shared/messages";
 import { scanSessionDir, toSessionInfo, parseSessionHistory, type InternalSession } from "../shared/sessions";
 import { loadUserAndSoul, type LoadUserAndSoulOptions, type LoadUserAndSoulResult } from "../shared/user-soul";
@@ -116,6 +116,35 @@ export interface PiClient {
 	 * session id (unchanged) or `null` if no session is active.
 	 */
 	reloadUserSoul(): Promise<SessionId | null>;
+	/**
+	 * List the models the running Pi subprocess currently sees (req-9).
+	 * Maps to the `get_available_models` RPC. The returned list includes
+	 * custom providers from `models.json` (the registry reads them at
+	 * subprocess startup; mid-flight edits to `models.json` are picked
+	 * up only after `reloadModelsJson`).
+	 */
+	listAvailableModels(): Promise<PiModel[]>;
+	/**
+	 * Set the active provider / model (req-9). Maps to the `set_model`
+	 * RPC. Throws when the subprocess rejects the combination.
+	 */
+	setActiveModel(provider: string, modelId: string): Promise<void>;
+	/**
+	 * Read the cached provider / model / thinking level. Returns `null`
+	 * for each field when no subprocess has been spawned yet. The
+	 * underlying cache is refreshed by `listSessions` and `createSession`
+	 * (both call `get_state`) and by `setActiveModel` (post-RPC).
+	 */
+	getActiveModelInfo(): { provider: string | null; modelId: string | null; thinkingLevel: string | null };
+	/**
+	 * Restart the Pi subprocess so it re-reads `models.json` and
+	 * `auth.json` from disk (req-9). Same semantics as `reloadUserSoul`:
+	 * kills the proc, drops in-flight RPCs, lazily re-spawns on the next
+	 * `rpc()`, preserves `activeId`, and re-issues `switch_session` on
+	 * the new proc. Best-effort: a failed re-open is logged and the
+	 * user can retry via the next prompt.
+	 */
+	reloadModelsJson(): Promise<void>;
 	dispose(): Promise<void>;
 }
 
@@ -188,6 +217,20 @@ export class PiRpcClient implements PiClient {
 	 * own bubble instead of merging all turns into one.
 	 */
 	private currentAssistantMessageId: string | null = null;
+	/**
+	 * Cached copy of the most recent `get_state` response's model
+	 * sub-fields (req-9). Refreshed by `refreshStateCache` after every
+	 * `get_state` RPC and by `setActiveModel` after a successful
+	 * `set_model`. Read by `getStatus()` and `getActiveModelInfo()` so
+	 * the renderer's "current provider / model" display stays in
+	 * lockstep with the running Pi subprocess. Defaults to all-`null`
+	 * when no proc is up.
+	 */
+	private statusCache: {
+		provider: string | null;
+		modelId: string | null;
+		thinkingLevel: string | null;
+	} = { provider: null, modelId: null, thinkingLevel: null };
 
 	private readonly cwd: string;
 	private readonly cliPath: string;
@@ -249,7 +292,17 @@ export class PiRpcClient implements PiClient {
 		// The RPC `get_state` reports the current session only. We merge it
 		// with the in-memory sessions this process knows about (sessions
 		// created in-memory that haven't been persisted yet).
-		const state = await this.rpc<{ sessionFile?: string; sessionId?: string } | null>("get_state", {});
+		const state = await this.rpc<{ sessionFile?: string; sessionId?: string; model?: { provider?: string; id?: string } | null; thinkingLevel?: string | null } | null>("get_state", {});
+		// req-9: refresh the status cache from the live state so
+		// `getStatus()` reports the actual provider / model / thinking
+		// level (was hardcoded to `null` in req-1).
+		if (state) {
+			this.statusCache = {
+				provider: state.model?.provider ?? null,
+				modelId: state.model?.id ?? null,
+				thinkingLevel: state.thinkingLevel ?? null,
+			};
+		}
 		const result: SessionInfo[] = [];
 		const seen = new Set<string>();
 		if (state && typeof state.sessionFile === "string") {
@@ -326,7 +379,17 @@ export class PiRpcClient implements PiClient {
 		// a second entry, leaving a ghost row in the sidebar (+2 per
 		// + New click). See CLAUDE.md §"Pi sessionId reconciliation".
 		await this.rpc("new_session", {});
-		const state = await this.rpc<{ sessionId?: string; sessionFile?: string } | null>("get_state", {});
+		const state = await this.rpc<{ sessionId?: string; sessionFile?: string; model?: { provider?: string; id?: string } | null; thinkingLevel?: string | null } | null>("get_state", {});
+		// req-9: refresh the status cache so the renderer's "active
+		// provider / model" display picks up the values that came with
+		// the new session.
+		if (state) {
+			this.statusCache = {
+				provider: state.model?.provider ?? null,
+				modelId: state.model?.id ?? null,
+				thinkingLevel: state.thinkingLevel ?? null,
+			};
+		}
 		const piId = (state && typeof state.sessionId === "string")
 			? state.sessionId
 			: (state && typeof state.sessionFile === "string")
@@ -425,10 +488,14 @@ export class PiRpcClient implements PiClient {
 	}
 
 	getStatus(): PiStatus {
+		// req-9: provider / modelId / thinkingLevel are read from the
+		// statusCache populated by `listSessions` / `createSession` /
+		// `setActiveModel`. Pre-req-9 these were hardcoded to `null`
+		// because no `get_state` bridge existed.
 		return {
-			provider: null,
-			modelId: null,
-			thinkingLevel: null,
+			provider: this.statusCache.provider,
+			modelId: this.statusCache.modelId,
+			thinkingLevel: this.statusCache.thinkingLevel,
 			sessionId: this.activeId,
 			sessionFile: null,
 			hasCredential: this.proc !== null,
@@ -560,6 +627,96 @@ export class PiRpcClient implements PiClient {
 			}
 		}
 		return id;
+	}
+
+	// ---------- LLM config panel methods (req-9) ----------
+
+	/**
+	 * List the models Pi currently knows about. The vendored RPC
+	 * returns the full registry (built-in + custom providers from
+	 * `models.json`); we normalise to the renderer's `PiModel` shape
+	 * with the auth / hidden / custom flags defaulted to `false` —
+	 * the renderer-facing `LlmConfigService` overlays the auth state
+	 * from `auth.json` before returning the snapshot to the UI.
+	 */
+	async listAvailableModels(): Promise<PiModel[]> {
+		const { models } = await this.rpc<{ models: Array<{
+			provider: string;
+			id: string;
+			name?: string;
+			reasoning?: boolean;
+			input?: ("text" | "image")[];
+			contextWindow?: number;
+			maxTokens?: number;
+			cost?: { input: number; output: number; cacheRead: number; cacheWrite: number };
+			api?: string;
+		}> }>("get_available_models", {});
+		return models.map((m) => ({
+			provider: m.provider,
+			id: m.id,
+			name: m.name,
+			reasoning: m.reasoning ?? false,
+			input: m.input ?? ["text"],
+			contextWindow: m.contextWindow ?? 128000,
+			maxTokens: m.maxTokens ?? 16384,
+			cost: m.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			api: m.api ?? "",
+			hasCredential: false, // filled by LlmConfigService before reaching the renderer
+			isUsingOAuth: false,
+			isCustom: false,
+			isHidden: false,
+		}));
+	}
+
+	/**
+	 * Switch the active model. The Pi subprocess mutates its
+	 * in-memory session state and starts using the new model for the
+	 * next `prompt`. We eagerly update `statusCache` so the renderer's
+	 * "current model" pill updates without waiting for the next
+	 * `get_state` round trip.
+	 */
+	async setActiveModel(provider: string, modelId: string): Promise<void> {
+		await this.rpc("set_model", { provider, modelId });
+		this.statusCache = { ...this.statusCache, provider, modelId };
+	}
+
+	/**
+	 * Read the cached active-model triple. Returned by-value so callers
+	 * can hold onto the snapshot without seeing subsequent mutations.
+	 */
+	getActiveModelInfo(): { provider: string | null; modelId: string | null; thinkingLevel: string | null } {
+		return { ...this.statusCache };
+	}
+
+	/**
+	 * Restart the subprocess so the next prompt picks up the current
+	 * `models.json` / `auth.json` content. Mirrors `reloadUserSoul`:
+	 * kills the proc, drops in-flight RPCs, lazily re-spawns on the
+	 * next `rpc()`, preserves `activeId`, and re-opens the same
+	 * session on the new proc so the user does not lose their chat
+	 * context. A failed re-open is logged but does not reject.
+	 */
+	async reloadModelsJson(): Promise<void> {
+		// Capture the active id *before* restarting so the eager
+		// re-open below goes through the `activeId !== id` branch of
+		// `openSession` (the early-return branch would short-circuit
+		// because we never reset `activeId`).
+		const id = this.activeId;
+		await this.restartProc();
+		if (id) {
+			this.activeId = null;
+			try {
+				await this.openSession(id);
+			} catch (error) {
+				// eslint-disable-next-line no-console
+				console.warn(
+					`PiRpcClient.reloadModelsJson: re-open of session ${id} failed: ${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
+		}
+		// The new proc's first `get_state` call (during listSessions or
+		// createSession) repopulates `statusCache` with the new model
+		// registry; no explicit refresh needed here.
 	}
 
 	/**

@@ -1071,4 +1071,121 @@ describe("PiRpcClient", () => {
 			expect(activeAfter).toBeNull();
 		});
 	});
+
+	// ------------------------------------------------------------------
+	// LLM config panel (req-9). The new methods on PiClient wrap the
+	// existing Pi RPC commands. The list / setModel shape is stable per
+	// `packages/coding-agent/src/modes/rpc/rpc-types.ts`; we assert
+	// literal command names so a future refactor of the RPC layer
+	// surfaces as a test failure (intent: each method = exactly one
+	// RPC verb, no implicit batch).
+	// ------------------------------------------------------------------
+
+	describe("LLM config panel (req-9)", () => {
+		it("listAvailableModels sends get_available_models RPC and parses the response", async () => {
+			const fake = setupFake();
+			const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
+			await create(fake, client, "a");
+			const modelsPromise = client.listAvailableModels();
+			await waitForRpc(fake, "get_available_models");
+			ackPendingRpc(fake, "get_available_models", {
+				models: [{
+					provider: "anthropic",
+					id: "claude-sonnet-4-20250514",
+					api: "anthropic-messages",
+					reasoning: true,
+				}],
+			});
+			const got = await modelsPromise;
+			expect(got).toEqual([{
+				provider: "anthropic",
+				id: "claude-sonnet-4-20250514",
+				name: undefined,
+				reasoning: true,
+				input: ["text"],
+				contextWindow: 128000,
+				maxTokens: 16384,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				api: "anthropic-messages",
+				hasCredential: false,
+				isUsingOAuth: false,
+				isCustom: false,
+				isHidden: false,
+			}]);
+		});
+
+		it("setActiveModel sends set_model RPC and updates statusCache", async () => {
+			const fake = setupFake();
+			const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
+			await create(fake, client, "a");
+			const setPromise = client.setActiveModel("anthropic", "claude-sonnet-4-20250514");
+			await waitForRpc(fake, "set_model");
+			const setLine = fake.stdinLines.filter((l) => l.includes('"type":"set_model"')).slice(-1)[0];
+			expect(setLine).toBeDefined();
+			const payload = JSON.parse(setLine!);
+			expect(payload).toMatchObject({ provider: "anthropic", modelId: "claude-sonnet-4-20250514" });
+			ackPendingRpc(fake, "set_model", { provider: "anthropic", id: "claude-sonnet-4-20250514" });
+			await setPromise;
+			expect(client.getActiveModelInfo()).toEqual({
+				provider: "anthropic",
+				modelId: "claude-sonnet-4-20250514",
+				thinkingLevel: null,
+			});
+		});
+
+		it("getActiveModelInfo returns all-null fields when no proc has been spawned", () => {
+			// Construct without spawning — no fake setup, no createSession.
+			const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
+			expect(client.getActiveModelInfo()).toEqual({
+				provider: null,
+				modelId: null,
+				thinkingLevel: null,
+			});
+		});
+
+		it("getStatus returns live provider / modelId / thinkingLevel from the cache after a get_state reply", async () => {
+			const fake = setupFake();
+			const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
+			await create(fake, client, "a");
+			// First listSessions triggers a get_state; reply with model + thinking.
+			const listPromise = client.listSessions();
+			await waitForRpc(fake, "get_state");
+			ackPendingRpc(fake, "get_state", {
+				model: { provider: "anthropic", id: "claude-sonnet-4-20250514" },
+				thinkingLevel: "medium",
+				sessionId: "019ece42-0000-7000-8000-000000000001",
+				sessionFile: "/tmp/019ece42-0000-7000-8000-000000000001.jsonl",
+			});
+			await listPromise;
+			const status = client.getStatus();
+			expect(status.provider).toBe("anthropic");
+			expect(status.modelId).toBe("claude-sonnet-4-20250514");
+			expect(status.thinkingLevel).toBe("medium");
+		});
+
+		it("reloadModelsJson restarts the proc and re-opens the active session", async () => {
+			const fake = setupFake();
+			const client = new PiRpcClient({ cwd: "/test", cliPath: "/fake/cli.js" });
+			const info = await create(fake, client, "a");
+			// Force a spawn so the proc exists before the reload.
+			await new Promise((r) => setTimeout(r, 0));
+			// Emit exit on the original fake so `restartProc`'s wait
+			// loop unblocks (the fake's proc.kill is a stub that does
+			// not emit exit on its own).
+			fake.exit(0);
+			// Wire a fresh fake so the next lazy-spawn goes through it.
+			const fake2 = setupFake();
+			const reloadPromise = client.reloadModelsJson();
+			// The reload re-opens the active session on the new proc.
+			// createSession did not record a `sessionFile` on the
+			// in-memory entry, so `openSession` falls back to the
+			// `new_session` branch (fire-and-forget). Wait for that
+			// RPC to land on the new fake's stdin.
+			await waitForRpc(fake2, "new_session");
+			ackPendingRpc(fake2, "new_session", { cancelled: false });
+			await reloadPromise;
+			// activeId is preserved across the restart.
+			expect(client.getStatus().sessionId).toBe(info.id);
+		});
+	});
 });
