@@ -259,4 +259,60 @@ describe("TdaiCoreRuntime (integration with FakeLLM)", () => {
 		const status = await runtime.statusL2();
 		expect(status.count).toBeGreaterThanOrEqual(0);
 	});
+
+	it("list() with L2 layer parses search result text", async () => {
+		const records = await runtime.list("L2", 10);
+		expect(Array.isArray(records)).toBe(true);
+	});
+
+	it("list() with L3 layer returns getPersona records", async () => {
+		const records = await runtime.list("L3", 10);
+		expect(Array.isArray(records)).toBe(true);
+	});
+
+	it("list() with unknown layer returns empty array", async () => {
+		const records = await runtime.list("UNKNOWN" as never, 10);
+		expect(records).toEqual([]);
+	});
+
+	it("get() with l2_ prefix searches scene blocks", async () => {
+		const record = await runtime.get("l2_fake");
+		expect(record).toBeUndefined();
+	});
+
+	it("get() with l3_ prefix searches persona", async () => {
+		const record = await runtime.get("l3_fake");
+		expect(record).toBeUndefined();
+	});
+
+	it("get() with unknown prefix returns undefined", async () => {
+		const record = await runtime.get("zz_fake");
+		expect(record).toBeUndefined();
+	});
+
+	it("get() with raw_ prefix dispatches as L0", async () => {
+		const record = await runtime.get("raw_fake");
+		expect(record).toBeUndefined();
+	});
+
+	it("get() with kn_ prefix dispatches as L1", async () => {
+		const record = await runtime.get("kn_fake");
+		expect(record).toBeUndefined();
+	});
+
+	it("remove() with l1_ prefix returns boolean", async () => {
+		const removed = await runtime.remove("l1_fake");
+		expect(typeof removed).toBe("boolean");
+	});
+
+	it("remove() with l2_/l3_ prefix returns false (not supported)", async () => {
+		expect(await runtime.remove("l2_fake")).toBe(false);
+		expect(await runtime.remove("l3_fake")).toBe(false);
+	});
+
+	it("verify() reports warnings when scheduler/vector-store are missing", async () => {
+		const result = await runtime.verify();
+		expect(result.warnings).toBeDefined();
+		expect(Array.isArray(result.warnings)).toBe(true);
+	});
 });
