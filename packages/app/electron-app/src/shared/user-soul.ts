@@ -24,8 +24,29 @@
  * other.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+
+/**
+ * Resolve the agent dir consistently across this module. Exported so
+ * the editor and the spawn path share the same convention.
+ */
+export function resolveAgentDir(homedir: string, agentDir?: string): string {
+	return agentDir ?? join(homedir, DEFAULT_AGENT_DIR);
+}
+
+/**
+ * Resolve the absolute paths the editor + spawn path agree on. The
+ * editor uses them to pre-fill textareas + show "已加载" badges; the
+ * spawn path uses them to verify the source after a hot reload.
+ */
+export function resolveUserSoulPaths(options: LoadUserAndSoulOptions): { userContextPath: string; agentSoulPath: string } {
+	const agentDir = resolveAgentDir(options.homedir, options.agentDir);
+	return {
+		userContextPath: join(agentDir, "USER.md"),
+		agentSoulPath: join(agentDir, "SOUL.md"),
+	};
+}
 
 export interface UserSoulLogger {
 	warn(message: string): void;
@@ -174,4 +195,97 @@ export function loadUserAndSoul(options: LoadUserAndSoulOptions): LoadUserAndSou
 		agentSoulFile,
 		formattedAppend: blocks.join("\n\n"),
 	};
+}
+
+// ---------- Editor support (req-8) ----------
+
+export interface ReadUserAndSoulOptions {
+	homedir: string;
+	agentDir?: string;
+}
+
+export interface ReadUserAndSoulResult {
+	userContextPath: string;
+	userContextContent: string;
+	agentSoulPath: string;
+	agentSoulContent: string;
+}
+
+export interface WriteUserAndSoulOptions {
+	homedir: string;
+	agentDir?: string;
+	/**
+	 * When provided (including as `""`), USER.md at `<agentDir>/USER.md`
+	 * is overwritten with this string. When omitted, USER.md is left
+	 * untouched (so a save on the SOUL tab doesn't clobber USER.md).
+	 */
+	userContextContent?: string;
+	/**
+	 * When provided (including as `""`), SOUL.md at `<agentDir>/SOUL.md`
+	 * is overwritten with this string. When omitted, SOUL.md is left
+	 * untouched.
+	 */
+	agentSoulContent?: string;
+}
+
+export interface WriteUserAndSoulResult {
+	userContextPath: string;
+	agentSoulPath: string;
+}
+
+/**
+ * Read the raw content of USER.md and SOUL.md at the resolved paths.
+ * Used by the renderer editor to pre-fill its textareas on mount. The
+ * file content is returned *as-is* — no XML wrapping, no <user_context>
+ * tags — so the editor can show the user the literal text they will
+ * edit. A missing or unreadable file is reported as `""` (the editor
+ * then shows an empty textarea, which the user can choose to fill in).
+ *
+ * This is intentionally NOT the same as `loadUserAndSoul`: the latter
+ * is for the spawn-time `appendSystemPrompt` and produces formatted
+ * XML; this one is for the editor's pre-fill and produces raw text.
+ */
+export function readUserAndSoulFiles(options: ReadUserAndSoulOptions): ReadUserAndSoulResult {
+	const { userContextPath, agentSoulPath } = resolveUserSoulPaths(options);
+	return {
+		userContextPath,
+		userContextContent: safeReadText(userContextPath),
+		agentSoulPath,
+		agentSoulContent: safeReadText(agentSoulPath),
+	};
+}
+
+function safeReadText(filePath: string): string {
+	if (!existsSync(filePath)) return "";
+	try {
+		return readFileSync(filePath, "utf-8");
+	} catch {
+		// Editor pre-fill is best-effort: a permission error or a path
+		// that's actually a directory should not crash the renderer.
+		// The real error surfaces on save.
+		return "";
+	}
+}
+
+/**
+ * Write the editor's drafts back to disk. The agent dir is created on
+ * demand (the user might have nuked `~/.pi/agent/` and the app should
+ * still be able to bootstrap a fresh USER.md / SOUL.md). Writes are
+ * plain `writeFileSync` — atomic-rename is not strictly required since
+ * the editor never writes to a path that Pi is concurrently reading
+ * (Pi only reads at spawn time; reload forces a fresh spawn before the
+ * next read).
+ */
+export function writeUserAndSoulFiles(options: WriteUserAndSoulOptions): WriteUserAndSoulResult {
+	const agentDir = resolveAgentDir(options.homedir, options.agentDir);
+	mkdirSync(agentDir, { recursive: true });
+	const userContextPath = join(agentDir, "USER.md");
+	const agentSoulPath = join(agentDir, "SOUL.md");
+	if (options.userContextContent !== undefined) {
+		writeFileSync(userContextPath, options.userContextContent, "utf-8");
+	}
+	if (options.agentSoulContent !== undefined) {
+		writeFileSync(agentSoulPath, options.agentSoulContent, "utf-8");
+	}
+	return { userContextPath, agentSoulPath };
 }

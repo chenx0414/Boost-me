@@ -10,11 +10,11 @@
  * process and feeds Pi's existing `--append-system-prompt` flag).
  */
 
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { loadUserAndSoul } from "../../src/shared/user-soul";
+import { loadUserAndSoul, readUserAndSoulFiles, writeUserAndSoulFiles } from "../../src/shared/user-soul";
 
 describe("loadUserAndSoul", () => {
 	let tempDir: string;
@@ -184,5 +184,162 @@ describe("loadUserAndSoul", () => {
 		} finally {
 			warnSpy.mockRestore();
 		}
+	});
+});
+
+/**
+ * Editor support (req-8): the renderer needs to read the raw file
+ * content (for pre-filling the textareas) and write the user's edits
+ * back to disk. These are pure helpers in the same shape as
+ * `loadUserAndSoul` — agentDir-derived, no spawn, no process state.
+ */
+describe("readUserAndSoulFiles", () => {
+	let tempDir: string;
+	let agentDir: string;
+
+	beforeEach(() => {
+		tempDir = mkdtempSync(join(tmpdir(), "user-soul-read-"));
+		agentDir = join(tempDir, ".pi", "agent");
+		mkdirSync(agentDir, { recursive: true });
+	});
+
+	afterEach(() => {
+		rmSync(tempDir, { recursive: true, force: true });
+	});
+
+	it("returns empty content + resolved path when both files are absent", () => {
+		const result = readUserAndSoulFiles({ homedir: tempDir, agentDir });
+		expect(result.userContextPath).toBe(join(agentDir, "USER.md"));
+		expect(result.agentSoulPath).toBe(join(agentDir, "SOUL.md"));
+		expect(result.userContextContent).toBe("");
+		expect(result.agentSoulContent).toBe("");
+	});
+
+	it("returns the raw file content (no XML wrapping) for an existing USER.md", () => {
+		writeFileSync(join(agentDir, "USER.md"), "User profile content.");
+		const result = readUserAndSoulFiles({ homedir: tempDir, agentDir });
+		expect(result.userContextContent).toBe("User profile content.");
+		expect(result.agentSoulContent).toBe("");
+	});
+
+	it("returns the raw file content for an existing SOUL.md", () => {
+		writeFileSync(join(agentDir, "SOUL.md"), "Soul content.");
+		const result = readUserAndSoulFiles({ homedir: tempDir, agentDir });
+		expect(result.userContextContent).toBe("");
+		expect(result.agentSoulContent).toBe("Soul content.");
+	});
+
+	it("uses ~/.pi/agent/ as the default agentDir when option is omitted", () => {
+		writeFileSync(join(agentDir, "USER.md"), "Defaulted user.");
+		const result = readUserAndSoulFiles({ homedir: tempDir });
+		expect(result.userContextContent).toBe("Defaulted user.");
+		expect(result.userContextPath).toBe(join(tempDir, ".pi", "agent", "USER.md"));
+	});
+
+	it("returns empty content (not throws) when the file is unreadable", () => {
+		// EISDIR trick: a directory at the file path makes readFileSync throw.
+		mkdirSync(join(agentDir, "USER.md"));
+		const result = readUserAndSoulFiles({ homedir: tempDir, agentDir });
+		expect(result.userContextContent).toBe("");
+		expect(result.agentSoulContent).toBe("");
+	});
+});
+
+describe("writeUserAndSoulFiles", () => {
+	let tempDir: string;
+	let agentDir: string;
+
+	beforeEach(() => {
+		tempDir = mkdtempSync(join(tmpdir(), "user-soul-write-"));
+		agentDir = join(tempDir, ".pi", "agent");
+		mkdirSync(agentDir, { recursive: true });
+	});
+
+	afterEach(() => {
+		rmSync(tempDir, { recursive: true, force: true });
+	});
+
+	it("creates USER.md at the resolved path when it does not exist", () => {
+		const result = writeUserAndSoulFiles({
+			homedir: tempDir,
+			agentDir,
+			userContextContent: "Hello, world.\n",
+		});
+		expect(result.userContextPath).toBe(join(agentDir, "USER.md"));
+		expect(existsSync(result.userContextPath)).toBe(true);
+		expect(readFileSync(result.userContextPath, "utf-8")).toBe("Hello, world.\n");
+	});
+
+	it("creates SOUL.md at the resolved path when it does not exist", () => {
+		const result = writeUserAndSoulFiles({
+			homedir: tempDir,
+			agentDir,
+			agentSoulContent: "Be terse.\n",
+		});
+		expect(existsSync(result.agentSoulPath)).toBe(true);
+		expect(readFileSync(result.agentSoulPath, "utf-8")).toBe("Be terse.\n");
+	});
+
+	it("overwrites an existing USER.md and SOUL.md with the new content", () => {
+		writeFileSync(join(agentDir, "USER.md"), "old user");
+		writeFileSync(join(agentDir, "SOUL.md"), "old soul");
+		const result = writeUserAndSoulFiles({
+			homedir: tempDir,
+			agentDir,
+			userContextContent: "new user",
+			agentSoulContent: "new soul",
+		});
+		expect(readFileSync(result.userContextPath, "utf-8")).toBe("new user");
+		expect(readFileSync(result.agentSoulPath, "utf-8")).toBe("new soul");
+	});
+
+	it("writes only the file the caller passes (other file is left untouched)", () => {
+		writeFileSync(join(agentDir, "SOUL.md"), "untouched");
+		const result = writeUserAndSoulFiles({
+			homedir: tempDir,
+			agentDir,
+			userContextContent: "user only",
+		});
+		expect(readFileSync(result.userContextPath, "utf-8")).toBe("user only");
+		expect(readFileSync(result.agentSoulPath, "utf-8")).toBe("untouched");
+	});
+
+	it("creates the agent dir when it does not exist", () => {
+		const freshDir = join(tempDir, "fresh", ".pi", "agent");
+		expect(existsSync(freshDir)).toBe(false);
+		const result = writeUserAndSoulFiles({
+			homedir: tempDir,
+			agentDir: freshDir,
+			userContextContent: "hello",
+		});
+		expect(existsSync(freshDir)).toBe(true);
+		expect(readFileSync(result.userContextPath, "utf-8")).toBe("hello");
+	});
+
+	it("writes the empty string as a zero-byte file (caller controls the content)", () => {
+		const result = writeUserAndSoulFiles({
+			homedir: tempDir,
+			agentDir,
+			userContextContent: "",
+		});
+		expect(existsSync(result.userContextPath)).toBe(true);
+		expect(readFileSync(result.userContextPath, "utf-8")).toBe("");
+	});
+
+	it("returns the resolved paths even when neither file is written", () => {
+		const result = writeUserAndSoulFiles({ homedir: tempDir, agentDir });
+		expect(result.userContextPath).toBe(join(agentDir, "USER.md"));
+		expect(result.agentSoulPath).toBe(join(agentDir, "SOUL.md"));
+		expect(existsSync(result.userContextPath)).toBe(false);
+		expect(existsSync(result.agentSoulPath)).toBe(false);
+	});
+
+	it("uses ~/.pi/agent/ as the default agentDir when option is omitted", () => {
+		const result = writeUserAndSoulFiles({
+			homedir: tempDir,
+			userContextContent: "defaulted write",
+		});
+		expect(result.userContextPath).toBe(join(tempDir, ".pi", "agent", "USER.md"));
+		expect(readFileSync(result.userContextPath, "utf-8")).toBe("defaulted write");
 	});
 });
