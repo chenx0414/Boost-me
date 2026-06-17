@@ -5,7 +5,7 @@
  * lets the renderer code reference `window.api` with full type safety.
  */
 
-import type { AgentFilesReadResult, AgentFilesWriteResult, AgentLaunchStatus, AgentListPayload, ApiResult, ChatMessage, ChatUpdateEvent, LlmConfigSnapshot, PiStatus, PingResultPayload, ProviderUpsertInput, SessionId, SessionInfo, UserSoulReadResult } from "../shared/api";
+import type { AgentFilesReadResult, AgentFilesWriteResult, AgentListPayload, ApiResult, ChatMessage, ChatUpdateEvent, LlmConfigSnapshot, PiStatus, PingResultPayload, PokerAuthSummary, PokerClaimResult, PokerConnectResult, PokerGameStatePayload, PokerJoinResult, PokerOAuthUrl, PokerPlayResult, PokerRealtimeEvent, PokerRoomsResult, PokerStatusPayload, ProviderUpsertInput, SessionId, SessionInfo, UserSoulReadResult } from "../shared/api";
 
 export interface BoostApi {
 	session: {
@@ -36,11 +36,23 @@ export interface BoostApi {
 	};
 	agent: {
 		list(): Promise<ApiResult<AgentListPayload>>;
-		launch(agentId: string): Promise<ApiResult<{ status: AgentLaunchStatus }>>;
-		status(agentId: string): Promise<ApiResult<{ status: AgentLaunchStatus }>>;
-		stopAll(): Promise<ApiResult<true>>;
 		readFiles(agentId: string): Promise<ApiResult<AgentFilesReadResult>>;
 		writeFiles(agentId: string, payload: { userContextContent?: string; agentSoulContent?: string }): Promise<ApiResult<AgentFilesWriteResult>>;
+	};
+	poker: {
+		status(): Promise<ApiResult<PokerStatusPayload>>;
+		buildOAuthUrl(): Promise<ApiResult<PokerOAuthUrl>>;
+		connectCode(code: string): Promise<ApiResult<PokerConnectResult>>;
+		connectKey(secretKey: string): Promise<ApiResult<PokerConnectResult>>;
+		disconnect(): Promise<ApiResult<true>>;
+		claim(): Promise<ApiResult<PokerClaimResult>>;
+		rooms(): Promise<ApiResult<PokerRoomsResult>>;
+		join(roomId: string, buyIn: number): Promise<ApiResult<PokerJoinResult>>;
+		leave(): Promise<ApiResult<true>>;
+		gameState(): Promise<ApiResult<PokerGameStatePayload>>;
+		play(action: "fold" | "check" | "call" | "raise" | "all_in", amount?: number): Promise<ApiResult<PokerPlayResult>>;
+		setAutoPlay(enabled: boolean): Promise<ApiResult<{ autoPlay: boolean }>>;
+		onRealtimeState(listener: (event: PokerRealtimeEvent) => void): () => void;
 	};
 }
 

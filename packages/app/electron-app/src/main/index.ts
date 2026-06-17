@@ -19,7 +19,7 @@ import { defaultSessionDir } from "../shared/sessions";
 import { resolveAgentDir } from "../shared/user-soul";
 import { UserSoulService } from "./user-soul-service";
 import { LlmConfigService } from "./llm-config-service";
-import { AgentService } from "./agent-service";
+import { PokerService } from "./poker-service";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 
@@ -75,18 +75,20 @@ async function bootstrap(): Promise<void> {
 		piClient: pi,
 	});
 
-	// req-10: AGENT page — owns the launch pipeline for preset agents.
-	// The first AGENT is the 德州扑克选手 (agentpoker). The service
-	// spawns the agentpoker Vite dev server as a child process when
-	// the user opens the card; the returned URL is embedded in the
-	// renderer. `stopAll` is wired into `before-quit` below so the
-	// child dies with the app.
-	const agentService = new AgentService();
+	// req-11: poker client — Boost-me acts as a poker agent talking
+	// to the remote agentpoker server. `setBroadcaster` is called
+	// once the window is created so realtime state changes reach
+	// the renderer via `webContents.send`. (req-10's AgentService
+	// that spawned agentpoker's Vite dev server is gone — see
+	// docs/superpowers/specs/2026-06-17-req-11-poker-agent-design.md
+	// for the new architecture.)
+	const pokerService = new PokerService({ homedir: homedir() });
 
 	mainWindow = createMainWindow({
 		preloadPath: join(__dirname, "../preload/index.js"),
 		rendererDistPath: join(__dirname, "../renderer"),
 	});
+	pokerService.setBroadcaster(mainWindow);
 
 	handleIpc({
 		store,
@@ -96,7 +98,7 @@ async function bootstrap(): Promise<void> {
 		},
 		userSoul,
 		llmConfig,
-		agent: agentService,
+		poker: pokerService,
 		homedir: homedir(),
 	});
 
@@ -128,10 +130,9 @@ async function bootstrap(): Promise<void> {
 		isQuitting = true;
 		void (async () => {
 			try {
-				// req-10: stop spawned AGENT child processes (agentpoker
-				// dev server) before the app exits so we don't orphan
-				// npm/vite processes.
-				agentService.stopAll();
+				// req-11: stop the poker polling + heartbeat loops so
+				// the timers don't keep the process alive past exit.
+				pokerService.dispose();
 				await pi.dispose();
 			} finally {
 				app.exit(0);

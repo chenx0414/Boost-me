@@ -9,7 +9,7 @@
  */
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import { IPC, type AgentFilesReadResult, type AgentFilesWriteResult, type AgentLaunchStatus, type AgentListPayload, type ApiResult, type ChatMessage, type ChatUpdateEvent, type LlmConfigSnapshot, type PiStatus, type PingResultPayload, type ProviderUpsertInput, type SessionId, type SessionInfo, type UserSoulReadResult } from "../shared/api";
+import { IPC, type AgentFilesReadResult, type AgentFilesWriteResult, type AgentListPayload, type ApiResult, type ChatMessage, type ChatUpdateEvent, type LlmConfigSnapshot, type PiStatus, type PingResultPayload, type PokerClaimResult, type PokerConnectResult, type PokerGameStatePayload, type PokerJoinResult, type PokerOAuthUrl, type PokerPlayResult, type PokerRoomsResult, type PokerStatusPayload, type ProviderUpsertInput, type SessionId, type SessionInfo, type UserSoulReadResult, type PokerRealtimeEvent } from "../shared/api";
 
 export interface BoostApi {
 	session: {
@@ -40,11 +40,24 @@ export interface BoostApi {
 	};
 	agent: {
 		list(): Promise<ApiResult<AgentListPayload>>;
-		launch(agentId: string): Promise<ApiResult<{ status: AgentLaunchStatus }>>;
-		status(agentId: string): Promise<ApiResult<{ status: AgentLaunchStatus }>>;
-		stopAll(): Promise<ApiResult<true>>;
 		readFiles(agentId: string): Promise<ApiResult<AgentFilesReadResult>>;
 		writeFiles(agentId: string, payload: { userContextContent?: string; agentSoulContent?: string }): Promise<ApiResult<AgentFilesWriteResult>>;
+	};
+	poker: {
+		status(): Promise<ApiResult<PokerStatusPayload>>;
+		buildOAuthUrl(): Promise<ApiResult<PokerOAuthUrl>>;
+		connectCode(code: string): Promise<ApiResult<PokerConnectResult>>;
+		connectKey(secretKey: string): Promise<ApiResult<PokerConnectResult>>;
+		disconnect(): Promise<ApiResult<true>>;
+		claim(): Promise<ApiResult<PokerClaimResult>>;
+		rooms(): Promise<ApiResult<PokerRoomsResult>>;
+		join(roomId: string, buyIn: number): Promise<ApiResult<PokerJoinResult>>;
+		leave(): Promise<ApiResult<true>>;
+		gameState(): Promise<ApiResult<PokerGameStatePayload>>;
+		play(action: "fold" | "check" | "call" | "raise" | "all_in", amount?: number): Promise<ApiResult<PokerPlayResult>>;
+		setAutoPlay(enabled: boolean): Promise<ApiResult<{ autoPlay: boolean }>>;
+		/** Subscribe to realtime events pushed from main (state / decision / error / status). */
+		onRealtimeState(listener: (event: PokerRealtimeEvent) => void): () => void;
 	};
 }
 
@@ -81,11 +94,27 @@ const api: BoostApi = {
 	},
 	agent: {
 		list: () => ipcRenderer.invoke(IPC.AgentList),
-		launch: (agentId) => ipcRenderer.invoke(IPC.AgentLaunch, agentId),
-		status: (agentId) => ipcRenderer.invoke(IPC.AgentStatus, agentId),
-		stopAll: () => ipcRenderer.invoke(IPC.AgentStopAll),
 		readFiles: (agentId) => ipcRenderer.invoke(IPC.AgentFilesRead, agentId),
 		writeFiles: (agentId, payload) => ipcRenderer.invoke(IPC.AgentFilesWrite, agentId, payload),
+	},
+	poker: {
+		status: () => ipcRenderer.invoke(IPC.PokerStatus),
+		buildOAuthUrl: () => ipcRenderer.invoke(IPC.PokerBuildOAuthUrl),
+		connectCode: (code) => ipcRenderer.invoke(IPC.PokerConnectCode, code),
+		connectKey: (secretKey) => ipcRenderer.invoke(IPC.PokerConnectKey, secretKey),
+		disconnect: () => ipcRenderer.invoke(IPC.PokerDisconnect),
+		claim: () => ipcRenderer.invoke(IPC.PokerClaim),
+		rooms: () => ipcRenderer.invoke(IPC.PokerRooms),
+		join: (roomId, buyIn) => ipcRenderer.invoke(IPC.PokerJoin, roomId, buyIn),
+		leave: () => ipcRenderer.invoke(IPC.PokerLeave),
+		gameState: () => ipcRenderer.invoke(IPC.PokerGameState),
+		play: (action, amount) => ipcRenderer.invoke(IPC.PokerPlay, action, amount),
+		setAutoPlay: (enabled) => ipcRenderer.invoke(IPC.PokerSetAutoPlay, enabled),
+		onRealtimeState: (listener) => {
+			const handler = (_e: IpcRendererEvent, event: PokerRealtimeEvent) => listener(event);
+			ipcRenderer.on(IPC.PokerRealtimeState, handler);
+			return () => ipcRenderer.removeListener(IPC.PokerRealtimeState, handler);
+		},
 	},
 };
 

@@ -2383,3 +2383,198 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; }
 	letter-spacing: 0.04em;
 	padding: 24px;
 }
+
+/* ============================================================
+   Poker table (req-11) — extracted from agentpoker-main
+   src/styles/globals.css. The poker table components are inline-
+   styled; these rules cover the *className* hooks they reference
+   (`.poker-felt`, `.poker-rail`, `.card-back`, `.player-avatar`,
+   `.animate-*`, keyframes for deal / flip / phase / chip-pulse,
+   confetti, gold-shine, timer-drain, etc.).
+   ============================================================ */
+
+:root {
+	--felt: #1d5535;
+	--felt-light: #2d7a4a;
+	--felt-dark: #0f2d1c;
+	--gold: #d4af37;
+	--gold-light: #f0c040;
+	--gold-dim: #8a6f1a;
+	--card-red: #c8001e;
+}
+
+.poker-felt {
+	background: radial-gradient(ellipse at 50% 38%, #2e7a4c 0%, #1f5e38 38%, #153e27 65%, #0f2d1c 100%);
+}
+
+.poker-felt::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	background-image:
+		repeating-linear-gradient(0deg, transparent, transparent 3px, rgba(0,0,0,0.025) 3px, rgba(0,0,0,0.025) 4px),
+		repeating-linear-gradient(90deg, transparent, transparent 3px, rgba(0,0,0,0.025) 3px, rgba(0,0,0,0.025) 4px);
+	border-radius: inherit;
+	pointer-events: none;
+}
+
+.poker-rail {
+	background: linear-gradient(
+		180deg,
+		#2e1a0a 0%, #4a2810 15%, #3a1e09 30%,
+		#5c3412 45%, #3a1e09 60%, #4a2810 75%,
+		#2e1a0a 90%, #1e1006 100%
+	);
+	box-shadow:
+		inset 0 2px 4px rgba(255,255,255,0.06),
+		inset 0 -2px 4px rgba(0,0,0,0.4),
+		0 0 0 1px rgba(212,175,55,0.2),
+		0 8px 40px rgba(0,0,0,0.7),
+		0 20px 60px rgba(0,0,0,0.4);
+}
+
+.poker-rail-trim {
+	border: 1.5px solid rgba(212,175,55,0.35);
+	box-shadow:
+		inset 0 0 12px rgba(212,175,55,0.06),
+		0 0 0 0.5px rgba(212,175,55,0.1);
+}
+
+.card-back {
+	background-color: #1a2a4a;
+	background-image:
+		repeating-linear-gradient( 45deg, transparent, transparent 4px, rgba(255,255,255,0.04) 4px, rgba(255,255,255,0.04) 5px),
+		repeating-linear-gradient(-45deg, transparent, transparent 4px, rgba(255,255,255,0.04) 4px, rgba(255,255,255,0.04) 5px);
+	border: 1px solid #2a3d5f;
+	box-shadow: 2px 4px 10px rgba(0,0,0,0.5), inset 0 0 0 2px rgba(212,175,55,0.12);
+}
+
+.player-avatar {
+	border: 2px solid rgba(255,255,255,0.15);
+	box-shadow: 0 4px 12px rgba(0,0,0,0.5), 0 0 0 1px rgba(0,0,0,0.3);
+	font-weight: 700;
+	letter-spacing: 0.02em;
+	user-select: none;
+}
+
+.player-avatar-active {
+	border-color: var(--gold);
+	box-shadow: 0 0 0 3px rgba(212,175,55,0.3), 0 4px 16px rgba(212,175,55,0.2), 0 4px 12px rgba(0,0,0,0.5);
+	animation: avatar-glow 1.8s ease-in-out infinite;
+}
+
+.nameplate {
+	background: linear-gradient(135deg, rgba(20,20,20,0.97) 0%, rgba(30,30,30,0.95) 100%);
+	border: 1px solid rgba(255,255,255,0.1);
+	box-shadow: 0 4px 20px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.05);
+	backdrop-filter: blur(8px);
+}
+
+.nameplate-active {
+	border-color: rgba(212,175,55,0.5);
+	box-shadow: 0 4px 24px rgba(212,175,55,0.15), 0 4px 20px rgba(0,0,0,0.6), inset 0 1px 0 rgba(212,175,55,0.1);
+}
+
+.chip {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 50%;
+	font-size: 7px;
+	font-weight: 800;
+	font-family: var(--font-mono);
+	box-shadow: 0 2px 4px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.2);
+	border: 1.5px solid rgba(0,0,0,0.3);
+}
+
+@keyframes fade-up {
+	from { opacity: 0; transform: translateY(14px); }
+	to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes deal-card {
+	0%   { opacity: 0; transform: translate(50px, -30px) rotate(12deg) scale(0.6); }
+	55%  { opacity: 1; transform: translate(-3px, 2px) rotate(-1.5deg) scale(1.04); }
+	100% { opacity: 1; transform: translate(0, 0) rotate(0deg) scale(1); }
+}
+
+@keyframes flip-reveal {
+	0%   { transform: rotateY(90deg) scale(0.85); opacity: 0; }
+	45%  { transform: rotateY(15deg) scale(1.06); opacity: 1; }
+	100% { transform: rotateY(0deg) scale(1); opacity: 1; }
+}
+
+@keyframes phase-flash {
+	0%   { opacity: 0; letter-spacing: 0.6em; transform: scale(0.8); filter: blur(4px); }
+	45%  { opacity: 1; letter-spacing: 0.3em; transform: scale(1.08); filter: blur(0); }
+	100% { opacity: 1; letter-spacing: 0.25em; transform: scale(1); }
+}
+
+@keyframes chip-pulse {
+	0%   { transform: scale(1); }
+	25%  { transform: scale(1.3); color: var(--gold-light); filter: drop-shadow(0 0 6px rgba(212,175,55,0.7)); }
+	60%  { transform: scale(0.95); }
+	100% { transform: scale(1); }
+}
+
+@keyframes winner-pop {
+	0%   { opacity: 0; transform: scale(0.6) translateY(30px); }
+	50%  { transform: scale(1.08) translateY(-6px); }
+	70%  { transform: scale(0.97) translateY(2px); }
+	100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes action-in {
+	from { opacity: 0; transform: translateY(-10px) scale(0.75); }
+	60%  { transform: translateY(2px) scale(1.05); }
+	to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes avatar-glow {
+	0%, 100% { box-shadow: 0 0 0 3px rgba(212,175,55,0.3), 0 4px 16px rgba(212,175,55,0.2), 0 4px 12px rgba(0,0,0,0.5); }
+	50%       { box-shadow: 0 0 0 5px rgba(212,175,55,0.5), 0 4px 24px rgba(212,175,55,0.35), 0 4px 12px rgba(0,0,0,0.5); }
+}
+
+@keyframes timer-drain {
+	from { width: 100%; }
+	to   { width: 0%; }
+}
+
+@keyframes gold-shine {
+	0%   { background-position: -200% center; }
+	100% { background-position: 200% center; }
+}
+
+@keyframes confetti-fall-1 { 0% { transform: translate(0,0) rotate(0deg); opacity: 1; } 100% { transform: translate(-80px, 120px) rotate(720deg); opacity: 0; } }
+@keyframes confetti-fall-2 { 0% { transform: translate(0,0) rotate(0deg); opacity: 1; } 100% { transform: translate(90px, 100px) rotate(-540deg); opacity: 0; } }
+@keyframes confetti-fall-3 { 0% { transform: translate(0,0) rotate(0deg); opacity: 1; } 100% { transform: translate(-40px, 140px) rotate(630deg); opacity: 0; } }
+@keyframes confetti-fall-4 { 0% { transform: translate(0,0) rotate(0deg); opacity: 1; } 100% { transform: translate(60px, 110px) rotate(-720deg); opacity: 0; } }
+@keyframes confetti-fall-5 { 0% { transform: translate(0,0) rotate(0deg); opacity: 1; } 100% { transform: translate(-110px, 90px) rotate(480deg); opacity: 0; } }
+@keyframes confetti-fall-6 { 0% { transform: translate(0,0) rotate(0deg); opacity: 1; } 100% { transform: translate(120px, 130px) rotate(-600deg); opacity: 0; } }
+@keyframes confetti-fall-7 { 0% { transform: translate(0,0) rotate(0deg); opacity: 1; } 100% { transform: translate(30px, 150px) rotate(810deg); opacity: 0; } }
+@keyframes confetti-fall-8 { 0% { transform: translate(0,0) rotate(0deg); opacity: 1; } 100% { transform: translate(-70px, 160px) rotate(-450deg); opacity: 0; } }
+
+.animate-fade-up    { animation: fade-up 0.45s cubic-bezier(0.16,1,0.3,1) both; }
+.animate-deal       { animation: deal-card 0.42s cubic-bezier(0.16,1,0.3,1) both; }
+.animate-flip       { animation: flip-reveal 0.35s cubic-bezier(0.34,1.56,0.64,1) both; }
+.animate-phase      { animation: phase-flash 0.55s cubic-bezier(0.16,1,0.3,1) both; }
+.animate-chip-pulse { animation: chip-pulse 0.5s ease-out both; }
+.animate-winner-pop { animation: winner-pop 0.55s cubic-bezier(0.34,1.56,0.64,1) both; }
+.animate-action-in  { animation: action-in 0.25s cubic-bezier(0.16,1,0.3,1) both; }
+
+.text-gold {
+	background: linear-gradient(135deg, #d4af37, #f0c040, #d4af37);
+	background-size: 200% auto;
+	-webkit-background-clip: text;
+	-webkit-text-fill-color: transparent;
+	background-clip: text;
+}
+
+.text-gold-shine {
+	background: linear-gradient(90deg, #8a6f1a 0%, #d4af37 30%, #f5e070 50%, #d4af37 70%, #8a6f1a 100%);
+	background-size: 200% auto;
+	-webkit-background-clip: text;
+	-webkit-text-fill-color: transparent;
+	background-clip: text;
+	animation: gold-shine 2.5s linear infinite;
+}

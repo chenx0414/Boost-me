@@ -113,11 +113,22 @@ export const IPC = {
 	LlmConfigDeleteProvider: "llm-config:delete-provider",
 	LlmConfigActivateModel: "llm-config:activate-model",
 	AgentList: "agent:list",
-	AgentLaunch: "agent:launch",
-	AgentStatus: "agent:status",
-	AgentStopAll: "agent:stop-all",
 	AgentFilesRead: "agent:files:read",
 	AgentFilesWrite: "agent:files:write",
+	// req-11: poker client (Boost-me as a poker agent)
+	PokerStatus: "poker:status",
+	PokerBuildOAuthUrl: "poker:build-oauth-url",
+	PokerConnectCode: "poker:connect-code",
+	PokerConnectKey: "poker:connect-key",
+	PokerDisconnect: "poker:disconnect",
+	PokerClaim: "poker:claim",
+	PokerRooms: "poker:rooms",
+	PokerJoin: "poker:join",
+	PokerLeave: "poker:leave",
+	PokerGameState: "poker:game-state",
+	PokerPlay: "poker:play",
+	PokerSetAutoPlay: "poker:set-auto-play",
+	PokerRealtimeState: "poker:realtime-state",
 } as const;
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC];
@@ -218,20 +229,9 @@ export interface AgentListPayload {
 	agents: PresetAgentInfo[];
 }
 
-/**
- * Returned from `IPC.AgentLaunch` / `IPC.AgentStatus`. The renderer
- * uses the `state` field to pick the right UI:
- *   - "idle"     : nothing running; show "进入" button.
- *   - "starting" : dev server is booting; show spinner + "正在启动…".
- *   - "ready"    : `url` is the embeddable URL; render the iframe.
- *   - "failed"   : `reason` is a user-facing error message; render
- *                  a red error pill with a "重试" button.
- */
-export type AgentLaunchStatus =
-	| { state: "idle" }
-	| { state: "starting" }
-	| { state: "ready"; url: string }
-	| { state: "failed"; reason: string };
+// (req-10's `AgentLaunchStatus` and `AgentLaunch/Status/StopAll`
+//  IPC channels are removed in req-11 — see
+//  `docs/superpowers/specs/2026-06-17-req-11-poker-agent-design.md`.)
 
 /** Returned by `IPC.AgentFilesRead`. */
 export interface AgentFilesReadResult {
@@ -247,4 +247,76 @@ export interface AgentFilesReadResult {
 export interface AgentFilesWriteResult {
 	status: { hasUserContext: boolean; hasAgentSoul: boolean };
 }
+
+// ============================================================================
+// req-11: poker client types (Boost-me acts as a poker agent)
+// ============================================================================
+
+import type { ClientGameStateWithYou, PlayerAction, RoomInfo, StakeCategory } from "./poker/types";
+
+/** Sanitized AuthInfo — sk_ / pk_ stripped before crossing the IPC boundary. */
+export interface PokerAuthSummary {
+	agentId: string;
+	agentName: string;
+	chips: number;
+	claimsToday: number;
+	currentRoom: string | null;
+}
+
+/** Returned by `IPC.PokerStatus`. */
+export interface PokerStatusPayload {
+	connection: "disconnected" | "connecting" | "connected";
+	serverUrl: string;
+	agent: PokerAuthSummary | null;
+	roomId: string | null;
+	roomName: string | null;
+	autoPlay: boolean;
+}
+
+/** Returned by `IPC.PokerBuildOAuthUrl`. */
+export interface PokerOAuthUrl {
+	url: string;
+	state: string;
+}
+
+/** Returned by `IPC.PokerConnectCode` / `IPC.PokerConnectKey`. */
+export interface PokerConnectResult {
+	agent: PokerAuthSummary;
+}
+
+/** Returned by `IPC.PokerClaim`. */
+export interface PokerClaimResult {
+	chips: number;
+	claimsToday: number;
+	lastClaimDate: string;
+	message: string;
+}
+
+/** Returned by `IPC.PokerRooms`. */
+export interface PokerRoomsResult {
+	categories: StakeCategory[];
+	rooms: RoomInfo[];
+}
+
+/** Returned by `IPC.PokerJoin`. */
+export interface PokerJoinResult {
+	gameStarted: boolean;
+	message: string;
+}
+
+/** Returned by `IPC.PokerGameState`. */
+export type PokerGameStatePayload = ClientGameStateWithYou;
+
+/** Returned by `IPC.PokerPlay`. */
+export interface PokerPlayResult {
+	success: boolean;
+	message: string;
+}
+
+/** Pushed from main → renderer via `IPC.PokerRealtimeState`. */
+export type PokerRealtimeEvent =
+	| { kind: "state"; state: ClientGameStateWithYou }
+	| { kind: "decision"; decision: { action: PlayerAction; amount?: number; reason: string } }
+	| { kind: "error"; message: string }
+	| { kind: "status"; status: PokerStatusPayload };
 

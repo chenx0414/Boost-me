@@ -6,8 +6,9 @@ import { ChatView } from "./components/ChatView";
 import { SessionList } from "./components/SessionList";
 import { SettingsView } from "./components/SettingsView";
 import { AgentView } from "./components/AgentView";
+import { PokerView } from "./components/PokerView";
 
-type ViewKey = "chat" | "sessions" | "settings" | "agent";
+type ViewKey = "chat" | "sessions" | "settings" | "agent" | "poker";
 
 interface NavItem {
 	view: ViewKey;
@@ -210,6 +211,9 @@ export function App(): JSX.Element {
 		if (view === "agent") {
 			return { title: "AGENT 列表", eyebrow: "Agents" };
 		}
+		if (view === "poker") {
+			return { title: "德州扑克", eyebrow: "Poker" };
+		}
 		return { title: "设置", eyebrow: "Settings" };
 	}, [view, activeSession]);
 
@@ -349,7 +353,9 @@ export function App(): JSX.Element {
 						/>
 					</section>
 				) : view === "agent" ? (
-					<AgentView />
+					<AgentView onEnterPoker={() => setView("poker")} />
+				) : view === "poker" ? (
+					<PokerView onBackToAgent={() => setView("agent")} />
 				) : (
 					<SettingsView status={status} sessions={sessions} />
 				)}

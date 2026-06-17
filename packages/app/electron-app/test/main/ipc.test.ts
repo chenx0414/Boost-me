@@ -87,7 +87,7 @@ describe("IPC handlers", () => {
 		handleIpc({ store, client: makeFakeClient(), ipc, getWindow: () => null });
 		// `chat:on-update` is a broadcast (main -> renderer) channel and is
 		// intentionally not registered as an invoke handler.
-		const broadcastChannels = new Set<string>([IPC.ChatOnUpdate]);
+		const broadcastChannels = new Set<string>([IPC.ChatOnUpdate, IPC.PokerRealtimeState]);
 		const missing: string[] = [];
 		for (const channel of Object.values(IPC)) {
 			if (broadcastChannels.has(channel)) continue;
@@ -311,6 +311,34 @@ describe("USER.md / SOUL.md IPC (req-8)", () => {
 		expect(await readHandler?.({}, undefined)).toMatchObject({ ok: false, error: expect.stringMatching(/not configured/) });
 		expect(await writeHandler?.({}, { userContextContent: "x" })).toMatchObject({ ok: false, error: expect.stringMatching(/not configured/) });
 		expect(await reloadHandler?.({}, undefined)).toMatchObject({ ok: false, error: expect.stringMatching(/not configured/) });
+	});
+
+	it("poker channels return err envelope when the service is not wired (req-11)", async () => {
+		const ipc = makeFakeIpc();
+		const store = makeFakeStore();
+		// No `poker` service — every invoke channel should still be
+		// registered and resolve to an err envelope.
+		handleIpc({ store, client: makeFakeClient(), ipc });
+		const channels: Array<[string, unknown[], RegExp]> = [
+			[IPC.PokerStatus, [], /not configured/],
+			[IPC.PokerBuildOAuthUrl, [], /not configured/],
+			[IPC.PokerConnectCode, ["code_xyz"], /not configured/],
+			[IPC.PokerConnectKey, ["sk_x"], /not configured/],
+			[IPC.PokerDisconnect, [], /not configured/],
+			[IPC.PokerClaim, [], /not configured/],
+			[IPC.PokerRooms, [], /not configured/],
+			[IPC.PokerJoin, ["r1", 100], /not configured/],
+			[IPC.PokerLeave, [], /not configured/],
+			[IPC.PokerGameState, [], /not configured/],
+			[IPC.PokerPlay, ["fold"], /not configured/],
+			[IPC.PokerSetAutoPlay, [true], /not configured/],
+		];
+		for (const [ch, args, expected] of channels) {
+			const h = ipc.handlers.get(ch);
+			const r = (await h?.({}, ...args)) as { ok: boolean; error?: string };
+			expect(r?.ok, `channel ${ch}`).toBe(false);
+			expect(r?.error, `channel ${ch}`).toMatch(expected);
+		}
 	});
 
 	it("user-soul channels surface service throws as err envelopes", async () => {

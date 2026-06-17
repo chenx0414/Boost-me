@@ -13,8 +13,9 @@ import type { PiClient } from "./pi-client";
 import type { SessionStore } from "./session-store";
 import type { UserSoulService } from "./user-soul-service";
 import type { LlmConfigService } from "./llm-config-service";
-import type { AgentService } from "./agent-service";
-import { IPC, type AgentFilesReadResult, type AgentFilesWriteResult, type AgentLaunchStatus, type AgentListPayload, type ApiResult, type ChatMessage, type ChatUpdateEvent, type LlmConfigSnapshot, type PiStatus, type PingResultPayload, type ProviderUpsertInput, type UserSoulReadResult, err, ok, type SessionId, type SessionInfo } from "../shared/api";
+import type { PokerService } from "./poker-service";
+import { randomBytes } from "node:crypto";
+import { IPC, type AgentFilesReadResult, type AgentFilesWriteResult, type AgentListPayload, type ApiResult, type ChatMessage, type ChatUpdateEvent, type LlmConfigSnapshot, type PiStatus, type PingResultPayload, type PokerClaimResult, type PokerConnectResult, type PokerGameStatePayload, type PokerJoinResult, type PokerOAuthUrl, type PokerPlayResult, type PokerRoomsResult, type PokerStatusPayload, type ProviderUpsertInput, type UserSoulReadResult, err, ok, type SessionId, type SessionInfo } from "../shared/api";
 import { PRESET_AGENTS } from "../shared/agent/registry";
 import { readAgentFiles, writeAgentFiles } from "../shared/agent/agent-files";
 import { homedir as defaultHomedir } from "node:os";
@@ -50,11 +51,10 @@ export interface HandleIpcDeps {
 	 */
 	llmConfig?: LlmConfigService;
 	/**
-	 * AGENT page service (req-10). Optional so legacy tests can keep
-	 * instantiating `handleIpc` without one. Production wiring in
-	 * `src/main/index.ts` always provides it.
+	 * Poker client service (req-11). Optional so legacy tests pre-req-11
+	 * keep working; production wiring always provides it.
 	 */
-	agent?: AgentService;
+	poker?: PokerService;
 	/**
 	 * Resolved home dir for per-AGENT file paths (default
 	 * `os.homedir()`). Tests pass a tmp dir. The agent files live at
@@ -65,7 +65,7 @@ export interface HandleIpcDeps {
 }
 
 export function handleIpc(deps: HandleIpcDeps): void {
-	const { store, client, ipc, userSoul, llmConfig, agent } = deps;
+	const { store, client, ipc, userSoul, llmConfig, poker } = deps;
 	const homedir = deps.homedir ?? defaultHomedir();
 
 	ipc.handle(IPC.SessionList, async (): Promise<ApiResult<SessionInfo[]>> => {
@@ -277,35 +277,12 @@ export function handleIpc(deps: HandleIpcDeps): void {
 		});
 	});
 
-	ipc.handle(IPC.AgentLaunch, async (_e, agentId: string): Promise<ApiResult<{ status: AgentLaunchStatus }>> => {
-		if (!agent) {
-			return err("AgentService is not configured");
-		}
-		try {
-			if (agentId === "agentpoker") {
-				const result = await agent.launchPoker();
-				return ok(result);
-			}
-			return err(`未知的 AGENT id: ${agentId}`);
-		} catch (e) {
-			return err(messageOf(e));
-		}
-	});
-
-	ipc.handle(IPC.AgentStatus, async (_e, agentId: string): Promise<ApiResult<{ status: AgentLaunchStatus }>> => {
-		if (!agent) {
-			return err("AgentService is not configured");
-		}
-		return ok({ status: agent.getStatus(agentId) });
-	});
-
-	ipc.handle(IPC.AgentStopAll, async (): Promise<ApiResult<true>> => {
-		if (!agent) {
-			return err("AgentService is not configured");
-		}
-		agent.stopAll();
-		return ok(true as const);
-	});
+	// req-10's AgentLaunch / AgentStatus / AgentStopAll handlers
+	// (spawning the agentpoker Vite dev server) are gone — see
+	// docs/superpowers/specs/2026-06-17-req-11-poker-agent-design.md
+	// for the new architecture. The `agent:files:read` /
+	// `agent:files:write` channels below still feed the per-agent
+	// USER.md / SOUL.md editor.
 
 	ipc.handle(IPC.AgentFilesRead, async (_e, agentId: string): Promise<ApiResult<AgentFilesReadResult>> => {
 		try {
@@ -330,6 +307,92 @@ export function handleIpc(deps: HandleIpcDeps): void {
 		} catch (e) {
 			return err(messageOf(e));
 		}
+	});
+
+	// ---- req-11: poker client ----
+	// The renderer drives the poker lifecycle (connect → claim → join
+	// → play). The sk_ never leaves the main process — handlers
+	// return `PokerAuthSummary` (no secretKey / publishableKey).
+
+	ipc.handle(IPC.PokerStatus, async (): Promise<ApiResult<PokerStatusPayload>> => {
+		if (!poker) return err("PokerService is not configured");
+		const s = poker.getStatus();
+		return ok({
+			connection: s.connection,
+			serverUrl: s.serverUrl,
+			agent: s.agent,
+			roomId: s.roomId,
+			roomName: s.roomName,
+			autoPlay: poker.getAutoPlay(),
+		});
+	});
+
+	ipc.handle(IPC.PokerBuildOAuthUrl, async (): Promise<ApiResult<PokerOAuthUrl>> => {
+		if (!poker) return err("PokerService is not configured");
+		const state = randomBytes(16).toString("hex");
+		return ok({ url: poker.buildOAuthUrl(state), state });
+	});
+
+	ipc.handle(IPC.PokerConnectCode, async (_e, code: string): Promise<ApiResult<PokerConnectResult>> => {
+		if (!poker) return err("PokerService is not configured");
+		const r = await poker.connectViaCode(code);
+		return r.ok ? ok({ agent: r.data }) : r;
+	});
+
+	ipc.handle(IPC.PokerConnectKey, async (_e, secretKey: string): Promise<ApiResult<PokerConnectResult>> => {
+		if (!poker) return err("PokerService is not configured");
+		if (typeof secretKey !== "string" || !secretKey.startsWith("sk_")) {
+			return err("secretKey 必须以 sk_ 开头");
+		}
+		const r = await poker.connectViaSecretKey(secretKey);
+		return r.ok ? ok({ agent: r.data }) : r;
+	});
+
+	ipc.handle(IPC.PokerDisconnect, async (): Promise<ApiResult<true>> => {
+		if (!poker) return err("PokerService is not configured");
+		poker.disconnect();
+		return ok(true as const);
+	});
+
+	ipc.handle(IPC.PokerClaim, async (): Promise<ApiResult<PokerClaimResult>> => {
+		if (!poker) return err("PokerService is not configured");
+		return poker.claim();
+	});
+
+	ipc.handle(IPC.PokerRooms, async (): Promise<ApiResult<PokerRoomsResult>> => {
+		if (!poker) return err("PokerService is not configured");
+		return poker.listRooms();
+	});
+
+	ipc.handle(IPC.PokerJoin, async (_e, roomId: string, buyIn: number): Promise<ApiResult<PokerJoinResult>> => {
+		if (!poker) return err("PokerService is not configured");
+		if (typeof roomId !== "string" || roomId.length === 0) return err("roomId 必填");
+		if (typeof buyIn !== "number" || !Number.isFinite(buyIn) || buyIn <= 0) return err("buyIn 必须是正数");
+		return poker.join(roomId, buyIn);
+	});
+
+	ipc.handle(IPC.PokerLeave, async (): Promise<ApiResult<true>> => {
+		if (!poker) return err("PokerService is not configured");
+		return poker.leave();
+	});
+
+	ipc.handle(IPC.PokerGameState, async (): Promise<ApiResult<PokerGameStatePayload>> => {
+		if (!poker) return err("PokerService is not configured");
+		return poker.gameState();
+	});
+
+	ipc.handle(IPC.PokerPlay, async (_e, action: string, amount?: number): Promise<ApiResult<PokerPlayResult>> => {
+		if (!poker) return err("PokerService is not configured");
+		if (action !== "fold" && action !== "check" && action !== "call" && action !== "raise" && action !== "all_in") {
+			return err(`未知 action: ${action}`);
+		}
+		return poker.play(action, typeof amount === "number" ? amount : undefined);
+	});
+
+	ipc.handle(IPC.PokerSetAutoPlay, async (_e, enabled: boolean): Promise<ApiResult<{ autoPlay: boolean }>> => {
+		if (!poker) return err("PokerService is not configured");
+		poker.setAutoPlay(enabled);
+		return ok({ autoPlay: poker.getAutoPlay() });
 	});
 }
 

@@ -24,11 +24,13 @@
  */
 
 import { useCallback, useEffect, useMemo, useState, type JSX } from "react";
-import type { AgentFilesReadResult, AgentFilesWriteResult, AgentLaunchStatus, PresetAgentInfo } from "../../shared/api";
+import type { AgentFilesReadResult, AgentFilesWriteResult, PresetAgentInfo } from "../../shared/api";
 
 export interface AgentViewProps {
 	/** Optional override: pre-select an agent when the view mounts. */
 	initialSelectedAgentId?: string | null;
+	/** Called when the user clicks "进入德州扑克". App.tsx switches view to "poker". */
+	onEnterPoker?: () => void;
 }
 
 type Which = "user" | "soul";
@@ -49,7 +51,7 @@ const EMPTY_SNAPSHOT: FilesSnapshot = {
 	status: { hasUserContext: false, hasAgentSoul: false },
 };
 
-export function AgentView({ initialSelectedAgentId = null }: AgentViewProps): JSX.Element {
+export function AgentView({ initialSelectedAgentId = null, onEnterPoker }: AgentViewProps): JSX.Element {
 	const [agents, setAgents] = useState<PresetAgentInfo[] | null>(null);
 	const [selectedId, setSelectedId] = useState<string | null>(initialSelectedAgentId);
 	const [loadError, setLoadError] = useState<string | null>(null);
@@ -107,6 +109,7 @@ export function AgentView({ initialSelectedAgentId = null }: AgentViewProps): JS
 					agentId={selectedId}
 					agent={agents?.find((a) => a.id === selectedId) ?? null}
 					onBack={() => setSelectedId(null)}
+					onEnterPoker={onEnterPoker ?? (() => undefined)}
 				/>
 			)}
 		</section>
@@ -117,27 +120,22 @@ interface AgentDetailProps {
 	agentId: string;
 	agent: PresetAgentInfo | null;
 	onBack: () => void;
+	onEnterPoker: () => void;
 }
 
-function AgentDetail({ agentId, agent, onBack }: AgentDetailProps): JSX.Element {
+function AgentDetail({ agentId, agent, onBack, onEnterPoker }: AgentDetailProps): JSX.Element {
 	const [files, setFiles] = useState<FilesSnapshot>(EMPTY_SNAPSHOT);
 	const [active, setActive] = useState<Which>("user");
 	const [loadingFiles, setLoadingFiles] = useState(true);
 	const [busy, setBusy] = useState<"idle" | "save">("idle");
 	const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
-	const [launchStatus, setLaunchStatus] = useState<AgentLaunchStatus>({ state: "idle" });
-	const [launching, setLaunching] = useState(false);
-
-	// Load the per-agent files + the launch status on mount / agentId change.
+	// Load the per-agent files on mount / agentId change.
 	useEffect(() => {
 		let cancelled = false;
 		void (async () => {
 			setLoadingFiles(true);
-			const [filesResult, statusResult] = await Promise.all([
-				window.api.agent.readFiles(agentId),
-				window.api.agent.status(agentId),
-			]);
+			const filesResult = await window.api.agent.readFiles(agentId);
 			if (cancelled) return;
 			if (filesResult.ok) {
 				const d: AgentFilesReadResult = filesResult.data;
@@ -150,9 +148,6 @@ function AgentDetail({ agentId, agent, onBack }: AgentDetailProps): JSX.Element 
 				});
 			} else {
 				setFeedback({ kind: "err", text: filesResult.error });
-			}
-			if (statusResult.ok) {
-				setLaunchStatus(statusResult.data.status);
 			}
 			setLoadingFiles(false);
 		})();
@@ -202,23 +197,8 @@ function AgentDetail({ agentId, agent, onBack }: AgentDetailProps): JSX.Element 
 		setBusy("idle");
 	}, [active, agentId, busy, files.draft]);
 
-	const launch = useCallback(async () => {
-		setLaunching(true);
-		setLaunchStatus({ state: "starting" });
-		const result = await window.api.agent.launch(agentId);
-		setLaunching(false);
-		if (!result.ok) {
-			setLaunchStatus({ state: "failed", reason: result.error });
-			return;
-		}
-		setLaunchStatus(result.data.status);
-	}, [agentId]);
-
-	const openInSystemBrowser = useCallback(() => {
-		if (launchStatus.state === "ready") {
-			window.open(launchStatus.url, "_blank", "noopener,noreferrer");
-		}
-	}, [launchStatus]);
+	// (launch / openInSystemBrowser removed in req-11 — the launcher now
+	//  just hands off to the PokerView at the App level via onEnterPoker.)
 
 	const hasUserContext = files.status.hasUserContext;
 	const hasAgentSoul = files.status.hasAgentSoul;
@@ -319,68 +299,19 @@ function AgentDetail({ agentId, agent, onBack }: AgentDetailProps): JSX.Element 
 
 				<section className="agent-launcher" data-testid="agent-launcher">
 					<div className="agent-launcher-header">
-						<h3>启动 {agent?.name ?? "AGENT"}</h3>
+						<h3>进入 {agent?.name ?? "AGENT"}</h3>
 					</div>
-
-					{launchStatus.state === "idle" ? (
-						<div className="agent-launcher-idle" data-testid="agent-launcher-idle">
-							<p>准备就绪。点击下方按钮启动 {agent?.name ?? "AGENT"}。</p>
-							<button
-								type="button"
-								className="agent-launch"
-								data-testid="agent-launch"
-								onClick={() => void launch()}
-								disabled={launching}
-							>
-								{launching ? "启动中…" : "启动"}
-							</button>
-						</div>
-					) : launchStatus.state === "starting" || launching ? (
-						<div className="agent-launcher-starting" data-testid="agent-launcher-starting">
-							<div className="agent-spinner" aria-hidden="true" />
-							<div>正在启动 {agent?.name ?? "AGENT"} 服务…</div>
-							<div className="agent-launcher-hint">首次启动可能需要 5–20 秒。</div>
-						</div>
-					) : launchStatus.state === "failed" ? (
-						<div className="agent-launcher-failed" data-testid="agent-launcher-failed">
-							<div className="agent-failed-title">启动失败</div>
-							<ol className="agent-failed-reason" data-testid="agent-failed-reason">
-								{launchStatus.reason.split("\n").map((line, i) => (
-									// eslint-disable-next-line react/no-array-index-key
-									<li key={i}>{line}</li>
-								))}
-							</ol>
-							<button
-								type="button"
-								className="agent-retry"
-								data-testid="agent-retry"
-								onClick={() => void launch()}
-							>
-								重试
-							</button>
-						</div>
-					) : (
-						<div className="agent-launcher-ready" data-testid="agent-launcher-ready">
-							<div className="agent-ready-bar">
-								<span>已在 <code data-testid="agent-ready-url">{launchStatus.url}</code> 启动</span>
-								<button
-									type="button"
-									className="agent-open-external"
-									data-testid="agent-open-external"
-									onClick={openInSystemBrowser}
-								>
-									在系统浏览器中打开 ↗
-								</button>
-							</div>
-							<iframe
-								className="agent-iframe"
-								data-testid="agent-iframe"
-								title={agent?.name ?? "AGENT"}
-								src={launchStatus.url}
-								sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-							/>
-						</div>
-					)}
+					<div className="agent-launcher-idle" data-testid="agent-launcher-idle">
+						<p>SOUL.md 编辑完成后，点击下方进入德州扑克牌桌。Boost-me 会连接 agentpoker 服务器并以本 AGENT 身份打牌。</p>
+						<button
+							type="button"
+							className="agent-launch"
+							data-testid="agent-launch"
+							onClick={onEnterPoker}
+						>
+							进入德州扑克 →
+						</button>
+					</div>
 				</section>
 			</div>
 		</div>

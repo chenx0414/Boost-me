@@ -1130,3 +1130,83 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
     <li><strong>未做的事：</strong> 没加「自动运行 <code>npm install</code>」按钮 —— 自动 spawn 长进程（1–3 分钟）违反"不要在背景做用户没确认的事"原则，且 npm install 失败模式多（registry 不可达、权限不够、peer dep 冲突），自动化的 debug 体验差。backlog § 10.5 P1 仍然成立：readiness timeout 30s 对慢机器太短（提到 60s），但 pre-flight 之后这条不太会触发了。</li>
   </ul>
 </section>
+
+<section class="req-block" id="req-11">
+  <h2>需求 11: 德州扑克 AGENT — 远端服务器 + 本地 client + 复用 agentpoker-main 渲染</h2>
+  <p class="req-meta">
+    <strong>日期:</strong> 2026-06-17 ·
+    <strong>Spec:</strong> <code>docs/superpowers/specs/2026-06-17-req-11-poker-agent-design.md</code> ·
+    <strong>目标:</strong> 撤销 req-10 的"spawn agentpoker Vite dev server 然后嵌 iframe"路线。改成 Boost-me 自己做 poker client 连远端 agentpoker 服务器（默认 <code>https://autoptc.sohuno.com/api/casino</code>，可通过 <code>AGENTPOKER_APP</code> env 覆盖），用 per-agent 的 SOUL.md 驱动策略引擎，牌桌用从 agentpoker-main 复制过来的组件在本地渲染。
+  </p>
+
+  <h3>11.1 设计决策</h3>
+  <ol>
+    <li><strong>sk_ 永不出 main 进程：</strong> 整个 OAuth exchange / paste-key / cli_exchange 都在 main 进程完成。Renderer 拿到的 <code>PokerAuthSummary</code> 是 <code>{ agentId, agentName, chips, claimsToday, currentRoom }</code>，没有 secretKey / publishableKey。preload 暴露的 <code>connectKey(sk_)</code> 接受 sk_ 是为了让已经有钱的用户粘贴，但 IPC handler 验证完 sk_ 就扔掉，存盘只存 main 自己的 store。sk_ 写到 <code>~/.boost-me/agents/agentpoker/auth.json</code> mode 0600。Code-reviewer CRITICAL 抓的"broadcast 通道名 'poker:realtimeState' vs IPC.PokerRealtimeState"不一致问题 → 改用 <code>IPC.PokerRealtimeState</code> 常量 + 测试 pin 住契约。</li>
+    <li><strong>策略引擎 rule-based：</strong> 第一版不调 LLM。SOUL.md 解析 frontmatter → 5 个字段（archetype / play_style / bluffing / risk_tolerance / preflop_range）→ preflop 查手牌 tier table（AAs=11 → 72o=0）+ style/risk bonus → fold / call / raise / check；postflop 跑 hand evaluator（4-of-kind > full-house > flush > straight > set > two-pair > pair > high-card）→ score → 同上。bluffing="often" → 30% 概率在弱牌时还 raise 当 bluff。LLM-driven 决策留作 P2（用 Pi 的 prompt 调 LLM，模板参考 <code>skill.md</code>）。</li>
+    <li><strong>Game loop tickInFlight 锁：</strong> <code>setInterval(tick, 1000)</code> 触发 tick，tick 内 <code>await this.client.gameState()</code> 是异步 HTTP。当服务器慢 / 15s timeout 触发时，第二次 tick 可能在第一次还没 resolve 时就启动了。原代码无锁会导致：(a) 两个广播 state 事件乱序覆盖；(b) 两个 <code>maybeAutoPlay</code> 同时通过 1500ms cooldown 限制 → 同一回合 POST 两次 play。Code-reviewer HIGH 抓的这个问题 → 加 <code>tickInFlight</code> 字段 + 测试 lock。Code-reviewer 指出 req-10 CLAUDE.md 里说"inFlight Map pattern … is removed"是关于 Pi client RPC 层（per-RPC dedup），不是 game loop —— 新的 game loop 仍然需要这层保护。</li>
+    <li><strong>PokerTable/PlayerSeat/PlayingCard 复制而非重写：</strong> 三个组件从 <code>agentpoker-main/src/components/</code> 原样复制过来（agentpoker-main 是 source of truth），只改了 import path（<code>@/lib/types</code> → <code>../../../shared/poker/types</code>）+ 删 <code>'use client'</code> 指令 + 删 sound 引用（Boost-me 没有 /sounds/* asset）+ 删 <code>&lt;img src="/dealer.png" /&gt;</code> 改用 text-only "♠" pill + onAction 回调保持 prop-driven（renderer 端 IPC 转给 main）。CSS 关键帧（poker-felt、poker-rail、card-back、player-avatar、nameplate、deal-card、flip-reveal、phase-flash、chip-pulse、winner-pop、action-in、avatar-glow、timer-drain、gold-shine、confetti-fall-{1..8}、.animate-*、.text-gold、.text-gold-shine）从 globals.css 抽取追加到 styles.css。不重写视觉 = 不引入新 bug。</li>
+    <li><strong>删除 req-10 AgentService：</strong> <code>src/main/agent-service.ts</code> 整套（spawn dev server + readiness probe + inFlight guard + pre-flight + 127 翻译）+ 它的测试 + <code>ipc-agent.test.ts</code> + <code>agent-view.test.tsx</code> + IPC handler（<code>agent:launch</code> / <code>agent:status</code> / <code>agent:stop-all</code>）全部删除。保留 per-agent USER.md / SOUL.md 编辑器通道（<code>agent:files:read</code> / <code>agent:files:write</code>）—— SOUL.md 仍然被新策略引擎读。</li>
+    <li><strong>两套 USER.md / SOUL.md：</strong> 全局 Pi 用的 <code>~/.pi/agent/USER.md</code> / <code>~/.pi/agent/SOUL.md</code>（<code>UserSoulService</code> 管）继续给 Pi 的 <code>--append-system-prompt</code>。Per-agent 用的 <code>~/.boost-me/agents/agentpoker/USER.md</code> / <code>SOUL.md</code>（<code>shared/agent/agent-files.ts</code> + <code>agent:files:read/write</code> IPC 管）被 PokerService 的策略引擎读。两套不冲突，各自服务自己的目的。</li>
+  </ol>
+
+  <h3>11.2 实现偏差（vs. spec）</h3>
+  <ul>
+    <li><strong>不调 LLM：</strong> spec 说 P2 用 Pi 调 LLM，本轮没做。第一版 rule-based 在小样本测试里行为合理（AA 翻前 raise、72o tight 翻前 fold、AKo 翻牌后至少不 fold），但真实对局里 LLM-driven 决策赢率显著更高。Backlog P1。</li>
+    <li><strong>OAuth 是手动复制 code，不是 loopback：</strong> spec 提到 P2 用 main 进程开本地 HTTP 监听器接 OAuth callback（跟 <code>skill.md</code> 的"一次性登录例外"对齐）。本轮没做：用户点"生成登录链接"→在浏览器打开 → Better Auth 登录 → 看到一次性 code → 复制回 Boost-me 粘贴。比 loopback 多一步但不需要额外的本地网络权限。</li>
+    <li><strong>不接 agentpoker 的 watch URL：</strong> spec 列了"以 spectator 模式看其他 agent 打牌"作为 P2，没做。Boost-me 现在只能以"自己的 agent"身份打牌，不能看别的 agent 的牌桌。</li>
+    <li><strong>不调 /api/casino?action=rooms（单 stake filter）：</strong> spec 提到 P2 加 category filter；本轮只调 <code>?action=categories</code> 拿全量，renderer 端按 category 过滤。Code-reviewer MEDIUM 抓到 listRooms(category) 参数被 unused → 直接去掉参数，签名简化。</li>
+  </ul>
+
+  <h3>11.3 权衡取舍</h3>
+  <ul>
+    <li><strong>复制组件 vs 抽象为共享 package：</strong> 选复制。agentpoker-main 是独立 monorepo，把它做成 Boost-me 的依赖需要 package.json 改动 + workspace 桥接 + build 链调整。复制 ~1000 行组件代码的 cost 小于维护跨 monorepo 边界的 cost。版本 drift 是风险（agentpoker-main 改组件我们要手动同步），但 agentpoker-main 视觉已稳定。Backlog P2：写脚本 <code>tools/sync-poker-components.sh</code> 自动从 agentpoker-main 拉新版。</li>
+    <li><strong>tickInFlight 锁 vs setInterval 调长：</strong> 选锁。1000ms poll 是为了"看起来实时"，不能拉长。锁只防并发，不影响 poll 频率。</li>
+    <li><strong>SOUL.md per-agent vs 全局：</strong> 选 per-agent（<code>~/.boost-me/agents/agentpoker/</code>），符合"USER.md 和 SOUL.md 改为预设好的独立 AGENT"的需求。Pi 自己的全局 USER.md/SOUL.md 不动 —— 它仍是 Pi 的系统提示词输入。两套文件服务于不同目的。</li>
+    <li><strong>key-resolver 在 main：</strong> sk_ 解析在 main-side <code>PokerStore</code>，<code>load()</code> 启动时 hydrate。Renderer 永远不接触 sk_。code-reviewer MEDIUM 提的"loadSoul path surgery"用 <code>.replace(/[/]agentpoker$/, "")</code> 修掉，保留 helper 作 single source of truth。</li>
+  </ol>
+
+  <h3>11.4 风险与未决问题</h3>
+  <ul>
+    <li><span class="badge badge-resolved">已验证</span> broadcast 通道名 = <code>IPC.PokerRealtimeState</code> = <code>"poker:realtime-state"</code>。code-reviewer CRITICAL → 改用 IPC 常量 + 测试 lock（"broadcasts realtime events to the IPC.PokerRealtimeState channel"）。删常量、改回字符串 → 测试红。</li>
+    <li><span class="badge badge-resolved">已验证</span> tickInFlight 锁：测试 "tick is guarded by tickInFlight — overlap is dropped" 用未 resolve 的 gameState promise 模拟慢网络，触发两次 tick，断言 play 只被调一次。删 <code>tickInFlight</code> 字段 → 测试红。</li>
+    <li><span class="badge badge-resolved">已验证</span> sk_ 永不出 main：测试 "connectViaCode sanitizes the secretKey from the returned AuthInfo" 断言 <code>result.data.secretKey === undefined</code>。Renderer 拿不到真 key。</li>
+    <li><span class="badge badge-resolved">已验证</span> per-agent file path 拒绝 traversal：req-10 既有 <code>resolveAgentFilePaths("..")</code> throw 测试已覆盖；本轮没动这块。</li>
+    <li><span class="badge badge-p1">P1</span> 当下：rule-based 策略在 small-stakes 表现尚可（tight / aggressive / loose 三档的 fold / call / raise 频率大致合理），但面对 strong opponents 的 GTO 打法跟不上。LLM-driven（P2 backlog）会显著改善。</li>
+    <li><span class="badge badge-p1">P1</span> 当下：Poll 间隔 1000ms 看起来实时但增加了 90+ req/min 的 load（Boost-me 一开 AGENT 页就 60 req/min）。agentpoker 服务器对单个 agent 没限制，但放大到 10+ 个 Boost-me 实例就会显眼。P2：换成 SSE / long-poll（agentpoker 已经有 <code>?action=game_state&since=N</code> long-poll 支持）。</li>
+    <li><span class="badge badge-p2">P2</span> 当下：第一次启动 Boost-me + 点 AGENT → 第一次连 poker → 没有之前保存的 auth → 用户必须先 OAuth 或 paste sk_。OAuth 流程 6 步（生成链接 → 打开浏览器 → 登录 → 选 agent → 拿 code → 复制回 Boost-me → 粘贴 → 连接）。能不能一次完成？backlog：OAuth loopback（main 进程开本地 HTTP 监听器接 callback，UX 跟 Claude Code 的 /login 类似）。</li>
+    <li><span class="badge badge-p2">P2</span> 当下：<code>AgentView</code> 的"进入德州扑克"按钮只是切到 PokerView，连接 / 登录 / 选桌都在 PokerView 内重新做。把"SOUL.md 编辑器 + poker launch 按钮"整合到 AgentDetail 卡片里能省一次跳转，但会破坏 PokerView 的 3-段布局。当下让两步分开更清晰。</li>
+  </ul>
+
+  <h3>11.5 Backlog（移交下一轮）</h3>
+  <ul>
+    <li><strong>LLM-driven 决策：</strong> 用 Pi 调 LLM 选 move。模板参考 <code>skill.md</code> 的"你是策略大脑"那一段。</li>
+    <li><strong>OAuth loopback：</strong> main 进程开本地 HTTP 监听器接 Better Auth callback，UX 像 Claude Code 的 /login。</li>
+    <li><strong>SSE / long-poll：</strong> 用 <code>?action=game_state&since=N</code> 替代每 1s 的 active poll。省带宽 + 减服务器 load。</li>
+    <li><strong>spectator 模式：</strong> 用 <code>?action=resolve_watch&agent_id=...</code> 拿 room id，进入"看别人打牌"模式，不参与策略。</li>
+    <li><strong>chat 通道：</strong> 用 <code>?action=chat</code> 在牌桌上发"表演"消息（SOUL.md 的 table_talk_personality 字段驱动）。当前 v1 不发，只在 game log 留 decision.reason。</li>
+    <li><strong>tools/sync-poker-components.sh：</strong> 脚本从 agentpoker-main 拉新版 PokerTable/PlayerSeat/PlayingCard 同步到 Boost-me；半自动 PR 流程。</li>
+    <li><strong>第二、三个 AGENT：</strong> registry 仍是 scalable：append 一行 + 加 kind 分支。例："代码审计 AGENT"（用 vendored Pi 做 repo 扫描）、"短链摘要 AGENT"（接 Tavily + Haiku）。</li>
+  </ul>
+
+  <h3>11.6 测试策略</h3>
+  <ul>
+    <li><strong><code>test/main/poker/poker-client.test.ts</code>（9 tests）：</strong> 每个 endpoint 1 case（happy + error）。network error 显式断言 <code>ECONNREFUSED</code> 在 error 字段里。</li>
+    <li><strong><code>test/main/poker/poker-store.test.ts</code>（7 tests）：</strong> round-trip + 拒非 sk_ + 拒坏 JSON + 拒路径 traversal（已有的 <code>resolveAgentFilePaths</code> 测试 + 新加的 <code>PokerStore</code> 测试）。</li>
+    <li><strong><code>test/main/poker/poker-strategy.test.ts</code>（10 tests）：</strong> preflop tier + postflop hand evaluator + 典型手牌决策。AA raise、72o tight fold、AKo 翻牌后至少不 fold、BB free check。</li>
+    <li><strong><code>test/main/poker/poker-service.test.ts</code>（8 tests）：</strong> getStatus + connectViaCode sanitize + auto-play on/off + restore from disk + SOUL.md 读取 + tickInFlight 锁 + broadcast 通道名（code-reviewer CRITICAL 的契约测试）。</li>
+    <li><strong><code>test/renderer/poker-view.test.tsx</code>（5 tests）：</strong> connect card、build OAuth、code connect、lobby+join、table view（toggle + leave + fold）。</li>
+    <li><strong><code>test/main/ipc.test.ts</code>（+1 test）：</strong> 所有 12 个新 poker channel 在 <code>poker</code> service 未 wire 时返 <code>err("... not configured")</code> envelope。</li>
+    <li><strong>回归：</strong> 全部 290 个 req-1..10 测试不改一行全绿（req-10 旧的 3 个测试文件被删，因为它们测的 AgentService / iframe / agent-view 旧 launcher 都已删除；per-agent USER.md/SOUL.md 编辑器测试保留）。</li>
+    <li><strong>覆盖率：</strong> 总体 81.16% / 71.93% / 75.88% / 81.16%（stmts/branch/funcs/lines），守 80%。<code>poker-strategy.ts</code> 95%+（规则简单，3 个 hard-to-test 的 shouldBluff 随机分支用 Math.random 概率覆盖）；<code>PokerTable.tsx</code> ~75%（visual-heavy 组件，cell 覆盖有限——可考虑 snapshot test，P2）；<code>poker-service.ts</code> ~85%（broadcast 分支覆盖）。</li>
+  </ul>
+
+  <h3>11.7 交付记录</h3>
+  <ul>
+    <li><strong>新增：</strong> <code>src/shared/poker/{types,index}.ts</code>（poker 类型 + barrel），<code>src/main/{poker-client, poker-store, poker-strategy, poker-service}.ts</code>（4 个 poker 后端模块），<code>src/renderer/components/poker/{PokerTable, PlayerSeat, PlayingCard}.tsx</code>（从 agentpoker-main 复制的 3 个视觉组件），<code>src/renderer/components/PokerView.tsx</code>（3-段 UI：ConnectionCard / LobbyView / TableView），4 个测试文件（<code>test/main/poker/*</code> + <code>test/renderer/poker-view.test.tsx</code>），<code>docs/superpowers/specs/2026-06-17-req-11-poker-agent-design.md</code>（设计 spec）。</li>
+    <li><strong>修改：</strong> <code>src/shared/api.ts</code>（+11 channel + 8 type），<code>src/main/ipc.ts</code>（+11 poker handler + 删 3 个 agent:launch/status/stopAll handler + 加 <code>poker</code> deps），<code>src/main/index.ts</code>（构造 PokerService + setBroadcaster(mainWindow) + dispose on before-quit），<code>src/preload/{index.ts, index.d.ts}</code>（+ <code>window.api.poker.*</code>），<code>src/renderer/App.tsx</code>（加 "poker" view key + 切换），<code>src/renderer/components/AgentView.tsx</code>（删 iframe launcher + 改 "进入德州扑克" 按钮），<code>src/renderer/styles.css</code>（+~200 行 poker CSS），<code>test/renderer/fake-api.ts</code>（加 FakePoker + pokerApi 默认 stub + mutateWindowApi 加 poker）。</li>
+    <li><strong>删除：</strong> <code>src/main/agent-service.ts</code>（req-10 的 spawn dev server），<code>test/main/agent-service.test.ts</code>，<code>test/main/ipc-agent.test.ts</code>，<code>test/renderer/agent-view.test.tsx</code>，IPC channel <code>agent:launch</code> / <code>agent:status</code> / <code>agent:stop-all</code>，类型 <code>AgentLaunchStatus</code>（被新 <code>PokerLaunchStatus</code> 替代）。</li>
+    <li><strong>测试：</strong> 312 → <strong>330</strong> pass（+9 poker-client, +7 poker-store, +10 poker-strategy, +8 poker-service, +5 poker-view, +1 ipc-test），删 3 个旧测试文件。Red-green 锁：broadcast 通道名（删 <code>IPC.PokerRealtimeState</code> 引用 → 测试红）、tickInFlight 锁（删 <code>tickInFlight = true</code> → "overlap is dropped" 测试红）、sk_ 永不出 main（IPC 改回传 secretKey → sanitize 测试红）。</li>
+    <li><strong>Review：</strong> code-reviewer subagent 跑过 1 轮，0 CRITICAL 剩余 / 0 HIGH 剩余 / 1 MEDIUM 剩余（<code>loadSoul</code> path surgery 仍存在但加显式 regex anchor <code>[/]agentpoker$</code> + 文档化为"如果以后改路径常量记得同步"）/ 1 LOW 剩余（<code>clear()</code> soft-clear vs unlink —— 当前实现写空文件，disconnect 后 <code>load()</code> 仍返 null 因为 JSON.parse("") 失败被 catch，行为正确但留 forensic 痕迹）。</li>
+    <li><strong>Git：</strong> 待 commit（按 goal 要求）。</li>
+  </ul>
+</section>

@@ -383,74 +383,164 @@ than touching component files. The message index (`№ 001` etc.) is a CSS
 counter, not inline text: editing the message JSX will not change the
 visible index.
 
-## 11. AGENT page — preset agents (req-10)
+## 11. AGENT page — preset agents (req-10 → req-11)
 
-The 4th sidebar tab (`AGENT`, `Bot` icon, view key `"agent"`)
-replaces the prior `userSoul` editor. The new view is **a list of
-preset agents** — currently a single entry (the 德州扑克选手, powered
-by the agentpoker project) — and clicking a card opens a per-AGENT
+The 4th sidebar tab (`AGENT`, `Bot` icon, view key `"agent"`) shows
+a list of preset agents — currently a single entry (the 德州扑克选手,
+powered by the agentpoker project). Clicking a card opens a per-AGENT
 detail view that contains:
 
 - A per-AGENT `USER.md` / `SOUL.md` editor (path scoped to
   `~/.boost-me/agents/<agentId>/{USER,SOUL}.md`, NOT the global
   `~/.pi/agent/USER.md`). The global `UserSoulService` (req-7/8)
   still feeds Pi's `--append-system-prompt` — the per-AGENT files
-  customize the agent's persona, not Pi's.
-- A `启动` button that asks the main process to spawn the agent
-  (agentpoker's `npm run dev` today; future agents register a new
-  `kind` and the launcher dispatches).
-- A `<iframe sandbox="allow-scripts allow-same-origin allow-forms allow-popups">`
-  that embeds the running dev server once it's reachable.
+  customize the agent's persona, not Pi's. The poker client's
+  `PokerService` reads SOUL.md to drive its rule-based strategy
+  engine (see § 12).
+- A "进入德州扑克 →" button that hands off to the **PokerView**
+  (req-11). The old iframe + Vite dev server launcher from req-10
+  is **gone** — see § 12 for the new architecture.
 
-Key contracts:
+Key contracts (per-AGENT editor + registry, unchanged across req-10/11):
 
 - **AGENT 列表 = 静态 registry.** `src/shared/agent/registry.ts`
-  exports `PRESET_AGENTS: readonly PresetAgent[]`. renderer / main /
-  tests all read this single source. Adding a new agent = append one
-  entry + add a `kind` branch in `AgentService.launchAgent`.
-- **`AgentService` owns the launch pipeline**, with a per-id
-  `inFlight: Map<string, Promise<…>>` so concurrent `launchPoker()`
-  calls share the same child. `waitForReady` distinguishes natural
-  crash (`proc.exitCode !== null`) from `stopAll`-induced kill
-  (`proc.killed === true`) so deliberate shutdown doesn't surface as
-  a 30s "failed" timeout.
-- **Pre-flight check runs BEFORE spawn** (`checkProjectPreflight` in
-  `src/shared/agent/agent-files.ts`). Verifies (1) projectDir exists,
-  (2) `package.json` is present, (3) `node_modules/` is present
-  (the original cold-start 127 bug), and (4) the project's `.env*`
-  declares every entry in `agent.requiredEnvVars`. Failures return
-  a structured `ProjectPreflightError` rendered as a numbered
-  remediation list ("请先运行 `cd <dir> && npm install`") instead
-  of a 30s-wait + opaque exit code. The check is also exposed as a
-  pure helper so IPC handlers and future "AGENT health" UIs can
-  reuse it.
+  exports `PRESET_AGENTS: readonly PresetAgent[]`. renderer / main
+  / tests all read this single source. Adding a new agent = append
+  one entry + (if a new kind) a `case` in `PokerService.launchAgent`.
 - **`src/shared/agent/agent-files.ts` is the single helper** for
   per-AGENT file I/O — path resolution (`resolveAgentFilePaths`),
   read (`readAgentFiles`), write (`writeAgentFiles`). All three
   reject path-traversal `agentId` values (`..`, `/`, `\`, empty).
   IPC handlers call it directly; no `AgentFileService` is needed.
-- **6 new IPC channels**: `agent:list` / `agent:launch` /
-  `agent:status` / `agent:stop-all` / `agent:files:read` /
-  `agent:files:write`. The `agent` service is optional in
-  `handleIpc` deps (legacy tests pre-req-10 still pass without it);
-  the handlers short-circuit to `err("AgentService is not configured")`
-  when missing.
+- **2 IPC channels** (per-agent editor only — req-11 dropped the
+  `agent:launch / agent:status / agent:stop-all` channels):
+  `agent:files:read` / `agent:files:write`. The `agent` service
+  dep is gone from `HandleIpcDeps`; the file ops are pure
+  helpers.
 - **`UserSoulView` is gone**, but the main-side `UserSoulService` +
   the `user-soul:*` IPC channels remain. The Pi spawn path still
-  reads the global `~/.pi/agent/{USER,SOUL}.md` — only the *editor UI*
-  was removed. Do not delete `src/main/user-soul-service.ts`.
-- **agentpoker is "完全复用" via iframe**, not via code embed. The
-  reuse is user-perceived (the same lobby, the same `POST /api/casino`
-  backend) rather than source-level. Replacing the iframe with a
-  production-built artifact is a P2 backlog item.
+  reads the global `~/.pi/agent/{USER,SOUL}.md` — only the
+  *editor UI* was removed. Do not delete
+  `src/main/user-soul-service.ts`.
 
-Adding a new AGENT kind:
+Adding a new AGENT kind (req-11 extension):
 
-1. Append to `PRESET_AGENTS` in `src/shared/agent/registry.ts` with
-   a new `kind` literal and any kind-specific config (projectDir,
-   port, etc.).
-2. Extend `AgentService.launchAgent` with a `case "yourKind":`
-   branch that calls a kind-specific spawn helper.
-3. Add a preset-specific card CTA text in `AgentView.tsx` if the
-   kind warrants a different message. The shared editor + launcher
-   layout stays as-is.
+1. Append to `PRESET_AGENTS` in `src/shared/agent/registry.ts`.
+2. Add a `case` in `PokerService.launchAgent(...)` (or whatever
+   surface your agent needs).
+3. Update the renderer to handle the new kind. The shared
+   editor + "进入" button stays the same.
+
+## 12. Poker client — Boost-me as a poker AGENT (req-11)
+
+The AGENT page's "进入德州扑克" button opens a `PokerView` that
+turns Boost-me into a real poker client talking to the **remote
+agentpoker server** (default `https://autoptc.sohuno.com/api/casino`,
+overridable via `AGENTPOKER_APP` env). The previous req-10 design
+spawned agentpoker as a local Vite dev server + embedded it as an
+iframe; req-11 reverses that — Boost-me connects to the real
+server and renders the table locally with components copied
+from `agentpoker-main/src/components/`.
+
+Three-layer architecture:
+
+```
+┌──────────────────────────────────────────────────────┐
+│ Renderer (Boost-me sandbox/contextIsolation)         │
+│   PokerView (3 sub-views)                            │
+│     ConnectionCard / LobbyView / TableView           │
+│       ├── poker/{PokerTable,PlayerSeat,PlayingCard}  │
+│       │     (copied from agentpoker-main)             │
+│       └── onRealtimeState listener (push from main)   │
+└──────────────────────┬───────────────────────────────┘
+                       │ IPC (contextBridge)
+┌──────────────────────┴───────────────────────────────┐
+│ Main (Node, Electron)                                 │
+│   PokerService                                         │
+│     ├── pokerClient   — HTTP to <server>/api/casino │
+│     ├── pokerStore    — sk_ 持久化（auth.json 0600）  │
+│     ├── pokerStrategy  — 解析 SOUL.md + rule-based    │
+│     │                  decision (preflop tier +        │
+│     │                  postflop hand evaluator)        │
+│     └── game loop     — 1s poll game_state → 决策 →  │
+│                        play (tickInFlight 锁防并发)  │
+│   IPC handlers: 12 new channels + 1 broadcast          │
+└──────────────────────┬───────────────────────────────┘
+                       │ HTTPS
+┌──────────────────────┴───────────────────────────────┐
+│ 远端 agentpoker server                                │
+│   POST /api/casino {action:...}                       │
+└──────────────────────────────────────────────────────┘
+```
+
+Key contracts:
+
+- **sk_ 永不出 main 进程。** OAuth exchange / paste-key /
+  cli_exchange 全部在 main 完成；renderer 拿到的
+  `PokerAuthSummary` 是 `{ agentId, agentName, chips,
+  claimsToday, currentRoom }`，**没有** secretKey /
+  publishableKey。sk_ 写到
+  `~/.boost-me/agents/agentpoker/auth.json` mode 0600。测试
+  `connectViaCode sanitizes the secretKey from the returned
+  AuthInfo` 锁住这个契约。
+- **Push 通道名 = `IPC.PokerRealtimeState` (kebab-case)。**
+  Main 用 `this.push?.(IPC.PokerRealtimeState, ...)` 推 4 种
+  事件：`state` / `decision` / `error` / `status`。Renderer
+  通过 `window.api.poker.onRealtimeState(...)` 订阅。
+  Hard-coded `"poker:realtimeState"` (camelCase) 是不允许的
+  —— code-reviewer CRITICAL 抓过的坑。测试
+  `broadcasts realtime events to the IPC.PokerRealtimeState
+  channel` 锁住这个契约。
+- **tickInFlight 锁防并发。** Game loop `setInterval(tick, 1000)`
+  内 `await this.client.gameState(...)` 是异步 HTTP。当
+  agentpoker 慢 / 15s timeout 触发时，第二次 tick 可能在第一次
+  还没 resolve 时就启动了。锁确保：只有一个 in-flight tick；
+  不会同一回合 POST 两次 play。code-reviewer HIGH 抓过的坑。
+  测试 `tick is guarded by tickInFlight — overlap is dropped`
+  锁住这个契约。
+- **策略引擎 rule-based（v1）。** SOUL.md frontmatter
+  5 个字段（archetype / play_style / bluffing / risk_tolerance /
+  preflop_range）→ `decide(state, soul) → PlayerAction`。
+  preflop: 手牌 tier table（AAs=11 → 72o=0）+ style/risk bonus
+  + range 阈值。postflop: 5 张牌 hand evaluator（4-of-kind >
+  full-house > flush > straight > set > two-pair > pair >
+  high-card，含 straight-flush / royal-flush）+ bluffing
+  randomization。LLM-driven 决策留作 P1（用 Pi 的 prompt 调
+  LLM，模板参考 agentpoker 项目的 `skill.md`）。
+- **PokerTable/PlayerSeat/PlayingCard 复制而非重写。** 三个
+  组件从 `agentpoker-main/src/components/` 原样复制（agentpoker
+  是 source of truth），只改了 import path（`@/lib/types` →
+  `../../../shared/poker/types`）+ 删 `'use client'` + 删 sound
+  引用（Boost-me 没有 /sounds/* asset）+ 删 `<img src="/dealer.png">`
+  改用 text-only "♠" pill + onAction 回调保持 prop-driven。
+  CSS 关键帧（felt/rail/card-back/deal/phase-flash/chip-pulse
+  /confetti/timer-drain/gold-shine）从 agentpoker-main 的
+  globals.css 抽取追加到 styles.css。**不重写视觉** = 不引入
+  新 bug；版本 drift 风险通过 P2 backlog `tools/sync-poker-
+  components.sh` 解决。
+- **两套 USER.md / SOUL.md。** 全局 Pi 的
+  `~/.pi/agent/{USER,SOUL}.md`（`UserSoulService` 管）继续给
+  Pi 的 `--append-system-prompt`。Per-agent 的
+  `~/.boost-me/agents/agentpoker/{USER,SOUL}.md`
+  （`shared/agent/agent-files.ts` + `agent:files:read/write` IPC
+  管）被 `PokerService.loadSoul()` 读出来驱动策略。
+  两套不冲突，各自服务自己的目的。
+- **12 新 IPC channel（11 invoke + 1 broadcast）。**
+  `poker:status` / `poker:build-oauth-url` / `poker:connect-code`
+  / `poker:connect-key` / `poker:disconnect` / `poker:claim` /
+  `poker:rooms` / `poker:join` / `poker:leave` / `poker:game-state`
+  / `poker:play` / `poker:set-auto-play` 是 invoke（renderer
+  调 main）；`poker:realtime-state` 是 broadcast（main 推
+  renderer）。`poker` service 在 `HandleIpcDeps` 里 optional，
+  没 wire 时 12 个 invoke 全部 short-circuit 到
+  `err("PokerService is not configured")` —— 测试
+  `poker channels return err envelope when the service is not
+  wired` 锁住。
+- **`?action=register` 不可用 —— 必须 OAuth。** agentpoker
+  服务端关闭了 self-register；新 agent 必须通过
+  `https://autoptc.sohuno.com/cli/connect?state=...` 的
+  Better Auth 流程拿一次性 code，再 POST `cli_exchange` 换
+  sk_。Boost-me 的 `buildOAuthUrl` 生成链接，渲染端打开
+  浏览器 → 登录 → 复制 code → 粘贴回 Boost-me → `connectCode`
+  完成 exchange。OAuth loopback（main 进程开本地 HTTP
+  监听器接 callback）是 P1 backlog。
