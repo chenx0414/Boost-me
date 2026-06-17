@@ -20,18 +20,19 @@
 - @docs/handoff/ 的交接文档
 - @docs/spec/ 下的设计文档
 - @docs/superpowers/plans 
-- 下面的 `### 其他背景知识` 
+- @docs/log.md 
 来获取充足的相关上下文，再完成以下需求：
 
+任务 1: 下游 IPC 适配（merge 硬阻塞，必最先做）
+   ↓
+任务 2: PiLLMRunner tool-call 循环（核心功能升级，与 1 独立）
+   ↓
+任务 3: Vendor rebase 流程文档化（低优先级，随时可做）
 
 
 ### 要求：  
 
 - 遵守 Skill-first Priority Principle (Hard Rule – must always apply)
-    - /learn-codebase 完全掌握代码库
-    - /skill-scout 寻找现有可用 skills
-    - /handoff 生成接手文档到 @docs/handoff/ 
-    - superpowers 流程：/brainstorming → /using-git-worktrees → /writing-plans → /subagent-driven-development → /dispatching-parallel-agents → /spec-reviewer-subagent → /code-quality-reviewer-subagent → /test-driven-development → /requesting-code-review → /receiving-code-review → /verification-before-completion → /finishing-a-development-branch
 - 如果在实现过程中发现新的后续方向，记录到 `implementation-notes.html` backlog。
 - 不要运行 test.sh
 - git push 时加上 --no-verify
