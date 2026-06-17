@@ -1,9 +1,9 @@
 // @vitest-environment node
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readAgentFiles, resolveAgentFilePaths, writeAgentFiles } from "../../../src/shared/agent/agent-files";
+import { readAgentFiles, resolveAgentFilePaths, writeAgentFiles, checkProjectPreflight } from "../../../src/shared/agent/agent-files";
 
 let homedir: string;
 
@@ -72,5 +72,97 @@ describe("shared/agent/agent-files", () => {
 	it("writeAgentFiles treats an empty string as a no-op (does not write a 0-byte file)", () => {
 		const r = writeAgentFiles(homedir, "agentpoker", { userContextContent: "" });
 		expect(existsSync(r.paths.userContextPath)).toBe(false);
+	});
+});
+
+describe("checkProjectPreflight (req-10 cold-start fix)", () => {
+	it("returns missing-project when projectDir doesn't exist", () => {
+		const r = checkProjectPreflight("/does/not/exist/anywhere");
+		expect(r.ok).toBe(false);
+		expect(r.error?.kind).toBe("missing-project");
+	});
+
+	it("returns missing-package-json when projectDir has no package.json", () => {
+		const dir = join(homedir, "empty-project");
+		mkdirSync(dir, { recursive: true });
+		const r = checkProjectPreflight(dir);
+		expect(r.ok).toBe(false);
+		expect(r.error?.kind).toBe("missing-package-json");
+	});
+
+	it("returns missing-node_modules when package.json is present but no node_modules/", () => {
+		const dir = join(homedir, "no-deps");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "package.json"), '{"name":"x"}');
+		const r = checkProjectPreflight(dir);
+		expect(r.ok).toBe(false);
+		expect(r.error?.kind).toBe("missing-node_modules");
+		if (r.error?.kind === "missing-node-modules") {
+			// installCmd is the actionable step the renderer shows.
+			expect(r.error.installCmd).toContain("npm install");
+			expect(r.error.installCmd).toContain(dir);
+		}
+	});
+
+	it("returns ok when package.json + node_modules + no required env vars", () => {
+		const dir = join(homedir, "ready");
+		mkdirSync(join(dir, "node_modules"), { recursive: true });
+		writeFileSync(join(dir, "package.json"), '{"name":"x"}');
+		const r = checkProjectPreflight(dir);
+		expect(r.ok).toBe(true);
+	});
+
+	it("returns missing-env when no .env* file exists and requiredEnvVars is non-empty", () => {
+		const dir = join(homedir, "no-env");
+		mkdirSync(join(dir, "node_modules"), { recursive: true });
+		writeFileSync(join(dir, "package.json"), '{"name":"x"}');
+		const r = checkProjectPreflight(dir, { requiredEnvVars: ["DATABASE_URL"] });
+		expect(r.ok).toBe(false);
+		expect(r.error?.kind).toBe("missing-env");
+		if (r.error?.kind === "missing-env") {
+			expect(r.error.requiredVars).toEqual(["DATABASE_URL"]);
+		}
+	});
+
+	it("returns missing-env when .env file exists but a required var is undeclared", () => {
+		const dir = join(homedir, "partial-env");
+		mkdirSync(join(dir, "node_modules"), { recursive: true });
+		writeFileSync(join(dir, "package.json"), '{"name":"x"}');
+		writeFileSync(join(dir, ".env"), "FOO=bar\n");
+		const r = checkProjectPreflight(dir, { requiredEnvVars: ["DATABASE_URL", "API_KEY"] });
+		expect(r.ok).toBe(false);
+		expect(r.error?.kind).toBe("missing-env");
+		if (r.error?.kind === "missing-env") {
+			expect(r.error.requiredVars).toEqual(["DATABASE_URL", "API_KEY"]);
+		}
+	});
+
+	it("returns ok when .env file declares every required var", () => {
+		const dir = join(homedir, "full-env");
+		mkdirSync(join(dir, "node_modules"), { recursive: true });
+		writeFileSync(join(dir, "package.json"), '{"name":"x"}');
+		writeFileSync(join(dir, ".env.local"), "DATABASE_URL=postgres://x\nBETTER_AUTH_SECRET=abc\n");
+		const r = checkProjectPreflight(dir, { requiredEnvVars: ["DATABASE_URL", "BETTER_AUTH_SECRET"] });
+		expect(r.ok).toBe(true);
+	});
+
+	it("recognizes .env.production as a valid env file source", () => {
+		const dir = join(homedir, "prod-env");
+		mkdirSync(join(dir, "node_modules"), { recursive: true });
+		writeFileSync(join(dir, "package.json"), '{"name":"x"}');
+		writeFileSync(join(dir, ".env.production"), "DATABASE_URL=postgres://prod\n");
+		const r = checkProjectPreflight(dir, { requiredEnvVars: ["DATABASE_URL"] });
+		expect(r.ok).toBe(true);
+	});
+
+	it("accepts a custom installCmd override", () => {
+		const dir = join(homedir, "custom-install");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "package.json"), '{"name":"x"}');
+		const r = checkProjectPreflight(dir, { requiredEnvVars: [], installCmd: "pnpm install" });
+		expect(r.ok).toBe(false);
+		if (r.error?.kind === "missing-node-modules") {
+			expect(r.error.installCmd).toBe("pnpm install");
+		}
 	});
 });

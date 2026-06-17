@@ -13,7 +13,7 @@
  *     the LlmConfigService pattern).
  */
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -69,11 +69,27 @@ let agent: AgentService;
 
 beforeEach(() => {
 	homedir = mkdtempSync(join(tmpdir(), "boost-me-ipc-agent-"));
+	// Build a fake agentpoker project that satisfies the pre-flight
+	// check (package.json + node_modules + .env.local with DATABASE_URL).
+	const projectDir = join(homedir, "agentpoker");
+	mkdirSync(join(projectDir, "node_modules"), { recursive: true });
+	writeFileSync(join(projectDir, "package.json"), '{"name":"agentpoker"}');
+	writeFileSync(join(projectDir, ".env.local"), "DATABASE_URL=postgres://test\n");
 	agent = new AgentService({
 		// Always-ready probe — we only test the IPC plumbing here.
 		fetchImpl: vi.fn(async () => ({ ok: true } as Response)) as unknown as typeof fetch,
 		readinessTimeoutMs: 200,
 		readinessPollMs: 50,
+		overrideAgents: [{
+			id: "agentpoker",
+			kind: "agentpoker",
+			name: "德州扑克选手",
+			eyebrow: "AGENT 01 / Poker Player",
+			description: "test",
+			projectDir,
+			devPort: 3000,
+			requiredEnvVars: ["DATABASE_URL"],
+		}],
 	});
 });
 

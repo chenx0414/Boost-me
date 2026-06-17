@@ -344,7 +344,12 @@ function AgentDetail({ agentId, agent, onBack }: AgentDetailProps): JSX.Element 
 					) : launchStatus.state === "failed" ? (
 						<div className="agent-launcher-failed" data-testid="agent-launcher-failed">
 							<div className="agent-failed-title">启动失败</div>
-							<div className="agent-failed-reason" data-testid="agent-failed-reason">{launchStatus.reason}</div>
+							<ol className="agent-failed-reason" data-testid="agent-failed-reason">
+								{launchStatus.reason.split("\n").map((line, i) => (
+									// eslint-disable-next-line react/no-array-index-key
+									<li key={i}>{line}</li>
+								))}
+							</ol>
 							<button
 								type="button"
 								className="agent-retry"

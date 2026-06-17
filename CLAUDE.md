@@ -414,6 +414,16 @@ Key contracts:
   crash (`proc.exitCode !== null`) from `stopAll`-induced kill
   (`proc.killed === true`) so deliberate shutdown doesn't surface as
   a 30s "failed" timeout.
+- **Pre-flight check runs BEFORE spawn** (`checkProjectPreflight` in
+  `src/shared/agent/agent-files.ts`). Verifies (1) projectDir exists,
+  (2) `package.json` is present, (3) `node_modules/` is present
+  (the original cold-start 127 bug), and (4) the project's `.env*`
+  declares every entry in `agent.requiredEnvVars`. Failures return
+  a structured `ProjectPreflightError` rendered as a numbered
+  remediation list ("请先运行 `cd <dir> && npm install`") instead
+  of a 30s-wait + opaque exit code. The check is also exposed as a
+  pure helper so IPC handlers and future "AGENT health" UIs can
+  reuse it.
 - **`src/shared/agent/agent-files.ts` is the single helper** for
   per-AGENT file I/O — path resolution (`resolveAgentFilePaths`),
   read (`readAgentFiles`), write (`writeAgentFiles`). All three

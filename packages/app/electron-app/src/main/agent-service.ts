@@ -25,6 +25,7 @@
 
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { findAgent, type PresetAgent } from "../shared/agent/registry";
+import { checkProjectPreflight, type ProjectPreflightError } from "../shared/agent/agent-files";
 
 /** Lifecycle states the renderer can render against. */
 export type AgentLaunchStatus =
@@ -63,6 +64,13 @@ export interface AgentServiceOptions {
 	readinessTimeoutMs?: number;
 	/** Polling interval for the readiness probe. Tests override. */
 	readinessPollMs?: number;
+	/**
+	 * Override the agentpoker registry entry. Tests pass a tmp dir
+	 * with `package.json` + `node_modules/` pre-populated so the
+	 * pre-flight check passes; production code omits this and reads
+	 * from the static `PRESET_AGENTS` registry.
+	 */
+	overrideAgents?: readonly PresetAgent[];
 }
 
 export class AgentService {
@@ -70,6 +78,7 @@ export class AgentService {
 	private readonly fetchImpl: typeof fetch;
 	private readonly readinessTimeoutMs: number;
 	private readonly readinessPollMs: number;
+	private readonly overrideAgents: readonly PresetAgent[] | undefined;
 
 	/** Cache: agentId → running child process. */
 	private readonly procs = new Map<string, ChildProcess>();
@@ -90,6 +99,7 @@ export class AgentService {
 		this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
 		this.readinessTimeoutMs = options.readinessTimeoutMs ?? READINESS_TIMEOUT_MS;
 		this.readinessPollMs = options.readinessPollMs ?? READINESS_POLL_MS;
+		this.overrideAgents = options.overrideAgents;
 	}
 
 	/**
@@ -100,7 +110,7 @@ export class AgentService {
 	 * reuses it (returns the existing URL once it is `ready`).
 	 */
 	async launchPoker(): Promise<{ status: AgentLaunchStatus }> {
-		const agent = findAgent("agentpoker");
+		const agent = this.overrideAgents?.find((a) => a.id === "agentpoker") ?? findAgent("agentpoker");
 		if (!agent) {
 			return { status: { state: "failed", reason: "AGENT 列表里没有 agentpoker" } };
 		}
@@ -181,6 +191,21 @@ export class AgentService {
 			return { status: { state: "failed", reason } };
 		}
 
+		// Pre-flight: verify the project is launch-ready. Doing this
+		// BEFORE spawn lets us return a structured error with a numbered
+		// remediation list — the dev server would otherwise crash 5–20s
+		// later with an opaque "exit code 127" (vite not in
+		// node_modules/.bin/) or "DATABASE_URL is undefined" (Nitro
+		// boots but every request 500s).
+		const preflight = checkProjectPreflight(agent.projectDir, {
+			requiredEnvVars: agent.requiredEnvVars,
+		});
+		if (!preflight.ok && preflight.error) {
+			const reason = renderPreflightError(preflight.error);
+			this.failures.set(agent.id, reason);
+			return { status: { state: "failed", reason } };
+		}
+
 		// Kill any stale entry (defensive — `procs.has` was just false).
 		if (this.procs.has(agent.id)) {
 			const old = this.procs.get(agent.id) as ChildProcess;
@@ -212,9 +237,7 @@ export class AgentService {
 			if (this.procs.get(agent.id) === proc) {
 				this.procs.delete(agent.id);
 				this.readyUrls.delete(agent.id);
-				const reason =
-					`code=${code ?? "null"} signal=${signal ?? "null"}` +
-					` — 请确认 agentpoker 目录存在并已运行 \`npm install\``;
+				const reason = renderChildExitError(code, signal, agent.projectDir);
 				this.failures.set(agent.id, reason);
 			}
 		});
@@ -223,8 +246,14 @@ export class AgentService {
 		try {
 			await this.waitForReady(url, proc);
 		} catch (e) {
-			const reason = e instanceof Error ? e.message : String(e);
-			this.failures.set(agent.id, reason);
+			// If the exit handler already set a structured failure
+			// reason (e.g. code 127 → "command not found, run npm
+			// install"), prefer it over the raw waitForReady throw
+			// ("dev server 进程已退出 code=127"). The exit handler's
+			// remediation list is more useful than the raw error.
+			const existing = this.failures.get(agent.id);
+			const reason = existing ?? (e instanceof Error ? e.message : String(e));
+			if (!existing) this.failures.set(agent.id, reason);
 			// Best-effort kill so we don't leave a zombie.
 			try {
 				proc.kill();
@@ -269,4 +298,65 @@ export class AgentService {
 			await new Promise((r) => setTimeout(r, this.readinessPollMs));
 		}
 	}
+}
+
+/**
+ * Render a structured pre-flight error into a numbered remediation
+ * list. The result is a single string so it fits the existing
+ * `AgentLaunchStatus` `reason` field; the renderer splits on `\n` if
+ * it wants to render a `<ol>` instead of a single `<p>`.
+ */
+function renderPreflightError(e: ProjectPreflightError): string {
+	const lines: string[] = [];
+	if (e.kind === "missing-project") {
+		lines.push(`项目目录不存在: ${e.projectDir}`);
+		lines.push("请在 AGENT registry 中更新 projectDir，或检查路径是否被移动/删除");
+	} else if (e.kind === "missing-package-json") {
+		lines.push(`项目目录缺少 package.json: ${e.projectDir}`);
+		lines.push("请确认 projectDir 指向的是 agentpoker 项目根目录");
+	} else if (e.kind === "missing-node_modules") {
+		lines.push(`项目尚未安装依赖 (node_modules 缺失): ${e.projectDir}`);
+		lines.push("请先在终端运行：");
+		lines.push(`  ${e.installCmd}`);
+		lines.push("（首次安装可能需要 1–3 分钟）");
+	} else if (e.kind === "missing-env") {
+		lines.push(`项目缺少必要的环境变量: ${e.requiredVars.join(", ")}`);
+		lines.push(`请在 ${e.envExample} 中设置（参考 ${e.envExample}.example）`);
+		lines.push("然后点击「重试」");
+	}
+	return lines.join("\n");
+}
+
+/**
+ * Translate a child-process exit code / signal into a structured
+ * user-facing message. The pre-flight check in `doLaunch` should
+ * catch the common "127" / "command not found" case BEFORE we
+ * spawn, but this is a safety net for unexpected exits (e.g.
+ * `node_modules` got deleted between the pre-flight and the spawn,
+ * or a project-level config error surfaces a non-127 code).
+ */
+function renderChildExitError(code: number | null, signal: NodeJS.Signals | null, projectDir: string): string {
+	const exitLine = `子进程退出: code=${code ?? "null"} signal=${signal ?? "null"}`;
+	// Code 127 = shell's "command not found". The most common cause
+	// for `npm run dev` is that `node_modules/` got removed after
+	// the pre-flight, OR npm itself isn't on PATH.
+	if (code === 127) {
+		return [
+			exitLine,
+			"通常意味着 dev server 找不到要执行的命令（127 = command not found）",
+			"最常见原因：项目 node_modules 缺失或 vite 未安装",
+			`请确认 ${projectDir}/node_modules 存在；缺失则运行：`,
+			`  cd "${projectDir}" && npm install`,
+		].join("\n");
+	}
+	// ENOENT (code: null, signal: null) on Node ≥ 16.4 surfaces as
+	// the child erroring before exec. Treat as the same family.
+	if (code === null && signal === null) {
+		return [
+			exitLine,
+			"子进程在启动前就崩溃了（code=null signal=null 常见于 ENOENT）",
+			"请确认 npm 在 PATH 上，并且项目目录可访问",
+		].join("\n");
+	}
+	return exitLine;
 }

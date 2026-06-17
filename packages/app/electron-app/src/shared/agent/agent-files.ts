@@ -110,3 +110,104 @@ function readIfExists(path: string): string {
 		return "";
 	}
 }
+
+// ============================================================================
+// Project pre-flight check (req-10 backlog P1: better cold-start errors)
+// ============================================================================
+
+/**
+ * Reason an AGENT cannot launch yet. Distinct from `AgentLaunchStatus`
+ * "failed" so the renderer can show actionable steps ("请先运行 npm
+ * install") instead of an opaque "exit code 127".
+ */
+export type ProjectPreflightError =
+	| { kind: "missing-project"; projectDir: string }
+	| { kind: "missing-package-json"; projectDir: string }
+	| { kind: "missing-node_modules"; projectDir: string; installCmd: string }
+	| { kind: "missing-env"; projectDir: string; requiredVars: string[]; envExample: string };
+
+export interface ProjectPreflightResult {
+	ok: boolean;
+	error?: ProjectPreflightError;
+}
+
+const ENV_EXAMPLE_FILES = [".env.local", ".env", ".env.production", ".env.local.example"];
+
+/**
+ * Verify the agent's project is launch-ready:
+ *   1. project dir exists
+ *   2. `package.json` is present
+ *   3. `node_modules/` is present (deps installed)
+ *   4. At least one of the env files exists AND declares the
+ *      `requiredVars` the project's entrypoint needs.
+ *
+ * Returns a structured `ProjectPreflightError` so the renderer can
+ * render a numbered list of remediation steps.
+ */
+export function checkProjectPreflight(
+	projectDir: string,
+	opts: { requiredEnvVars: readonly string[]; installCmd?: string } = { requiredEnvVars: [] },
+): ProjectPreflightResult {
+	// 1. Project dir exists
+	if (!existsSync(projectDir)) {
+		return { ok: false, error: { kind: "missing-project", projectDir } };
+	}
+	// 2. package.json present
+	const pkgPath = join(projectDir, "package.json");
+	if (!existsSync(pkgPath)) {
+		return { ok: false, error: { kind: "missing-package-json", projectDir } };
+	}
+	// 3. node_modules present
+	const nmPath = join(projectDir, "node_modules");
+	if (!existsSync(nmPath)) {
+		return {
+			ok: false,
+			error: {
+				kind: "missing-node_modules",
+				projectDir,
+				installCmd: opts.installCmd ?? `cd "${projectDir}" && npm install`,
+			},
+		};
+	}
+	// 4. Required env vars
+	if (opts.requiredEnvVars.length > 0) {
+		const envFile = findReadableEnv(projectDir);
+		if (!envFile) {
+			return {
+				ok: false,
+				error: {
+					kind: "missing-env",
+					projectDir,
+					requiredVars: [...opts.requiredEnvVars],
+					envExample: ENV_EXAMPLE_FILES[0] ?? ".env.local",
+				},
+			};
+		}
+		const content = readFileSync(envFile, "utf-8");
+		const missing = opts.requiredEnvVars.filter((name) => !new RegExp(`^${escapeRegExp(name)}=`, "m").test(content));
+		if (missing.length > 0) {
+			return {
+				ok: false,
+				error: {
+					kind: "missing-env",
+					projectDir,
+					requiredVars: missing,
+					envExample: envFile,
+				},
+			};
+		}
+	}
+	return { ok: true };
+}
+
+function findReadableEnv(projectDir: string): string | null {
+	for (const name of ENV_EXAMPLE_FILES) {
+		const p = join(projectDir, name);
+		if (existsSync(p)) return p;
+	}
+	return null;
+}
+
+function escapeRegExp(s: string): string {
+	return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
