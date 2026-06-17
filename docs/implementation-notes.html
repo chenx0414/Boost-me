@@ -101,12 +101,11 @@ hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
 </div>
 
 <div class="decision">
-<strong>1.2 ProcessSupervisor 状态机是 4-slot 简化版, cron 槽是 stub</strong><br>
-  Spec §4.2 列出三个进程: rpc-mode, feishu-chat-bot, cron daemon。 当前 repo 的 <code>packages/coding-agent/</code>
-  没有 cron-cli 实现 (老 boost-me 有, 端口过来需要 ~300 行 + croner + better-sqlite3 依赖)。
-  为了不阻塞 MVP, supervisor 仍然按 spec 形状启动 <code>--mode cron</code> 子进程, 但 slot 状态永远保持 <code>"down"</code>,
-  <code>state()</code> 仍返回 cron 字段 (供 desktop-shell 读)。注释里明确标"stub"以避免被误用。
-  <em>代价:</em> 桌面壳的"三个绿灯"指示器对 cron 一直显示黄/红, 不影响功能但影响 UX。
+<strong>1.2 ProcessSupervisor 状态机, cron 槽位已删除</strong><br>
+  2026-06-15 提交时 spec §4.2 列出三个进程: rpc-mode, feishu-chat-bot, cron daemon; 当时 cron 槽位以 stub 形式存在 (slot 状态永远 <code>"down"</code>)。
+  2026-06-17 用户决定不再需要 cron 定时任务, supervisor 后续会从 <code>state()</code> 形状里去掉 cron 字段; 当前分支的代码还保留 3-slot 形状 (rpc / feishu-chat-bot / cron-stub),
+  desktop-shell 端可选择不显示 cron 槽位。<code>state()</code> 仍返回 cron 字段 (供旧版 desktop-shell 读)。
+  <em>代价:</em> desktop-shell 不更新就仍然会看到 cron 永远 down 的指示; 不影响功能, 仅 UX。后续 desktop-shell 集成时一起清理 (见 §4.3)。
 </div>
 
 <div class="decision">
@@ -144,8 +143,8 @@ hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
 <h2>2. 实现偏差</h2>
 
 <div class="deviation">
-<strong>2.1 Cron daemon 不实现</strong> — spec §4.2 列出, MVP 留 stub (见决策 1.2)。
-  <em>影响:</em> 桌面壳的状态栏对 cron 一直显示 down, 功能上不影响主流程。
+<strong>2.1 Cron daemon 不实现 — 议题已废弃</strong> — 2026-06-15 spec §4.2 列出, MVP 留 stub; 2026-06-17 用户决定不再需要 cron 定时任务, 整个议题从 backlog 移除。
+  当前分支 supervisor 仍以 3-slot 形状运行 (rpc / feishu-chat-bot / cron-stub), 后续 desktop-shell 集成时一起清理 cron 字段 (见 §4.3)。
 </div>
 
 <div class="deviation">
@@ -197,33 +196,33 @@ hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
 <h2>4. 未决问题</h2>
 
 <div class="open">
-<strong>4.1 [P1] Cron daemon 何时补?</strong>
-  当前 stub, desktop-shell 看到 cron 永远 down。补需要从老 boost-me 端口 cron-cli (~300 行) + croner + better-sqlite3 依赖。
-  <em>阻塞点:</em> 决定要不要给 spec 加注 "MVP 不实现 cron, 桌面壳 UI 暂不显示 cron 槽位"。
+<strong>4.1 [已废弃] Cron daemon</strong> — 2026-06-17 用户决定不再需要 cron 定时任务, 整个议题从 backlog 移除。
+  gateway-runner 仍然按 spec 形状启动 <code>--mode cron</code> 子进程, slot 状态保持 <code>"down"</code> (实现细节见决策 1.2)。
+  <em>影响:</em> 桌面壳状态栏对 cron 一直 down; desktop-shell 端可选择不显示 cron 槽位。
 </div>
 
 <div class="open">
-<strong>4.2 [P2] 飞书 token 主动刷新 + ack 帧是否加入 MVP?</strong>
+<strong>4.1 [P2] 飞书 token 主动刷新 + ack 帧是否加入 MVP?</strong>
   2.3 / 2.4 偏差里列的两个缺陷。影响生产环境稳定性。
   <em>建议:</em> W+1 加上; 单测覆盖已经够, 加实现也快 (各 ~20 行)。
 </div>
 
 <div class="open">
-<strong>4.3 [P2] 飞书 escalation / dispatcher 是否重建?</strong>
+<strong>4.2 [P2] 飞书 escalation / dispatcher 是否重建?</strong>
   老 boost-me 那些 writer / student-reply 机制是 boost-me 这个产品的核心交互模式。
   砍掉后, 飞书就是"单聊"——和微信机器人没区别。
   <em>建议:</em> 跟产品方确认当前 MVP 是否够用; 若否, 安排 W+2 端口老代码 (含 better-sqlite3 依赖引入)。
 </div>
 
 <div class="open">
-<strong>4.4 [P2] desktop-shell 集成计划</strong>
+<strong>4.3 [P2] desktop-shell 集成计划</strong>
   gateway-runner 已就绪, 但 spec §4.5 的 Electron 主进程集成 / §4.4 IPC push 通道
   都没有对应的 PR (那是 wt/hermes-shell worktree 的活)。
   当前 implementation-notes 不覆盖 hermes-shell 端的工作。
 </div>
 
 <div class="open">
-<strong>4.5 [P2] piBinary 路径校验</strong>
+<strong>4.4 [P2] piBinary 路径校验</strong>
   <code>gateway-runner</code> 接受任意字符串作为 <code>--pi-binary</code>, 不会校验路径是否存在或可执行。
   当前调用方是 trusted desktop-shell, 风险低; 但建议加 <code>fs.accessSync(p, X_OK)</code> 校验。
   <em>不阻塞 MVP, 列入 backlog。</em>
@@ -333,7 +332,7 @@ hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
   <li><strong>onclose 归一化:</strong> <code>ws</code> 用位置参数 <code>(code, reason)</code>, globalThis/FakeWs 用 <code>{code, reason}</code> object。impl 里做归一化。</li>
   <li><strong>测试:</strong> 35/35 pass (前 34 + 新增 1 个验证 default impl 是 <code>ws</code> 的测试)。tsc --noEmit 干净。</li>
   <li><strong>诊断改善验证:</strong> 之前 <code>globalThis.WebSocket</code> 失败时只显示 <code>[feishu] socket state=error (websocket error)</code>。现在 <code>ws</code> + unexpected-response 报 <code>[feishu] socket state=error (unexpected HTTP 200 OK during WS upgrade)</code>, 立刻知道 endpoint 不存在。</li>
-  <li><strong>真 e2e 结论:</strong> 用 <code>ws</code> + <code>FEISHU_INSECURE_TLS=1</code> 测试了 5 个候选 endpoint, 全部返回 200 HTML 或 404 — 排除 TLS 因素, 确认飞书服务器对当前 app 没有长连接路由。详见 <code>docs/handoff/2026-06-15-wt-gateway-feishu-session.md</code> "下一步做什么" 章节。</li>
+  <li><strong>真 e2e 结论:</strong> 用 <code>ws</code> + <code>FEISHU_INSECURE_TLS=1</code> 测试了 5 个候选 endpoint, 全部返回 200 HTML 或 404 — 排除 TLS 因素, 之前怀疑是 endpoint 选错。2026-06-17 用户已确认 app <code>cli_aaa25e0eee385cbd</code> 在飞书开放平台「事件订阅」面板里勾选了「使用长连接接收事件」, 该卡点已消除。详见 <code>docs/handoff/2026-06-15-wt-gateway-feishu-session.md</code> "下一步做什么" 章节。</li>
 </ul>
 </div>
 
@@ -357,10 +356,90 @@ hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
 </ul>
 </div>
 
+<div class="delivery">
+<strong>5.9 后续: 移除 Cron backlog + 确认飞书长连开关 (2026-06-17):</strong>
+<ul>
+  <li><strong>用户决定:</strong> 不再需要 cron 定时任务, 整个议题从 §4 backlog 移除 (原 4.1 标记为 [已废弃])。</li>
+  <li><strong>用户确认:</strong> app <code>cli_aaa25e0eee385cbd</code> 在飞书开放平台「事件订阅」面板里勾选了「使用长连接接收事件」, 之前 §5.7 提到的"服务器对当前 app 没有长连接路由"卡点已消除。</li>
+  <li><strong>改动:</strong> §4 编号重排 (4.2→4.1, 4.3→4.2, 4.4→4.3, 4.5→4.4); §5.7 措辞更新; 新增 §6 待做报告。</li>
+</ul>
+</div>
+
+<hr>
+
+<h2>6. 待做报告 (2026-06-17)</h2>
+
+<table>
+<thead>
+<tr><th>#</th><th>主题</th><th>优先级</th><th>预估</th><th>影响范围</th><th>前置依赖</th><th>备注</th></tr>
+</thead>
+<tbody>
+<tr>
+  <td>4.1</td>
+  <td>飞书 token 主动刷新 + ack 帧</td>
+  <td><span class="tag tag-p1">P1</span></td>
+  <td>~40 行 + 4 测试</td>
+  <td>coding-agent/src/modes/feishu-socket.ts</td>
+  <td>无</td>
+  <td>长会话 (>&nbsp;2h) 稳定性; 3s 重发造成业务侧重复处理。修复后影响 §2.3 / §2.4 两个偏差。</td>
+</tr>
+<tr>
+  <td>4.2</td>
+  <td>飞书 escalation / dispatcher / writer 权限重建</td>
+  <td><span class="tag tag-p1">P1</span></td>
+  <td>~300 行 + croner + better-sqlite3</td>
+  <td>coding-agent/src/modes/feishu-chat-bot.ts + 新增 chat-store.ts</td>
+  <td>产品方确认 MVP 是否够用</td>
+  <td>当前是"单聊", 跟微信机器人无异。建议先确认产品意图再投入。</td>
+</tr>
+<tr>
+  <td>4.3</td>
+  <td>desktop-shell 集成 (Electron 主进程 + IPC push 通道)</td>
+  <td><span class="tag tag-p1">P1</span></td>
+  <td>~1 周</td>
+  <td>wt/hermes-shell worktree</td>
+  <td>本 worktree 已就绪, 等 hermes-shell 接入</td>
+  <td>不在本 worktree scope; 仅作为交接项保留。</td>
+</tr>
+<tr>
+  <td>4.4</td>
+  <td><code>piBinary</code> 路径校验</td>
+  <td><span class="tag tag-p2">P2</span></td>
+  <td>~10 行 + 2 测试</td>
+  <td>packages/gateway-runner/src/cli-parse.ts + supervisor.ts</td>
+  <td>无</td>
+  <td>当前调用方是 trusted desktop-shell, 风险低; 不阻塞 MVP。</td>
+</tr>
+<tr>
+  <td>4.5</td>
+  <td>真飞书长连 e2e 验证</td>
+  <td><span class="tag tag-p1">P1</span></td>
+  <td>半天 (手动)</td>
+  <td>飞书后台 + 本地 feishu-chat-bot</td>
+  <td>用户已确认长连开关已开, 现在可以重测</td>
+  <td>下一步操作项; 跟其他 PR 改动解耦, 跑通后在 §5 加 5.10 记录结论。</td>
+</tr>
+</tbody>
+</table>
+
+<p><strong>优先级定义:</strong></p>
+<ul>
+  <li><span class="tag tag-p1">P1</span> — 阻塞生产可用 / 阻塞 desktop-shell 端到端, 本周内安排</li>
+  <li><span class="tag tag-p2">P2</span> — 改进项, 不阻塞当前交付, 排进 W+1 / W+2</li>
+</ul>
+
+<p><strong>推荐下一步顺序:</strong></p>
+<ol>
+  <li><strong>立刻:</strong> 4.5 真飞书 e2e 验证 (用户已确认长连开关, 跑通即收尾 §5.7 卡点)。</li>
+  <li><strong>本周末前:</strong> 4.1 token 刷新 + ack 帧 (单测已就位, 实现简单)。</li>
+  <li><strong>W+1:</strong> 跟产品方确认 4.2 是否进 MVP; 如不, 标 P3 推迟到 W+2+。</li>
+  <li><strong>持续:</strong> 4.3 等 hermes-shell worktree 主动拉起; 4.4 看 P1 是否被压到再决定。</li>
+</ol>
+
 <hr>
 
 <p style="color: #586069; font-size: 0.9em;">
-  最后更新: 2026-06-17 · 由 <code>wt/gateway-feishu</code> 分支上的 neat-freak 同步生成（§5.8）。
+  最后更新: 2026-06-17 · 由 <code>wt/gateway-feishu</code> 分支上的 neat-freak 同步生成（§5.8 / §5.9 / §6）。
 </p>
 
 </body>
