@@ -9,3 +9,5 @@
 2026-06-17: 完成 §6 4.1 P1 — 飞书 token 主动刷新 + ack 帧发送（TDD,15/15 tests pass,tsc 干净）。§2.3 / §2.4 偏差关闭,§4.1 移到 §5.10 交付记录。详见 implementation-notes.html §5.10
 ⬇️
 2026-06-17: 真飞书 e2e 复测 — 客户端就绪(server TLS/凭证/REST/43/43 测试全过), server 端 /connection/ws 仍返回 "page does not exist" HTML(200 状态)。用户已确认后台配好, 卡点归到 server 路由刷新延迟。详见 implementation-notes.html §5.11
+⬇️
+2026-06-17: 复刻 boost-me — 用 @larksuiteoapi/node-sdk@1.66.0 的 LarkChannel 替换手写 socket (feishu-socket.ts 525 行 → ~190 行薄包装)。/callback/ws/endpoint 拿到 wss://msg-frontier.feishu.cn/ws/v2 动态 URL。删 15 个手写协议层测试,保留 28 个业务测试(全过)。e2e happy path 通过: connecting → connected → 25s idle → SIGTERM 优雅退出。详见 implementation-notes.html §5.12

@@ -395,6 +395,38 @@ hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
 </ul>
 </div>
 
+<div class="delivery">
+<strong>5.12 后续: 用 @larksuiteoapi/node-sdk 替换手写 socket, e2e 验证通过 (2026-06-17, §6 4.5):</strong>
+<ul>
+  <li><strong>动机:</strong> §5.11 复测确认手写 socket 走 <code>/connection/ws</code> 静态 endpoint, server 端始终返回 "The page does not exist" HTML 200。用户指出老 boost-me (/Users/xzc/Downloads/boost-me) 走 <code>@larksuiteoapi/node-sdk</code> 的 <code>LarkChannel</code> 已经验证可用。SDK 内部走两步握手: 先 POST <code>/callback/ws/endpoint</code> 拿动态 URL, 再连 <code>wss://msg-frontier.feishu.cn/ws/v2?fpid=...&amp;device_id=...&amp;service_id=...&amp;ticket=...</code>。实测确认端点就绪:
+    <pre>POST https://open.feishu.cn/callback/ws/endpoint
+{"AppID":"cli_aaa25e0eee385cbd","AppSecret":"..."}
+→ 200 { "code":0, "data": { "URL": "wss://msg-frontier.feishu.cn/ws/v2?fpid=493&aid=552564&device_id=...&service_id=33554678&ticket=...", "ClientConfig": {...} } }</pre>
+  </li>
+  <li><strong>改动 1 (依赖):</strong> <code>packages/coding-agent/package.json</code> 加 <code>"@larksuiteoapi/node-sdk": "1.66.0"</code> (对齐 boost-me, 已实测可用)。</li>
+  <li><strong>改动 2 (socket 重写):</strong> <code>feishu-socket.ts</code> 525 行 → ~190 行薄包装。内部 <code>new LarkChannel({appId, appSecret, transport:"websocket", handshakeTimeoutMs:10_000})</code>, 桥接 <code>channel.on("message"|"error"|"reconnecting"|"reconnected")</code> → 内部 state machine。公共 API (<code>FeishuSocket</code> / <code>FeishuInboundMessage</code> / <code>createFeishuSocket</code> / <code>FeishuSocketState</code>) 保持兼容, <code>feishu-chat-bot.ts</code> 业务逻辑零改动。</li>
+  <li><strong>改动 3 (测试删除):</strong> <code>feishu-socket.test.ts</code> (15 tests, 全测手写协议层 tenant_access_token / ack 帧 / ping / refresh / <code>/connection/ws</code> URL) + <code>feishu-socket.fakes.ts</code> + <code>src/modes/ws.d.ts</code> 全部删除 — 这些逻辑下沉到 SDK。</li>
+  <li><strong>改动 4 (保留):</strong> <code>feishu-chat-bot.test.ts</code> 16 tests 全过 (业务流程: prompt + lock + /setMain + SIGTERM + 错误处理), <code>feishu-config.test.ts</code> 9 + <code>args.test.ts</code> 3 不变。FakeFeishuSocket 接口跟新 FeishuSocket 公共 API 兼容, 不用改。</li>
+  <li><strong>测试结果:</strong> 28/28 pass (feishu-config 9 + args 3 + feishu-chat-bot 16), tsc --noEmit 干净, <code>npm run build</code> 全部 workspace dist 新鲜。</li>
+  <li><strong>e2e 验证 (2026-06-17 23:46):</strong>
+    <pre>$ FEISHU_APP_ID=cli_aaa25e0eee385cbd \
+  FEISHU_APP_SECRET=... \
+  node packages/coding-agent/dist/cli.js --mode feishu-chat-bot
+[feishu] starting feishu chat bot (appId=cli_aaa25e0eee385cbd)
+[feishu] socket state=connecting
+[feishu] socket state=connected
+  (持续运行 25s 后收到 SIGTERM)
+[feishu] received SIGTERM, shutting down...
+[feishu] socket state=disconnected</pre>
+    完整 happy path: connecting → connected → 持续 idle → 优雅退出。
+  </li>
+  <li><strong>Commits:</strong> 待 push (见 git log)。</li>
+  <li><strong>§4.5 状态:</strong> DONE。e2e 验证通过, 客户端实现对齐 boost-me。下一步: 用飞书 app 实测发消息-收 reply (需手动)。</li>
+  <li><strong>§2.3 / §2.4 偏差 状态:</strong> ack 帧 / token 主动刷新由 SDK 内部负责 (LarkChannel / WSClient 内置 pingTimeout + 消息去重), 我们不再直接维护这层逻辑。偏差关闭但实现路径从"自己写"改为"依赖 SDK"。</li>
+  <li><strong>§1.5 决策 状态:</strong> 旧的"fake timers 用 globalThis.setTimeout" 不再相关 (代码已删)。新增隐式决策: "飞书长连协议层交给官方 SDK, 不自己重写"。</li>
+</ul>
+</div>
+
 <hr>
 
 <h2>6. 待做报告 (2026-06-17)</h2>
@@ -443,11 +475,11 @@ hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
 <tr>
   <td>4.5</td>
   <td>真飞书长连 e2e 验证</td>
-  <td><span class="tag tag-p1">P1</span></td>
+  <td><span class="tag tag-done">DONE</span></td>
   <td>半天 (手动)</td>
   <td>飞书后台 + 本地 feishu-chat-bot</td>
-  <td>等飞书 server 端 <code>/connection/ws</code> 路由就绪 (用户已确认后台勾选长连接, server 端实测仍返回 "page does not exist" HTML, 见 §5.11)</td>
-  <td>客户端代码已就绪, 卡点在 server 端。详见 §5.11。</td>
+  <td>SDK 替换 + server 路由就绪 (2026-06-17)</td>
+  <td><strong>2026-06-17 完成。</strong> §5.12。client→server→idle→SIGTERM happy path 全部通过。</td>
 </tr>
 </tbody>
 </table>
@@ -469,7 +501,7 @@ hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
 <hr>
 
 <p style="color: #586069; font-size: 0.9em;">
-  最后更新: 2026-06-17 · 由 <code>wt/gateway-feishu</code> 分支上的 neat-freak 同步生成（§5.8 / §5.9 / §5.10 / §5.11 / §6）。
+  最后更新: 2026-06-17 · 由 <code>wt/gateway-feishu</code> 分支上的 neat-freak 同步生成（§5.8 / §5.9 / §5.10 / §5.11 / §5.12 / §6）。
 </p>
 
 </body>
