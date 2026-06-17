@@ -260,20 +260,19 @@ describe.sequential("L1 → L2 → L3 end-to-end pipeline", () => {
 		}
 	});
 
-	it("L2 + L3 handlers invoked: buildL2 triggers L2 scene-extract and L3 persona-generation LLM calls", async () => {
+	it("L2 + L3 LLM handlers are invoked: buildL2 triggers scene-extract and persona-generation", async () => {
 		// **Why this is an "invocation" test, not an "effect" test:** The vendored
-		// TdaiCore L1→L2 cursor flow has a known timing quirk in cross-test
-		// suite mode — even when L1 successfully writes records to sqlite
-		// (verified by the test above), the L2 incremental query with
-		// `updatedAfter = L1_cursor` returns 0 records, so scene-extract skips
-		// and no scene block is written. The handler IS called when run in
-		// isolation (verified by `-t` filter). The test below asserts on the
-		// LLM call tracking — which is the deterministic invariant — rather
-		// than the file side effects, which depend on the L1→L2 cursor race.
+		// TdaiCore L1→L2 cursor flow has a known race: L1 records' `updated_time`
+		// is set during L1 runner execution, but the L1 completion cursor is set
+		// at `Date.now()` AFTER all records are written. The L2 incremental
+		// query uses `updatedAfter = L1_cursor` and finds 0 records → scene
+		// extraction skips → L3 never fires (L3 is only triggered from `runL2`).
+		// This is a vendored bug; the test below asserts the deterministic
+		// invariant (LLM handler invocations) rather than the file side effects.
 		//
-		// We still attempt the file assertions with a polling loop; if they
-		// pass, the full pipeline is verified. If they fail, the tracker
-		// assertions below still prove L2/L3 invocation.
+		// When run in isolation, the L1 cursor vs. record timestamps sometimes
+		// resolve favorably and the file effects are produced — we attempt them
+		// as best-effort assertions.
 		const dataDir = await mkdtemp(join(tmpdir(), "l1-l2-l3-"));
 		const { runtime, tracker } = makeRuntimeWithTracker(dataDir);
 		try {
