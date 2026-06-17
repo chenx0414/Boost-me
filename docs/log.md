@@ -22,13 +22,10 @@ node_modules/.bin/electron .
 ⬇️
 2026-06-17: 优化改进APP的会话管理页面，目前每次重新打开APP时，会话管理都会重置清空，我想要会话管理能够始终管理所有历史会话，包括删除、resume等功能，每次重新打开APP时，会话管理状态都是持续的
 ⬇️
-2026-06-17: 照搬USER.md,SOUL.md功能
+2026-06-17: 探索 @/Users/xzc/Downloads/boost-me/ 项目中关于自动加载 USER.md 与 SOUL.md 到系统提示词的相关代码实现，然后在当前app-shell分支中，将该功能照搬到本项目
 ⬇️
-2026-06-17: APP中加入新TAB页面来修改USER.md,SOUL.md
+2026-06-17: 在APP中加入新TAB页面，来修改USER.md,SOUL.md，并实现热重载功能
 ⬇️
-2026-06-18: req-6 会话持久化交付（重启 app 不再清空 session 列表；冷启扫描 ~/.pi/agent/sessions 还原 metadata + history，openSession 改用 switch_session 恢复，deleteSession 调 trash 删文件并记录 tombstone 防止误复活），123 测试全绿，coverage 89.17%。详见 `docs/handoff/2026-06-18-app-shell-handoff.md`（req-6）与 `docs/implementation-notes.html` § Part II § 6。
-
-
-
+2026-06-17: req-8 编辑器 + 热重载交付（侧边栏加"用户"tab 读 / 写 `~/.pi/agent/{USER,SOUL}.md`，"保存并热重载"按钮重启 Pi 子进程让下一轮提示词生效；新增 UserSoulService / UserSoulView / 三条 IPC，shared/user-soul.ts 扩 read+write，185 测试全绿，coverage 90.12% / 82.06%）。详见 `docs/handoff/2026-06-18-app-shell-handoff-req8.md` 与 `docs/implementation-notes.html` § Part II § 8。
 
 打包为macOS和Windows APP

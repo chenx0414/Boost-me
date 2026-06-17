@@ -14,15 +14,16 @@
 ## 一、需求：
 
 先阅读：
-- @docs/goal存档/ 下的过往 goal
-- @docs/implementation-notes.html
+- @docs/goal存档/app-shell/ 下的过往 goal
+- @docs/implementation-notes.html 
 - @docs/d-reports/
 - @docs/handoff/ 的交接文档
 - @docs/spec/ 下的设计文档
+- @docs/superpowers/specs 下的设计文档
 - 下面的 `### 其他背景知识` 
 来获取充足的相关上下文，再完成以下需求：
 
-优化改进APP的会话管理页面，目前每次重新打开APP时，会话管理都会重置清空，我想要会话管理能够始终管理所有历史会话，包括删除、resume等功能，每次重新打开APP时，会话管理状态都是持续的
+在APP中加入新TAB页面，来修改USER.md,SOUL.md，并实现热重载功能
 
 ### 要求：  
 
