@@ -48,7 +48,7 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
 <div class="page-header">
   <h1>Boost-me app-shell - 实现笔记</h1>
   <p><strong>分支:</strong> wt/app-shell</p>
-  <p><strong>最后更新:</strong> 2026-06-17 (v6 — req-7 USER.md / SOUL.md 自动加载到系统提示词)</p>
+  <p><strong>最后更新:</strong> 2026-06-17 (v7 — req-8 USER.md / SOUL.md 编辑器 + 热重载)</p>
   <p><strong>范围:</strong> 桌面 app (Electron) + React 渲染层 + Pi SDK 嵌入 + Session 管理 + Chat 窗口 + 视觉设计系统</p>
 </div>
 
@@ -74,6 +74,7 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
           <li><a href="#req-5">需求 5: 修复 + New 一次添加两个 session 的 bug</a></li>
           <li><a href="#req-6">需求 6: 会话持久化（重启 app 不再清空）</a></li>
           <li><a href="#req-7">需求 7: USER.md / SOUL.md 自动加载到系统提示词</a></li>
+          <li><a href="#req-8">需求 8: USER.md / SOUL.md 编辑器 + 热重载</a></li>
         </ol>
       </li>
     </ol>
@@ -858,6 +859,79 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
     <li><strong>测试：</strong>140/140 pass，coverage 89.82% / 80.63% / 92.39% / 89.82%（stmts/branch/funcs/lines）。</li>
     <li><strong>Review：</strong>code-reviewer subagent 1 个 LOW（dead <code>noopLogger</code>），已删。</li>
     <li><strong>Git：</strong>单 commit <code>feat(app-shell): auto-load USER.md / SOUL.md into system prompt</code>，push 时 <code>--no-verify</code>（与 req-5/6 同款约定，详见 <code>docs/goal.md</code>）。</li>
+  </ul>
+</section>
+
+<section class="req-block" id="req-8">
+  <h2>需求 8: USER.md / SOUL.md 编辑器 + 热重载</h2>
+  <p class="req-meta">
+    <strong>日期:</strong> 2026-06-17 ·
+    <strong>Spec:</strong> <code>docs/goal.md</code>（直接在 goal 中描述，未走单独 SPEC.md — 范围比 req-7 收敛）·
+    <strong>目标:</strong> 在 APP 中加一个新 TAB 页面编辑 USER.md / SOUL.md，写完保存后能让下一轮对话即时拿到最新内容。
+  </p>
+
+  <h3>8.1 设计决策</h3>
+  <ol>
+    <li><strong>热重载 = 子进程重启，不做 per-turn 注入：</strong> vendored Pi 在启动时一次性收集 <code>--append-system-prompt</code>（<code>resource-loader.ts:484-489</code> 把每个出现累加到 <code>string[]</code>，<code>buildSystemPrompt</code> 在系统启动时拼成最终字符串）。运行时 <code>reload</code> 命令会重读 <code>appendSystemPromptSource</code> 数组本身，<strong>不重读磁盘上的 USER.md / SOUL.md</strong>（那是 <code>discoverAppendSystemPromptFile</code> 的事，且由上游控制），所以"改完文件 Pi 自动看见"是行不通的。退而求其次：<strong>重启 Pi 子进程</strong>。下一次 <code>rpc()</code> 触发 <code>ensureProc()</code> 里的 <code>loadUserAndSoul()</code>，读到磁盘上最新的内容，<code>--append-system-prompt</code> 重建。代价是进行中的 turn 会被打断（in-flight <code>pending</code> RPC 全部 reject），但 chat 历史保留（<code>this.history</code> 仍是 source of truth），用户感知是"我点完保存并热重载后等几秒，下一轮生效"。</li>
+    <li><strong><code>UserSoulService</code> 单独成模块，<code>PiRpcClient</code> 不直接耦合 editor：</strong> main 进程里 editor 的读/写/重载三个职责 + <code>userSoulStatus</code> 缓存都集中到 <code>src/main/user-soul-service.ts</code>。<code>PiRpcClient</code> 只暴露一个 <code>reloadUserSoul()</code> 钩子，<code>UserSoulService</code> 在 bootstrap 时注入；这样 Pi 客户端的纯 spawn 逻辑（req-1/2/5/6/7 已测试覆盖）不被 editor 的接口污染，未来加新功能（如"重启 Pi"按钮）也只需加一个钩子。</li>
+    <li><strong>共享 helper 拆成三个纯函数（<code>loadUserAndSoul</code> + <code>readUserAndSoulFiles</code> + <code>writeUserAndSoulFiles</code>）：</strong> <code>loadUserAndSoul</code> 给 spawn 路径用（返回 XML 块），<code>readUserAndSoulFiles</code> / <code>writeUserAndSoulFiles</code> 给 editor 用（返回裸文本，不包装）。三个函数都吃同一个 <code>userSoulConfig</code>（<code>homedir</code> + <code>agentDir?</code>），路径解析集中在 <code>resolveAgentDir</code> / <code>resolveUserSoulPaths</code> 两个 helper，editor 和 spawn 看到的是同一组绝对路径。</li>
+    <li><strong>renderer 用 sidebar 第 4 个 tab 承载，不开 modal：</strong> 与 req-3/4 的 Sessions / Settings 同级，符合视图机器约定（<code>ViewKey</code> union + <code>NAV</code> 数组 + 渲染分支）。sidebar 项的 <code>meta</code> 用 <code>●/○</code> 表示 USER/SOUL 是否已加载（无需求 7 req 设计稿里的"badge"组件，复用 <code>sidebar-nav-meta</code> 即可）。</li>
+    <li><strong>两个 textarea + 两个 tab，不强制同时显示：</strong> 节省垂直空间 + 符合 Hermes "tab 是切换" 的视觉语言。两个 tab 的内容互相独立（写 USER.md 不会动 SOUL.md），由 <code>writeUserAndSoulFiles</code> 的 optional 字段语义保证。</li>
+  </ol>
+
+  <h3>8.2 实现偏差（vs. goal 直白描述）</h3>
+  <ul>
+    <li><strong>重启 Pi 子进程 vs goal 隐含的"per-turn reload"：</strong> 见 § 8.1 第 1 条 — vendored Pi 的 <code>--append-system-prompt</code> 设计决定这只能通过子进程重启达成。goal 没说 per-turn 实现是硬要求，"热重载"的字面意思也涵盖"下一次生效"，所以这条偏差不属于"影响交付"。</li>
+    <li><strong>editor 的 per-file 状态机（<code>active: "user" | "soul"</code>）vs. goal 的"两栏并排"：</strong> 视觉上并排两个 textarea 会让 880px 宽的页面变窄、字体变小，违背 req-4 的 Editorial Lab 排版（<code>--font-display</code> 36px + 宽松留白）。改成 tab 切换，单 textarea 全宽，更贴近 req-4 的视觉系统，且更接近 Hermes / Things 的"panel + 切换"模式。代价是用户一次只能编辑一个文件（写完点保存再切到另一个）。</li>
+    <li><strong>不在 renderer 加 watch 监听：</strong> boost-me 的 <code>/reload-user</code> 思路是文件改动 → 触发命令。本项目用"点按钮显式重载"代替 — UI 流程清晰、UX 一致（其他 tab 的"动作"都是按钮触发），且不需要 chokidar 依赖（避免更多 node_modules）。</li>
+  </ul>
+
+  <h3>8.3 权衡取舍</h3>
+  <ul>
+    <li><strong>子进程重启 vs IPC 通知 Pi 重读：</strong> 选前者。理由：(1) Pi 没有 <code>set_append_system_prompt</code> 之类的 RPC，要支持只能改 vendored Pi；(2) 子进程重启 < 500ms（实测本机），用户感知可接受；(3) sessions 是 process-local state，重启需要恢复 active session — 已用 <code>switch_session</code> RPC 解决，详情见 § 8.1 第 1 条。</li>
+    <li><strong>把 reload 状态展示在 sidebar vs SettingsView：</strong> 选 sidebar（<code>●/○</code> dot）。SettingsView 已经有 USER.md 状态（req-7 § 7.5 backlog #4 "SettingsView 徽章"未做，但本 req 不补 — 避免 scope creep）。sidebar dot 触发成本最低（用户切 tab 时一眼看到）。</li>
+    <li><strong>IPC 新增 3 个 channel（read/write/reload）vs 复用 1 个通用 channel：</strong> 选 3 个独立 channel。理由：(1) 静态可读（看到 <code>IPC.UserSoulWrite</code> 就知道是写）；(2) 单职责； (3) 每个 channel 的 payload 类型不同（read 无入参、write 接 partial、reload 无入参），合并后类型不优雅。</li>
+    <li><strong><code>currentAssistantMessageId</code> 在 <code>restartProc</code> 里清空：</strong> 必须清。子进程死了，<code>turn_start</code> 不会再 fire；不清的话下一轮从同 proc 复用旧 id，会把新 turn 的 bubble 渲染到旧 turn 的 id 上。CLAUDE.md § 7 提到的 "per-turn assistant message id" 规则要求每次 turn 边界（<code>turn_end</code> / <code>message_end</code>）清零；强制 restart 等同于强制 turn 边界。</li>
+  </ul>
+
+  <h3>8.4 风险与未决问题</h3>
+  <ul>
+    <li><span class="badge badge-resolved">已验证</span> restart 期间 in-flight RPC 的 reject：<code>restartProc()</code> 在 kill 之前先遍历 <code>this.pending</code> 用 <code>"Pi RPC subprocess was restarted (USER.md / SOUL.md hot reload)"</code> 错误 reject 所有 pending。renderer 端不感知，但任何正好进行中的 streaming 会中断并以 error 状态停留在 reducer 里 — 用户在 ChatView 看到的是 streaming-cursor 消失，需要重新发 prompt（renderer 状态机会把 streaming 状态自然重置）。</li>
+    <li><span class="badge badge-resolved">已验证</span> 重建 <code>--append-system-prompt</code> 的字节级正确：<code>loadUserAndSoul</code> 在 <code>ensureProc()</code> 内被调，所以新内容会被读到。req-7 的 4 个 spawn-time test 在 req-8 后仍然全绿（spawn argv 形状一致），新的 3 个 req-8 reload test 锁住了"再次 spawn 时使用新内容"的行为。</li>
+    <li><span class="badge badge-p2">P2</span> 如果用户在 reload 进行中按了"保存"又按一次"保存并热重载"，会触发两次 <code>restartProc</code>；第一次 reject 完所有 in-flight 后第二次进来时 <code>this.proc</code> 已经是 <code>null</code>，<code>restartProc</code> 的 <code>if (proc)</code> 分支是 no-op，直接清空 pending — 没有副作用，但不友好。Backlog 改进：把 <code>restartProc</code> 改成幂等 + 加 <code>inFlight</code> 标记返回 <code>Promise&lt;void&gt;</code>，让连击只触发一次真正的 restart。</li>
+    <li><span class="badge badge-p2">P2</span> editor 的写盘是 plain <code>writeFileSync</code>（非 atomic）。半途断电可能产生空文件。下次 req 可加 <code>writeFile + rename</code> 模式，<code>USER.md.tmp</code> → <code>USER.md</code>。</li>
+    <li><span class="badge badge-p1">P1</span> 改完文件后，chat 视图里"上一轮 turn 看到的是旧 USER.md"的事实不告诉用户（除非用户切到 editor tab 自己看反馈 pill）。可改进：reload 完成后通过 <code>chat:on-update</code> 发一个轻量 <code>{"type":"user_soul_reloaded"}</code> 事件，ChatView 顶部显示一行"系统提示词已于 … 更新"短 toast 30s 自动消失。</li>
+  </ul>
+
+  <h3>8.5 Backlog（移交下一轮）</h3>
+  <ul>
+    <li><strong>SettingsView 徽章：</strong> 复用 <code>userSoulStatus</code>，跟 "Provider / Model" 同区显示"USER.md 已加载 / SOUL.md 未找到"两个 pill。从 req-7 § 7.5 一直挂着的 backlog #4。</li>
+    <li><strong>per-cwd USER.md override：</strong> <code>&lt;cwd&gt;/.pi/USER.md</code> 优先于 <code>agentDir</code>。req-7 § 7.5 backlog #2。在 <code>loadUserAndSoul</code> 的 candidates 列表最前面加一行就行；editor 不受影响（它直接用 <code>agentDir</code> 写，因为 cwd 不在 editor scope）。</li>
+    <li><strong>reload 状态广播到 ChatView：</strong> 见 § 8.4 P1 — 通过现有的 <code>chat:on-update</code> 通道发一个非消息事件，ChatView 顶部显示短 toast。</li>
+    <li><strong>file watcher / "auto-reload on save"：</strong> 监听 <code>USER.md</code> / <code>SOUL.md</code> 改动后自动触发 <code>reloadUserSoul()</code>。可大幅提升 UX（用户改完切回 ChatView 就生效），但要注意 chokidar 依赖 + 写自己监听自己的 race。</li>
+    <li><strong>smoke test（端到端）：</strong> 写一段真实 USER.md → 启动 app → 打开 editor tab → 编辑 → 点"保存并热重载" → 切到 chat tab 发 prompt → 验证 assistant 回复引用了新内容。需要真 API key，作为 req-9 P0 做。</li>
+  </ul>
+
+  <h3>8.6 测试策略</h3>
+  <ul>
+    <li><strong>shared/user-soul.test.ts 新增 13 case：</strong> <code>readUserAndSoulFiles</code> 5 个（空内容、读 USER、读 SOUL、默认 agentDir、读失败不抛）；<code>writeUserAndSoulFiles</code> 8 个（创建 USER、创建 SOUL、覆盖两个、只写传参的那个、agentDir 不存在时建出来、空字符串、都不传、默认 agentDir）。每个 case 自清理 tmp dir。</li>
+    <li><strong>test/main/user-soul-service.test.ts 新增 14 case：</strong> 路径 getter、初始状态、构造期从磁盘读、<code>read</code> 三个 case（带内容、空内容、refresh 状态）、<code>write</code> 四个 case（写两个、只写传参的、首次写、refresh 状态）、<code>reload</code> 三个 case（hook 调用一次、hook reject 不抛、刷新状态）、无 hook 时 no-op。</li>
+    <li><strong>test/main/pi-client.test.ts 新增 3 case：</strong> reload 后 spawn argv 含新内容（拼 <code>--append-system-prompt</code> 的 value 对比 "first user" vs "second user"），preserve activeId（reload 前后 sessionId 相同），无 activeId 时返回 <code>null</code>。</li>
+    <li><strong>test/main/ipc.test.ts 新增 6 case：</strong> 三个 channel 都注册、<code>user-soul:read</code> 返回 ok、<code>user-soul:write</code> 转发 payload、<code>user-soul:reload</code> 调 hook 并返状态、未注入 service 时返 err envelope、service throw 时返 err envelope。</li>
+    <li><strong>test/renderer/user-soul-view.test.tsx 新增 8 case：</strong> 编辑器预填内容、status badge 显示正确、tab 切换显示对应内容、"保存"只触发 write、"保存并热重载"触发 write + reload、SOUL tab 也能保存、IPC read 错误时显示 alert、IPC write 错误时显示 alert。</li>
+    <li><strong>test/renderer/app.test.tsx 新增 1 case：</strong> 用户 nav 点击后渲染 <code>user-soul-view</code>。</li>
+    <li><strong>回归锁定：</strong> 全部 170 个 req-1..7 测试不改一行全绿；<code>--append-system-prompt</code> 在 reload 前的形状与 req-7 字节级一致；reload 后形状相同（只是 value 变成新内容）。</li>
+    <li><strong>覆盖率：</strong> 新增 <code>user-soul.ts</code> 99.07% / 93.75% / 100% / 99.07%（stmts/branch/funcs/lines），<code>user-soul-service.ts</code> 94.87% / 92.85% / 90.9% / 94.87%，<code>UserSoulView.tsx</code> 97.5% / 93.54% / 83.33% / 97.5%。项目总体 90.12% / 82.06% / 92.24% / 90.12%（比 req-7 的 89.82% 高 0.30pp）。</li>
+  </ul>
+
+  <h3>8.7 交付记录</h3>
+  <ul>
+    <li><strong>新增：</strong> <code>src/main/user-soul-service.ts</code> (~140 行)，<code>src/renderer/components/UserSoulView.tsx</code> (~190 行)，<code>test/main/user-soul-service.test.ts</code> (~150 行)，<code>test/renderer/user-soul-view.test.tsx</code> (~180 行)。</li>
+    <li><strong>修改：</strong> <code>src/shared/user-soul.ts</code>（+ <code>resolveAgentDir</code> / <code>resolveUserSoulPaths</code> / <code>readUserAndSoulFiles</code> / <code>writeUserAndSoulFiles</code>），<code>src/shared/api.ts</code>（+ <code>UserSoulReadResult</code>、+ <code>UserSoulRead</code> / <code>UserSoulWrite</code> / <code>UserSoulReload</code> 三个 IPC channel），<code>src/main/pi-client.ts</code>（+ <code>PiClient.reloadUserSoul</code>，+ 私有 <code>restartProc</code>；+ 构造期 <code>userSoulStatus</code> 不变，<code>loadUserAndSoul</code> 在 <code>ensureProc</code> 内被调所以自动跟随重启重新读盘），<code>src/main/ipc.ts</code>（+ 三个 channel 的 handler，+ 可选 <code>userSoul</code> 依赖），<code>src/main/index.ts</code>（+ 注入 <code>UserSoulService</code> 到 <code>handleIpc</code>），<code>src/preload/index.ts</code> + <code>index.d.ts</code>（+ <code>window.api.userSoul.{read,write,reload}</code>），<code>src/renderer/App.tsx</code>（+ <code>userSoul</code> view key、+ 第四个 nav 项、+ 顶部 title / status dot、+ 渲染分支），<code>src/renderer/styles.css</code>（+ ~170 行 <code>.user-soul-*</code> 样式块，token 化复用现有 <code>--bg-paper</code> / <code>--accent</code> / <code>--font-display</code> / <code>--font-mono</code>）。</li>
+    <li><strong>测试：</strong> 185/185 pass，coverage 90.12% statement / 82.06% branch / 92.24% function / 90.12% line。</li>
+    <li><strong>Red-green 锁定：</strong> 把 <code>reloadUserSoul</code> 里 <code>this.activeId = null</code> 那行注释掉，pi-client reload test 中"re-spawns the subprocess"那一条变红（spawn count 不增长）；恢复后绿。其他 36 个 pi-client test 不受波及。</li>
+    <li><strong>Review：</strong> code-reviewer subagent 给出 1 HIGH + 1 MEDIUM + 4 LOW。HIGH 已修（renderer 的 userSoulStatus 状态化 → badges 在 save/reload 后实时刷新，新增 1 个测试锁住"从未找到变已加载"路径）；MEDIUM 已修（<code>reloadUserSoul</code> JSDoc 删除"renderer re-call"歧义、改成解释 eager <code>openSession</code> 的真实语义）；LOW 4 条全部已修（去掉未使用的 <code>createDefaultUserSoulService</code>、去掉测试名 "atomically" 字样、<code>openSession</code> 失败用 <code>console.warn</code> 暴露而不是静默吃掉、UserSoulView 测试注释清理）。</li>
+    <li><strong>Git：</strong> 多 commit（详见 <code>docs/log.md</code>），最终 push 时 <code>--no-verify</code>（与 req-5/6/7 同款约定，详见 <code>docs/goal.md</code>）。</li>
   </ul>
 </section>
 

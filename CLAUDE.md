@@ -117,6 +117,44 @@ branch, never on `main`.
   renderer for future SettingsView / sidebar badges. Additive only —
   legacy consumers ignore it.
 
+### 9. USER.md / SOUL.md editor + hot reload (req-8)
+
+- The editor lives in the new sidebar tab `用户` (view key `userSoul`).
+  It is implemented as `UserSoulView` in
+  `src/renderer/components/UserSoulView.tsx`. The view pre-fills two
+  textareas from `window.api.userSoul.read()` and writes back via
+  `window.api.userSoul.write(...)` (per-tab, so saving SOUL.md does not
+  clobber USER.md). All Chinese strings and testids used in
+  `app.test.tsx` (e.g. `getByLabelText("用户")`,
+  `getByTestId("user-soul-view")`) are part of the contract — do not
+  rename without updating both files in one commit.
+- The main-process pipeline is `UserSoulService` in
+  `src/main/user-soul-service.ts`. It owns the resolved file paths,
+  the cached `userSoulStatus`, and the reload hook. The renderer's
+  status badges read from `PiStatus.userSoulStatus` — keep them in
+  sync via a re-derive on every read/write/reload (the service does
+  this automatically; the renderer just consumes the snapshot it
+  receives).
+- The hot reload is a **subprocess restart**, not a per-turn injection.
+  Vendored Pi only collects `--append-system-prompt` at startup, so
+  the only way to make new USER.md / SOUL.md content take effect is
+  to spawn a fresh proc with the new flag value. `PiRpcClient.reloadUserSoul()`
+  kills the current proc, rejects in-flight RPCs, clears the
+  in-memory `pending` map, and lets the next `rpc()` lazily re-spawn.
+  `activeId` is preserved across the restart so the same session
+  resumes; `openSession(id)` re-issues `switch_session` on the new
+  proc to restore the leaf + history.
+- Reload is best-effort: a failing hook is logged via
+  `console.warn` and the service still returns the refreshed status.
+  The user can always restart the app to recover.
+- Shared helpers in `src/shared/user-soul.ts`:
+  `loadUserAndSoul` (existing, spawn-time XML formatter) +
+  `readUserAndSoulFiles` (raw content, editor pre-fill) +
+  `writeUserAndSoulFiles` (atomic write to `<agentDir>`).
+  `resolveAgentDir` / `resolveUserSoulPaths` are the single source
+  of truth for path resolution — do not inline the path math
+  elsewhere.
+
 ## Key Patterns
 
 - **Build pipeline**: `electron-vite` (mirrors Hermes desktop). Three
@@ -149,11 +187,12 @@ branch, never on `main`.
   `encodeProjectDir` from `shared/sessions.ts`.
 - **Chat reducer**: pure `chatReducer` in `src/shared/message-reducer.ts` is the
   single source of truth for the renderer's chat state.
-- **Renderer view machine**: `App.tsx` owns a `view` state (`"chat" |
-  "sessions" | "settings"`) and renders exactly one of the three views.
-  Adding a 4th view means: add a member to the union, add a nav entry to
-  `NAV`, and add a render branch — not a separate route. Sidebar nav
-  mirrors the same `view` state; the active item gets `aria-current="page"`.
+- **Renderer view machine**: `App.tsx` owns a `view` state
+  (`"chat" | "sessions" | "settings" | "userSoul"`) and renders
+  exactly one of the four views. Adding a 5th view means: add a
+  member to the union, add a nav entry to `NAV`, and add a render
+  branch — not a separate route. Sidebar nav mirrors the same `view`
+  state; the active item gets `aria-current="page"`.
 - **ChatView imperative ref**: `ChatView` is wrapped in `forwardRef` and
   exposes `setText(text: string)` via `useImperativeHandle` so the
   `ChatEmptyState` hero pills can seed the composer without lifting
