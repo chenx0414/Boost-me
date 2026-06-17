@@ -44,3 +44,39 @@
 
 - `packages/memory/src/core/tencent-runtime.ts`: the round-2 `TencentCompatibleMemoryRuntime` fake shim (extended `LocalMemoryRuntime` to override `verify()` / `search()` and surface `strategy: "tencent"`). Replaced by `TdaiCoreRuntime` (Phase 4). The `DefaultMemoryRuntimeFactory` no longer branches on `BOOSTME_MEMORY_BACKEND=tencent` (spec A5: both backends now go through `LocalMemoryRuntime`; the real Tencent path lives in `TdaiCoreRuntime`).
 
+
+## [Unreleased] — 22→17 tool full cutover + v1 deletion + PiLLMRunner→packages/ai
+
+### Breaking Changes
+
+- **22 → 17 tool surface** (renamed per spec §4.4):
+  - Removed: `memory_pool1_*` (6 tools), `memory_pool2_*` (7 tools), `memory_pool2_graph_*` (3 tools), `memory_persona_*` (2 tools), `memory_recent` (1 tool), `memory_tdai_*` (5 tools).
+  - Added: `memory_search` / `memory_search_conversations` / `memory_remember` / `memory_user_fact` / `memory_skill_crystallize` / `memory_import_file` / `memory_import_text` / `memory_list_l0` / `memory_get_l0` / `memory_remove_l0` / `memory_list_l1` / `memory_get_l1` / `memory_remove_l1` / `memory_build_l2` / `memory_search_l2` / `memory_status_l2` / `memory_list_recent` / `memory_list` / `memory_get` / `memory_remove` / `memory_stats` / `memory_get_persona` / `memory_verify` (23 tool names; `memory_list` / `memory_get` / `memory_remove` dispatch dynamically by layer / id prefix).
+- **20 → 17 CLI subcommands** (renamed per spec §4.5):
+  - Removed: `pool1-import` / `pool1-import-text` / `pool1-watch` / `pool1-list` / `pool1-get` / `pool1-rm` / `pool1-stats` / `pool2-remember` / `pool2-list` / `pool2-get` / `pool2-rm` / `persona-set` / `tdai-verify`.
+  - Added: `build-l2` / `search-l2` / `status-l2` / `persona-get`. New 17-subcommand table: init, verify, search, remember, user-fact, skill-crystallize, import, import-text, recent, list, get, rm, build-l2, search-l2, status-l2, stats, persona-get, help.
+- **Public exports removed**: `LocalMemoryRuntime`, `DefaultPiHostAdapter`, `DefaultMemoryRuntimeFactory`, `getMemorySystemSection` are no longer exported. Use `TdaiCoreRuntime`, `PiHostAdapter`, and direct `new TdaiCoreRuntime(...)` construction.
+- **`PiLLMRunnerOptions` shape changed**: now takes `provider` + `modelId` (instead of `model` + `baseUrl` + `apiKey` separately). LLM calls route through `packages/ai` `getModel()` + `completeSimple()`. Configure via `BOOSTME_MEMORY_LLM_PROVIDER` and `BOOSTME_MEMORY_LLM_MODEL` env vars (default `openai` / `gpt-4o-mini`). Optional `BOOSTME_MEMORY_LLM_API_KEY` is passed through; absent value lets `packages/ai` fall back to `getEnvApiKey(provider)`.
+
+### Added
+
+- `loadPiLLMConfig()` helper exported from `@earendil-works/pi-memory`. Builds `PiLLMConfig` from `BOOSTME_MEMORY_LLM_{PROVIDER,MODEL,API_KEY,MAX_TOKENS,TIMEOUT_MS}` env vars.
+- New `TdaiCoreRuntimeLike` structural interface in `types.ts`. The tool layer (and tests) mock the runtime through this interface, decoupling them from the full TdaiCore class.
+- `TdaiCoreRuntime` extended from 7 to 17 public methods: `remember` / `userFact` / `writeSkill` / `importText` / `importFile` / `listL0` / `getL0` / `removeL0` / `listL1` / `getL1` / `removeL1` / `getPersona` / `stats` / `searchL2` / `listRecent` / `list` / `get` / `remove` / `buildL2` / `statusL2`. The 5 dynamic-dispatch methods (`list` / `get` / `remove` / `stats` / `getPersona`) route by layer / id-prefix (l0_/l1_/l2_/l3_/raw_/kn_).
+- `cli/commands.ts` extracts the 17-subcommand dispatcher into a pure function (`handleCommand(command, args, runtime)`) for testability. `cli/index.ts` is the bin entry that constructs the TdaiCoreRuntime and dispatches.
+
+### Changed
+
+- `extension/register.ts` is now a single-runtime bridge. The Phase 5 dual-runtime bridge (`LocalMemoryRuntime` + `TdaiCoreRuntime` running in parallel) is removed. Round-2 safety mechanisms preserved: in-flight runtime dedup, lastPrompt cleanup, `PiHostAdapter` skill I/O `[A-Za-z0-9._-]+` whitelist, `mapSessionToMemoryKey` Windows cross-drive fallback.
+- `PiLLMRunner` routes LLM calls through `packages/ai` (`getModel` + `completeSimple`) instead of raw `fetch`. Eliminates the spec §4.2 A2 deviation.
+- `tools/definitions.ts` rewritten to 23-tool surface (17 independent + 5 dynamic-dispatch + `memory_verify`). The 5 `memory_tdai_*` tools from Phase 6 are folded in.
+- `cli/index.ts` rewritten to 17-subcommand surface; `tdai-verify` removed (its implementation is now just `verify`).
+
+### Removed
+
+- `src/core/local-runtime.ts` (312 lines): v1 `LocalMemoryRuntime` class.
+- `src/core/local-store.ts` (158 lines): v1 `LocalMemoryStore` class with per-instance write chain.
+- `src/core/pi-host-adapter.ts` (125 lines): v1 `DefaultPiHostAdapter` (interface, not TdaiCore).
+- `src/core/runtime-factory.ts` (20 lines): v1 `DefaultMemoryRuntimeFactory` (which forced `backend=tencent` through `LocalMemoryRuntime` per spec A5; that escape hatch is no longer needed).
+- `src/tools/tdai-definitions.ts` (209 lines): 5 `memory_tdai_*` tools folded into the 23-tool surface.
+- `test/local-runtime.test.ts`, `test/local-store.test.ts`, `test/pi-host-adapter-legacy.test.ts`, `test/config-runtime.test.ts`, `test/extension-tools.test.ts`: v1 test fixtures.
