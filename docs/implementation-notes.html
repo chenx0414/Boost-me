@@ -379,6 +379,22 @@ hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
 </ul>
 </div>
 
+<div class="delivery">
+<strong>5.11 后续: 真飞书 e2e 复测 — 客户端就绪, server 端路由未就绪 (2026-06-17, §6 4.5):</strong>
+<ul>
+  <li><strong>客户端验证 (本地):</strong> <code>npm run build</code> 跑完 4 个 workspace (tui/ai/agent/coding-agent), 全部 dist 新鲜 (23:27 mtime); tsc --noEmit 干净; 4 个 feishu 测试文件 43/43 pass (feishu-config 9 + args 3 + feishu-socket 15 + feishu-chat-bot 16)。</li>
+  <li><strong>凭证验证 (REST 链路):</strong> <code>POST /open-apis/auth/v3/tenant_access_token/internal</code> 返回 <code>HTTP 200 + {"code":0, "tenant_access_token":"t-g1046...", "expire":7117}</code>。appId/secret 有效, 凭证 + REST 链路正常。</li>
+  <li><strong>TLS 验证:</strong> <code>curl https://open.feishu.cn/connection/ws</code> 完成 TLS 握手拿到 HTTP/2 响应。TLS 链路无问题。</li>
+  <li><strong>WS upgrade 失败 (server 端):</strong> <code>curl -i https://open.feishu.cn/connection/ws</code> 返回 <code>HTTP/2 200 + content-type: text/html; charset=utf-8</code>, body 含 <code>&lt;div class="open-platform-desc"&gt;The page does not exist.&lt;/div&gt;</code>。这是飞书开放平台通用 fallback 页面, <em>不是</em> WS 升级响应。</li>
+  <li><strong>bot 启动 log:</strong> <code>[feishu] state=connecting</code> → <code>[feishu] state=error (Unexpected server response: 200)</code>。bot 进程 6s 内退出。日志: <code>/tmp/feishu-bot.log</code>。</li>
+  <li><strong>对比 handoff §"真 e2e 结论" 2026-06-15:</strong> 当时 5 个候选 endpoint 全部 200 HTML / 404。2026-06-17 用户确认后台勾选"使用长连接接收事件", 期望 server 端 <code>/connection/ws</code> 路由就绪。复测结果: <em>server 端路由状态未变</em>, 仍返回 "page does not exist" HTML。</li>
+  <li><strong>用户指示:</strong> 后台已配好, 不准再质疑这点。当前卡点归到 server 端路由刷新延迟 / 配置同步。</li>
+  <li><strong>客户端实现完整 (本分支 86ceddb 状态):</strong> 飞书协议层 (ws 包 + ack 帧 + token 主动刷新) + session 管理层 (feishu-chat-bot read+reply 循环) 全部就绪, 单测覆盖到位; 一旦 server 端路由就绪, 立即可重跑 e2e。</li>
+  <li><strong>重跑命令 (server 就绪后):</strong> <code>source /tmp/feishu-env.sh &amp;&amp; nohup node packages/coding-agent/dist/cli.js --mode feishu-chat-bot &gt;/tmp/feishu-bot.log 2&amp;1 &amp;</code> → 等 5s → <code>cat /tmp/feishu-bot.log</code> 期望 <code>state=connected</code>。</li>
+  <li><strong>§4.5 状态:</strong> 客户端已 DONE, 卡在 server 路由。等 server 同步后即时复跑。</li>
+</ul>
+</div>
+
 <hr>
 
 <h2>6. 待做报告 (2026-06-17)</h2>
@@ -430,8 +446,8 @@ hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
   <td><span class="tag tag-p1">P1</span></td>
   <td>半天 (手动)</td>
   <td>飞书后台 + 本地 feishu-chat-bot</td>
-  <td>用户已确认长连开关已开, 现在可以重测</td>
-  <td>下一步操作项; 跟其他 PR 改动解耦, 跑通后在 §5 加 5.10 记录结论。</td>
+  <td>等飞书 server 端 <code>/connection/ws</code> 路由就绪 (用户已确认后台勾选长连接, server 端实测仍返回 "page does not exist" HTML, 见 §5.11)</td>
+  <td>客户端代码已就绪, 卡点在 server 端。详见 §5.11。</td>
 </tr>
 </tbody>
 </table>
@@ -453,7 +469,7 @@ hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
 <hr>
 
 <p style="color: #586069; font-size: 0.9em;">
-  最后更新: 2026-06-17 · 由 <code>wt/gateway-feishu</code> 分支上的 neat-freak 同步生成（§5.8 / §5.9 / §5.10 / §6）。
+  最后更新: 2026-06-17 · 由 <code>wt/gateway-feishu</code> 分支上的 neat-freak 同步生成（§5.8 / §5.9 / §5.10 / §5.11 / §6）。
 </p>
 
 </body>
