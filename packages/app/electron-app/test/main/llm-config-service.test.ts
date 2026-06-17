@@ -9,11 +9,12 @@
  * injected `piClient.reloadModelsJson`.
  */
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LlmConfigService } from "../../src/main/llm-config-service";
+import { resolveAgentDir } from "../../src/shared/user-soul";
 import type { PiClient, PiModel } from "../../src/shared/api";
 
 class FakePiClient implements Pick<PiClient, "listAvailableModels" | "setActiveModel" | "reloadModelsJson" | "getActiveModelInfo"> {
@@ -29,10 +30,10 @@ let service: LlmConfigService;
 
 beforeEach(() => {
 	tmp = mkdtempSync(join(tmpdir(), "boost-me-llm-config-"));
-	writeFileSync(join(tmp, "auth.json"), JSON.stringify({ credentials: {} }));
+	writeFileSync(join(tmp, "auth.json"), JSON.stringify({}));
 	pi = new FakePiClient();
 	service = new LlmConfigService({
-		homedir: tmp,
+		agentDir: tmp,
 		piClient: pi as unknown as ConstructorParameters<typeof LlmConfigService>[0]["piClient"],
 		// default 200 fetch so the happy-path ping tests don't have to
 		// wire a fetchImpl explicitly.
@@ -47,7 +48,7 @@ beforeEach(() => {
 function plantApiKey(provider: string, key: string): void {
 	writeFileSync(
 		join(tmp, "auth.json"),
-		JSON.stringify({ credentials: { [provider]: { type: "api_key", key } } }),
+		JSON.stringify({ [provider]: { type: "api_key", key } }),
 	);
 }
 
@@ -203,9 +204,9 @@ describe("LlmConfigService.upsertProvider", () => {
 		expect(modelsJson.providers.ollama.models[0]?.id).toBe("llama3.1:8b");
 		// auth.json was written with api_key
 		const authJson = JSON.parse(readFileSync(join(tmp, "auth.json"), "utf8")) as {
-			credentials: Record<string, { type: string; key: string }>;
+			ollama: { type: string; key: string };
 		};
-		expect(authJson.credentials.ollama).toEqual({ type: "api_key", key: "ollama" });
+		expect(authJson.ollama).toEqual({ type: "api_key", key: "ollama" });
 		// reload hook was called exactly once
 		expect(pi.reloadModelsJson).toHaveBeenCalledTimes(1);
 	});
@@ -213,7 +214,7 @@ describe("LlmConfigService.upsertProvider", () => {
 	it("omits apiKey from auth.json when input.apiKey is undefined (preserves existing auth)", async () => {
 		writeFileSync(
 			join(tmp, "auth.json"),
-			JSON.stringify({ credentials: { anthropic: { type: "api_key", key: "existing" } } }),
+			JSON.stringify({ anthropic: { type: "api_key", key: "existing" } }),
 		);
 		await service.upsertProvider({
 			name: "ollama",
@@ -223,9 +224,9 @@ describe("LlmConfigService.upsertProvider", () => {
 			// no apiKey — must not wipe the existing anthropic credential
 		});
 		const authJson = JSON.parse(readFileSync(join(tmp, "auth.json"), "utf8")) as {
-			credentials: Record<string, { type: string; key: string }>;
+			anthropic: { type: string; key: string };
 		};
-		expect(authJson.credentials.anthropic).toEqual({ type: "api_key", key: "existing" });
+		expect(authJson.anthropic).toEqual({ type: "api_key", key: "existing" });
 	});
 });
 
@@ -285,7 +286,7 @@ describe("LlmConfigService.ping", () => {
 	it("returns kind:'missing_auth' when no key is on disk (no fetch call)", async () => {
 		const fetchSpy = vi.fn();
 		service = new LlmConfigService({
-			homedir: tmp,
+			agentDir: tmp,
 			piClient: pi as unknown as ConstructorParameters<typeof LlmConfigService>[0]["piClient"],
 			fetchImpl: fetchSpy,
 		});
@@ -309,7 +310,7 @@ describe("LlmConfigService.ping", () => {
 	it("uses the auth.json api_key as the x-api-key header (anthropic)", async () => {
 		const fetchSpy = vi.fn(async () => new Response("{}", { status: 200 }));
 		service = new LlmConfigService({
-			homedir: tmp,
+			agentDir: tmp,
 			piClient: pi as unknown as ConstructorParameters<typeof LlmConfigService>[0]["piClient"],
 			fetchImpl: fetchSpy,
 		});
@@ -333,7 +334,7 @@ describe("LlmConfigService.ping", () => {
 	it("falls back to models.json providers[provider].apiKey when auth.json has no entry", async () => {
 		const fetchSpy = vi.fn(async () => new Response("{}", { status: 200 }));
 		service = new LlmConfigService({
-			homedir: tmp,
+			agentDir: tmp,
 			piClient: pi as unknown as ConstructorParameters<typeof LlmConfigService>[0]["piClient"],
 			fetchImpl: fetchSpy,
 		});
@@ -364,7 +365,7 @@ describe("LlmConfigService.ping", () => {
 	it("returns kind:'missing_auth' when auth.json has only an OAuth entry (no fetch call)", async () => {
 		const fetchSpy = vi.fn();
 		service = new LlmConfigService({
-			homedir: tmp,
+			agentDir: tmp,
 			piClient: pi as unknown as ConstructorParameters<typeof LlmConfigService>[0]["piClient"],
 			fetchImpl: fetchSpy,
 		});
@@ -403,7 +404,7 @@ describe("LlmConfigService.ping", () => {
 	it("returns kind:'auth' for a 401 response", async () => {
 		plantApiKey("openai", "sk-x");
 		service = new LlmConfigService({
-			homedir: tmp,
+			agentDir: tmp,
 			piClient: pi as unknown as ConstructorParameters<typeof LlmConfigService>[0]["piClient"],
 			fetchImpl: async () =>
 				new Response(JSON.stringify({ error: { message: "bad key" } }), { status: 401 }),
@@ -421,7 +422,7 @@ describe("LlmConfigService.ping", () => {
 	it("returns kind:'timeout' when fetchImpl throws an AbortError", async () => {
 		plantApiKey("anthropic", "sk-x");
 		service = new LlmConfigService({
-			homedir: tmp,
+			agentDir: tmp,
 			piClient: pi as unknown as ConstructorParameters<typeof LlmConfigService>[0]["piClient"],
 			fetchImpl: async () => {
 				throw new DOMException("aborted", "AbortError");
@@ -435,5 +436,95 @@ describe("LlmConfigService.ping", () => {
 		});
 		expect(result.ok).toBe(false);
 		if (!result.ok) expect(result.kind).toBe("timeout");
+	});
+});
+
+// Regression: the `agentDir` option is the resolved Pi agent directory
+// (i.e. `<homedir>/.pi/agent/`). The service joins `auth.json` and
+// `models.json` directly under it. The previous draft called this
+// `homedir` and accepted the bare home directory as the path, which
+// made the service look for `/Users/xzc/auth.json` instead of
+// `/Users/xzc/.pi/agent/auth.json` — file not found, readAuthJson
+// returned `{}`, resolveApiKey short-circuited to `missing_auth`
+// even when the user had a perfectly valid key in
+// `~/.pi/agent/auth.json`. These tests lock the `agentDir` semantics
+// so the production wiring in `main/index.ts` (which does
+// `resolveAgentDir(homedir())`) cannot regress.
+describe("LlmConfigService.agentDir (req-9 P1 regression)", () => {
+	let bareHome: string;
+	let agentDir: string;
+
+	beforeEach(() => {
+		bareHome = mkdtempSync(join(tmpdir(), "boost-me-bare-home-"));
+		agentDir = join(bareHome, ".pi", "agent");
+		mkdirSync(agentDir, { recursive: true });
+	});
+
+	it("exposes the resolved agentDir under authJsonPath and modelsJsonPath", () => {
+		service = new LlmConfigService({
+			agentDir,
+			piClient: pi as unknown as ConstructorParameters<typeof LlmConfigService>[0]["piClient"],
+		});
+		expect(service.authJsonPath).toBe(join(agentDir, "auth.json"));
+		expect(service.modelsJsonPath).toBe(join(agentDir, "models.json"));
+	});
+
+	it("does NOT prepend another .pi/agent to a path that already ends in .pi/agent", () => {
+		// The bug being locked down: a previous draft called the
+		// option `homedir` and accepted the bare home dir, then
+		// joined auth.json directly — yielding
+		// `/Users/xzc/auth.json` instead of the correct
+		// `/Users/xzc/.pi/agent/auth.json`. With `agentDir` set to
+		// the resolved `.pi/agent` path, joining once gives the
+		// correct result.
+		service = new LlmConfigService({
+			agentDir,
+			piClient: pi as unknown as ConstructorParameters<typeof LlmConfigService>[0]["piClient"],
+		});
+		expect(service.authJsonPath).not.toContain(".pi/agent/.pi/agent");
+		expect(service.authJsonPath).toMatch(/\.pi\/agent\/auth\.json$/);
+	});
+
+	it("end-to-end: ping resolves a real api_key when agentDir matches the on-disk path", async () => {
+		// Simulates the production wiring exactly: bootstrap computes
+		// agentDir = resolveAgentDir(homedir()) = `<home>/.pi/agent`
+		// and hands it to the service. The user plants their real
+		// key inside that dir. Ping must find the key, not 404 into
+		// missing_auth.
+		writeFileSync(
+			join(agentDir, "auth.json"),
+			JSON.stringify({ "minimax-cn": { type: "api_key", key: "sk-real" } }),
+		);
+		const fetchSpy = vi.fn(async () => new Response("{}", { status: 200 }));
+		service = new LlmConfigService({
+			agentDir,
+			piClient: pi as unknown as ConstructorParameters<typeof LlmConfigService>[0]["piClient"],
+			fetchImpl: fetchSpy,
+		});
+		const result = await service.ping({
+			provider: "minimax-cn",
+			api: "anthropic-messages",
+			baseUrl: "https://api.example.com",
+			modelId: "m",
+		});
+		// Service must NOT short-circuit to missing_auth — the key
+		// is on disk under the resolved agentDir. Instead it must
+		// fire a real HTTP request (the happy-path 200 response is
+		// reported as `ok: true`).
+		expect(result.ok).toBe(true);
+		expect(fetchSpy).toHaveBeenCalledTimes(1);
+	});
+
+	it("matches Pi's own agent-dir resolution (caller-wiring contract)", () => {
+		// Sanity check: the contract between `main/index.ts` and
+		// `LlmConfigService` is that the caller passes
+		// `resolveAgentDir(homedir())` as `agentDir`. Pi itself
+		// uses `<homedir>/.pi/agent` (see
+		// `packages/coding-agent/src/config.ts: getAgentDir()`).
+		// If `resolveAgentDir` drifts away from Pi's path shape,
+		// the service starts looking at the wrong place and ping
+		// short-circuits to missing_auth again. Locking the shape
+		// here so the wiring in `index.ts` cannot silently regress.
+		expect(resolveAgentDir(bareHome)).toBe(join(bareHome, ".pi", "agent"));
 	});
 });

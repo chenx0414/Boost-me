@@ -16,6 +16,7 @@ import { SessionStore } from "./session-store";
 import { broadcastChatUpdate, handleIpc } from "./ipc";
 import { createMainWindow } from "./window";
 import { defaultSessionDir } from "../shared/sessions";
+import { resolveAgentDir } from "../shared/user-soul";
 import { UserSoulService } from "./user-soul-service";
 import { LlmConfigService } from "./llm-config-service";
 
@@ -61,8 +62,15 @@ async function bootstrap(): Promise<void> {
 	// `fetchImpl` — it falls back to Node 22's global `fetch` (the
 	// 5s timeout still comes from the service's `pingTimeoutMs`
 	// default).
+	//
+	// `agentDir` must be the resolved Pi agent dir (i.e. `<homedir>/.pi/agent`),
+	// NOT the bare home — the service joins `auth.json` / `models.json`
+	// directly under this path. `resolveAgentDir` is the same helper
+	// `UserSoulService` uses internally, keeping both services pointed
+	// at the same on-disk location.
+	const agentDir = resolveAgentDir(homedir());
 	const llmConfig = new LlmConfigService({
-		homedir: homedir(),
+		agentDir,
 		piClient: pi,
 	});
 

@@ -74,9 +74,9 @@ beforeEach(() => {
 	pi = makeFakeClient();
 	store = makeFakeStore();
 	tmp = mkdtempSync(join(tmpdir(), "boost-me-ipc-llm-"));
-	writeFileSync(join(tmp, "auth.json"), JSON.stringify({ credentials: {} }));
+	writeFileSync(join(tmp, "auth.json"), JSON.stringify({}));
 	service = new LlmConfigService({
-		homedir: tmp,
+		agentDir: tmp,
 		piClient: pi as unknown as ConstructorParameters<typeof LlmConfigService>[0]["piClient"],
 		fetchImpl: async () => new Response("{}", { status: 200 }),
 	});
@@ -127,7 +127,7 @@ describe("IPC LLM config handlers (req-9)", () => {
 			throw new Error("boom");
 		});
 		service = new LlmConfigService({
-			homedir: tmp,
+			agentDir: tmp,
 			piClient: pi as unknown as ConstructorParameters<typeof LlmConfigService>[0]["piClient"],
 			fetchImpl: async () => new Response("{}", { status: 200 }),
 		});

@@ -47,7 +47,16 @@ export type FetchLike = (
 ) => Promise<{ status: number; text(): Promise<string> }>;
 
 export interface LlmConfigServiceOptions {
-	homedir: string;
+	/**
+	 * Absolute path to the Pi agent directory (typically
+	 * `<homedir>/.pi/agent/` — see `shared/user-soul.ts`'s
+	 * `resolveAgentDir`). The service reads `auth.json` and
+	 * `models.json` directly under this directory, mirroring what
+	 * vendored Pi's `getAgentDir()` returns. The bootstrap path
+	 * (`main/index.ts`) passes `resolveAgentDir(homedir())` so the
+	 * service sees the same dir Pi sees.
+	 */
+	agentDir: string;
 	piClient: {
 		listAvailableModels(): Promise<PiModel[]>;
 		setActiveModel(provider: string, modelId: string): Promise<void>;
@@ -61,26 +70,26 @@ export interface LlmConfigServiceOptions {
 }
 
 export class LlmConfigService {
-	private readonly homedir: string;
+	private readonly agentDir: string;
 	private readonly piClient: LlmConfigServiceOptions["piClient"];
 	private readonly fetchImpl: FetchLike;
 	private readonly pingTimeoutMs: number;
 
 	constructor(options: LlmConfigServiceOptions) {
-		this.homedir = options.homedir;
+		this.agentDir = options.agentDir;
 		this.piClient = options.piClient;
 		this.fetchImpl = options.fetchImpl ?? ((url, init) => fetch(url, init) as Promise<{ status: number; text(): Promise<string> }>);
 		this.pingTimeoutMs = options.pingTimeoutMs ?? 5000;
 	}
 
-	/** Absolute path to `models.json` (lives at `<homedir>/models.json`). */
+	/** Absolute path to `models.json` (lives at `<agentDir>/models.json`). */
 	get modelsJsonPath(): string {
-		return modelsJsonPath(this.homedir);
+		return modelsJsonPath(this.agentDir);
 	}
 
-	/** Absolute path to `auth.json` (lives at `<homedir>/auth.json`). */
+	/** Absolute path to `auth.json` (lives at `<agentDir>/auth.json`). */
 	get authJsonPath(): string {
-		return join(this.homedir, "auth.json");
+		return join(this.agentDir, "auth.json");
 	}
 
 	/**
@@ -99,11 +108,11 @@ export class LlmConfigService {
 		const [models, active, auth, modelsJson] = await Promise.all([
 			this.piClient.listAvailableModels(),
 			Promise.resolve(this.piClient.getActiveModelInfo()),
-			Promise.resolve(readAuthJson(this.homedir)),
-			Promise.resolve(readModelsJson(this.homedir) ?? { providers: {} }),
+			Promise.resolve(readAuthJson(this.agentDir)),
+			Promise.resolve(readModelsJson(this.agentDir) ?? { providers: {} }),
 		]);
 		const enriched = models.map((m) => {
-			const cred = auth.credentials[m.provider];
+			const cred = auth[m.provider];
 			const inModelsJson = m.provider in modelsJson.providers;
 			const modelsJsonEntry = modelsJson.providers[m.provider];
 			return {
@@ -145,7 +154,7 @@ export class LlmConfigService {
 	 * prompt. Returns the refreshed snapshot.
 	 */
 	async upsertProvider(input: ProviderUpsertInput): Promise<LlmConfigSnapshot> {
-		const current = readModelsJson(this.homedir) ?? { providers: {} };
+		const current = readModelsJson(this.agentDir) ?? { providers: {} };
 		const providerEntry: Record<string, unknown> = {
 			api: input.api ?? "openai-completions",
 		};
@@ -161,14 +170,14 @@ export class LlmConfigService {
 			cost: m.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		}));
 		const next = mergeCustomProvider(current, input.name, providerEntry as never);
-		writeModelsJson(this.homedir, next);
+		writeModelsJson(this.agentDir, next);
 
 		// Only touch auth.json when the caller explicitly passed an
 		// apiKey — omitting it must preserve the existing credential
 		// (so editing a provider's baseUrl / model list alone does not
 		// wipe the user's stored key).
 		if (input.apiKey) {
-			setAuthApiKey(this.homedir, input.name, input.apiKey);
+			setAuthApiKey(this.agentDir, input.name, input.apiKey);
 		}
 
 		await this.piClient.reloadModelsJson();
@@ -183,7 +192,7 @@ export class LlmConfigService {
 	 * but no models are exposed.
 	 */
 	async deleteProvider(name: string): Promise<LlmConfigSnapshot> {
-		const current = readModelsJson(this.homedir) ?? { providers: {} };
+		const current = readModelsJson(this.agentDir) ?? { providers: {} };
 		const entry = current.providers[name];
 		// Disambiguate built-in vs custom via the display-name map.
 		// A built-in provider is one Pi already ships with (the user
@@ -197,7 +206,7 @@ export class LlmConfigService {
 		// helper changes the model list. The reload still fires so the
 		// renderer can re-fetch the (unchanged) snapshot.
 		void entry;
-		writeModelsJson(this.homedir, next);
+		writeModelsJson(this.agentDir, next);
 		await this.piClient.reloadModelsJson();
 		return this.list();
 	}
@@ -230,8 +239,8 @@ export class LlmConfigService {
 		baseUrl: string;
 		modelId: string;
 	}): Promise<PingResultPayload> {
-		const modelsJson = readModelsJson(this.homedir) ?? { providers: {} };
-		const apiKey = resolveApiKey(this.homedir, input.provider, modelsJson);
+		const modelsJson = readModelsJson(this.agentDir) ?? { providers: {} };
+		const apiKey = resolveApiKey(this.agentDir, input.provider, modelsJson);
 		if (!apiKey) {
 			return { ok: false, kind: "missing_auth", message: "未配置 API key", latencyMs: 0 };
 		}

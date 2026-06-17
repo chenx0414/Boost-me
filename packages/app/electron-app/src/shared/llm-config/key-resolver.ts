@@ -34,7 +34,7 @@ export function resolveApiKey(
 	modelsJson: ModelsJson,
 ): string | undefined {
 	const auth = readAuthJson(homedir);
-	const cred = auth.credentials[provider];
+	const cred = auth[provider];
 	if (cred && cred.type === "api_key" && cred.key.length > 0) {
 		return cred.key;
 	}
