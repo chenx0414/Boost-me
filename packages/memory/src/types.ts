@@ -75,6 +75,51 @@ export interface MemoryVerifyResult {
 	warnings: string[];
 }
 
+/**
+ * Structural type for the 17-tool runtime surface. Allows the tool layer
+ * to mock the runtime in tests without depending on the full TdaiCore class.
+ */
+export interface TdaiCoreRuntimeLike {
+	initialize(): Promise<void>;
+	destroy(): Promise<void>;
+	search(params: { query: string; scope?: string; limit?: number }): Promise<{
+		text: string;
+		total: number;
+		results: MemoryRecord[];
+		strategy: "local" | "tencent";
+	}>;
+	searchConversations(params: { query: string; limit?: number; sessionKey?: string }): Promise<{
+		text: string;
+		total: number;
+	}>;
+	remember(content: string, tags?: string[]): Promise<MemoryRecord>;
+	userFact(content: string, scope?: "user" | "agent"): Promise<MemoryRecord>;
+	writeSkill(name: string, content: string): Promise<{ name: string; path: string }>;
+	importText(content: string, metadata?: Record<string, string>): Promise<MemoryRecord>;
+	importFile(filePath: string): Promise<MemoryRecord>;
+	listL0(limit?: number): Promise<MemoryRecord[]>;
+	getL0(id: string): Promise<MemoryRecord | undefined>;
+	removeL0(id: string): Promise<boolean>;
+	listL1(limit?: number): Promise<MemoryRecord[]>;
+	getL1(id: string): Promise<MemoryRecord | undefined>;
+	removeL1(id: string): Promise<boolean>;
+	buildL2(): Promise<{ status: string; sceneCount?: number }>;
+	searchL2(params: { query: string; limit?: number }): Promise<{
+		text: string;
+		total: number;
+		results: MemoryRecord[];
+		strategy: "local" | "tencent";
+	}>;
+	statusL2(): Promise<{ count: number; lastBuiltAt?: number }>;
+	listRecent(limit?: number): Promise<MemoryRecord[]>;
+	list(layer?: MemoryLayer, limit?: number): Promise<MemoryRecord[]>;
+	get(id: string): Promise<MemoryRecord | undefined>;
+	remove(id: string): Promise<boolean>;
+	stats(): Promise<Record<MemoryLayer, number>>;
+	getPersona(): Promise<MemoryRecord[]>;
+	verify(): Promise<MemoryVerifyResult>;
+}
+
 export interface MemoryRuntimeFactory {
 	create(context: MemoryRuntimeContext): MemoryRuntime;
 }

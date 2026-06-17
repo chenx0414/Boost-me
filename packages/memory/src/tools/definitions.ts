@@ -1,8 +1,8 @@
 import { type TSchema, Type } from "typebox";
 import { Value } from "typebox/value";
-import type { MemoryLayer, MemoryRuntime, MemorySearchScope } from "../types.ts";
+import type { MemoryLayer, MemorySearchResult, TdaiCoreRuntimeLike } from "../types.ts";
 
-type RuntimeProvider = () => Promise<MemoryRuntime>;
+type RuntimeProvider = () => Promise<TdaiCoreRuntimeLike>;
 
 export interface PiToolRegistry {
 	registerTool(tool: PiToolDefinition): void;
@@ -36,151 +36,200 @@ export function registerMemoryTools(pi: PiToolRegistry, getRuntime: RuntimeProvi
 
 export function createMemoryTools(getRuntime: RuntimeProvider): PiToolDefinition[] {
 	return [
-		tool("memory_search", "Search Memory", "Search Boost-me L1/L2/L3 memory.", searchSchema(), async (params) => {
-			const input = params as { query: string; scope?: MemorySearchScope; limit?: number };
-			const result = await (await getRuntime()).search(input);
-			return textResult(result.text, result);
-		}),
-		tool("memory_remember", "Remember", "Store a durable L1 memory atom.", rememberSchema(), async (params) => {
-			const input = params as { content: string; tags?: string[] };
-			const record = await (await getRuntime()).remember(input.content, input.tags);
-			return textResult(`Remembered ${record.id}`, record);
-		}),
+		// L1/L2/L3 search
 		tool(
-			"memory_skill_crystallize",
-			"Crystallize Skill",
-			"Store a learned workflow as L2 skill memory.",
-			skillSchema(),
+			"memory_search",
+			"Search Memory",
+			"Search L1/L2/L3 memories via TdaiCore.",
+			searchSchema(),
 			async (params) => {
-				const input = params as { name: string; content: string };
-				const record = await (await getRuntime()).remember(`# ${input.name}\n\n${input.content}`, ["skill"], "L2");
-				return textResult(`Crystallized skill ${record.id}`, record);
+				const input = params as { query: string; scope?: string; limit?: number };
+				const result = await (await getRuntime()).search(input);
+				return textResult(result.text, result);
 			},
 		),
+
+		// L0 search
 		tool(
-			"memory_user_fact",
-			"Remember User Fact",
-			"Store a durable L3 user/persona fact.",
-			rememberSchema(),
-			async (params) => {
-				const input = params as { content: string; tags?: string[] };
-				const record = await (await getRuntime()).remember(input.content, input.tags, "L3");
-				return textResult(`Remembered user fact ${record.id}`, record);
-			},
-		),
-		tool("memory_pool1_import", "Import File", "Import a UTF-8 text file into L0.", fileSchema(), async (params) => {
-			const input = params as { filePath: string };
-			const record = await (await getRuntime()).importFile(input.filePath);
-			return textResult(`Imported ${record.id}`, record);
-		}),
-		tool(
-			"memory_pool1_import_text",
-			"Import Text",
-			"Import raw text into L0.",
-			importTextSchema(),
-			async (params) => {
-				const input = params as { content: string; source?: string };
-				const metadata = input.source ? { source: input.source } : undefined;
-				const record = await (await getRuntime()).importText(input.content, metadata);
-				return textResult(`Imported ${record.id}`, record);
-			},
-		),
-		tool(
-			"memory_pool1_watch",
-			"Watch L0",
-			"Record a watched text snapshot into L0.",
-			importTextSchema(),
-			async (params) => {
-				const input = params as { content: string; source?: string };
-				const record = await (await getRuntime()).importText(input.content, { source: input.source ?? "watch" });
-				return textResult(`Watched ${record.id}`, record);
-			},
-		),
-		tool("memory_pool1_list", "List L0", "List L0 conversation records.", layerListSchema(), async () =>
-			listLayer(getRuntime, "L0"),
-		),
-		tool("memory_pool1_get", "Get L0", "Get a memory record by id.", idSchema(), async (params) =>
-			getRecord(getRuntime, (params as { id: string }).id),
-		),
-		tool("memory_pool1_rm", "Remove L0", "Remove a memory record by id.", idSchema(), async (params) =>
-			removeRecord(getRuntime, (params as { id: string }).id),
-		),
-		tool("memory_pool1_stats", "L0 Stats", "Report L0 record count.", emptySchema(), async () =>
-			layerStats(getRuntime, "L0"),
-		),
-		tool(
-			"memory_pool2_remember",
-			"Remember L1",
-			"Store a structured L1 memory atom.",
-			rememberSchema(),
-			async (params) => {
-				const input = params as { content: string; tags?: string[] };
-				const record = await (await getRuntime()).remember(input.content, input.tags, "L1");
-				return textResult(`Remembered ${record.id}`, record);
-			},
-		),
-		tool("memory_pool2_list", "List L1", "List L1 memory atoms.", layerListSchema(), async () =>
-			listLayer(getRuntime, "L1"),
-		),
-		tool("memory_pool2_get", "Get L1", "Get a memory record by id.", idSchema(), async (params) =>
-			getRecord(getRuntime, (params as { id: string }).id),
-		),
-		tool("memory_pool2_rm", "Remove L1", "Remove a memory record by id.", idSchema(), async (params) =>
-			removeRecord(getRuntime, (params as { id: string }).id),
-		),
-		tool(
-			"memory_pool2_graph_build",
-			"Build L2 Graph",
-			"Build an L2 scenario summary from L1 atoms.",
-			emptySchema(),
-			async () => {
-				const runtime = await getRuntime();
-				const atoms = await runtime.list("L1");
-				const content = atoms.map((record) => `- ${record.content}`).join("\n") || "No L1 atoms available.";
-				const record = await runtime.remember(content, ["graph"], "L2");
-				return textResult(`Built graph ${record.id}`, record);
-			},
-		),
-		tool(
-			"memory_pool2_graph_query",
-			"Query L2 Graph",
-			"Search L2 scenario memory.",
+			"memory_search_conversations",
+			"Search L0",
+			"Search L0 raw conversations.",
 			searchSchema(),
 			async (params) => {
 				const input = params as { query: string; limit?: number };
-				const result = await (await getRuntime()).search({
+				const rt = await getRuntime();
+				const result = await rt.searchConversations({
 					query: input.query,
-					scope: "scenario",
 					limit: input.limit,
 				});
 				return textResult(result.text, result);
 			},
 		),
-		tool("memory_pool2_graph_status", "Graph Status", "Report L2 scenario graph status.", emptySchema(), async () =>
-			layerStats(getRuntime, "L2"),
-		),
-		tool("memory_persona_get", "Get Persona", "List L3 persona facts.", layerListSchema(), async () =>
-			listLayer(getRuntime, "L3"),
-		),
-		tool("memory_persona_set", "Set Persona", "Store an L3 persona fact.", rememberSchema(), async (params) => {
+
+		// L1 write
+		tool("memory_remember", "Remember", "Capture an L1 atom.", rememberSchema(), async (params) => {
 			const input = params as { content: string; tags?: string[] };
-			const record = await (await getRuntime()).remember(input.content, input.tags, "L3");
-			return textResult(`Updated persona ${record.id}`, record);
+			const record = await (await getRuntime()).remember(input.content, input.tags);
+			return textResult(`Remembered ${record.id}`, record);
+		}),
+
+		// L3 write
+		tool(
+			"memory_user_fact",
+			"Remember User Fact",
+			"Capture an L3 persona fact.",
+			rememberSchema(),
+			async (params) => {
+				const input = params as { content: string };
+				const record = await (await getRuntime()).userFact(input.content, undefined);
+				return textResult(`Recorded persona fact ${record.id}`, record);
+			},
+		),
+
+		// L2 skill
+		tool(
+			"memory_skill_crystallize",
+			"Crystallize Skill",
+			"Write an L2 skill file.",
+			skillSchema(),
+			async (params) => {
+				const input = params as { name: string; content: string };
+				const result = await (await getRuntime()).writeSkill(input.name, input.content);
+				return textResult(`Wrote skill ${result.name} -> ${result.path}`, result);
+			},
+		),
+
+		// L0 file import
+		tool(
+			"memory_import_file",
+			"Import File",
+			"Import a UTF-8 file into L0 (workspace-bounded, 1 MiB cap).",
+			fileSchema(),
+			async (params) => {
+				const input = params as { filePath: string };
+				const record = await (await getRuntime()).importFile(input.filePath);
+				return textResult(`Imported ${record.id}`, record);
+			},
+		),
+
+		// L0 text import
+		tool("memory_import_text", "Import Text", "Import raw text into L0.", textSchema(), async (params) => {
+			const input = params as { content: string; source?: string };
+			const record = await (await getRuntime()).importText(
+				input.content,
+				input.source ? { source: input.source } : undefined,
+			);
+			return textResult(`Imported ${record.id}`, record);
+		}),
+
+		// L0 list/get/remove
+		tool("memory_list_l0", "List L0", "List L0 conversation records.", limitSchema(), async (params) => {
+			const input = params as { limit?: number };
+			const records = await (await getRuntime()).listL0(input.limit ?? 100);
+			return textResult(formatRecords(records), records);
+		}),
+		tool("memory_get_l0", "Get L0", "Get an L0 record by id.", idSchema(), async (params) => {
+			const id = (params as { id: string }).id;
+			const record = await (await getRuntime()).getL0(id);
+			return record ? textResult(record.content, record) : textResult(`Not found: ${id}`, undefined, true);
+		}),
+		tool("memory_remove_l0", "Remove L0", "Remove an L0 record by id.", idSchema(), async (params) => {
+			const id = (params as { id: string }).id;
+			const removed = await (await getRuntime()).removeL0(id);
+			return textResult(removed ? `Removed ${id}` : `Not found: ${id}`, { id, removed }, !removed);
+		}),
+
+		// L1 list/get/remove
+		tool("memory_list_l1", "List L1", "List L1 atom records.", limitSchema(), async (params) => {
+			const input = params as { limit?: number };
+			const records = await (await getRuntime()).listL1(input.limit ?? 100);
+			return textResult(formatRecords(records), records);
+		}),
+		tool("memory_get_l1", "Get L1", "Get an L1 atom by id.", idSchema(), async (params) => {
+			const id = (params as { id: string }).id;
+			const record = await (await getRuntime()).getL1(id);
+			return record ? textResult(record.content, record) : textResult(`Not found: ${id}`, undefined, true);
+		}),
+		tool("memory_remove_l1", "Remove L1", "Remove an L1 atom by id.", idSchema(), async (params) => {
+			const id = (params as { id: string }).id;
+			const removed = await (await getRuntime()).removeL1(id);
+			return textResult(removed ? `Removed ${id}` : `Not found: ${id}`, { id, removed }, !removed);
+		}),
+
+		// L2 build/search/status
+		tool(
+			"memory_build_l2",
+			"Build L2",
+			"Trigger L2 scene block aggregation for current session.",
+			emptySchema(),
+			async () => {
+				const result = await (await getRuntime()).buildL2();
+				return textResult(`L2: ${result.status}`, result);
+			},
+		),
+		tool("memory_search_l2", "Search L2", "Search L2 scene blocks.", searchSchema(), async (params) => {
+			const input = params as { query: string; limit?: number };
+			const result = await (await getRuntime()).searchL2({ query: input.query, limit: input.limit });
+			return textResult(result.text, result as unknown as MemorySearchResult);
 		}),
 		tool(
-			"memory_recent",
+			"memory_status_l2",
+			"L2 Status",
+			"Show L2 scene block count and last build time.",
+			emptySchema(),
+			async () => {
+				const status = await (await getRuntime()).statusL2();
+				return textResult(JSON.stringify(status), status);
+			},
+		),
+
+		// Recent / dynamic
+		tool(
+			"memory_list_recent",
 			"Recent Memory",
-			"List recent memory records from all layers.",
-			recentSchema(),
+			"List recent records across all layers.",
+			limitSchema(),
 			async (params) => {
 				const input = params as { limit?: number };
-				const records = (await (await getRuntime()).list())
-					.sort((a, b) => b.createdAt - a.createdAt)
-					.slice(0, input.limit ?? 10);
+				const records = await (await getRuntime()).listRecent(input.limit ?? 20);
 				return textResult(formatRecords(records), records);
 			},
 		),
-		tool("memory_verify", "Verify Memory", "Verify Boost-me memory runtime health.", emptySchema(), async () => {
+
+		tool("memory_list", "List", "List records, optionally filtered by layer.", layerLimitSchema(), async (params) => {
+			const input = params as { layer?: MemoryLayer; limit?: number };
+			const records = await (await getRuntime()).list(input.layer, input.limit);
+			return textResult(formatRecords(records), records);
+		}),
+
+		tool("memory_get", "Get", "Get a record by id (dispatches by id prefix).", idSchema(), async (params) => {
+			const id = (params as { id: string }).id;
+			const record = await (await getRuntime()).get(id);
+			return record ? textResult(record.content, record) : textResult(`Not found: ${id}`, undefined, true);
+		}),
+
+		tool(
+			"memory_remove",
+			"Remove",
+			"Remove a record by id (dispatches by id prefix).",
+			idSchema(),
+			async (params) => {
+				const id = (params as { id: string }).id;
+				const removed = await (await getRuntime()).remove(id);
+				return textResult(removed ? `Removed ${id}` : `Not found: ${id}`, { id, removed }, !removed);
+			},
+		),
+
+		// Stats / persona / verify
+		tool("memory_stats", "Stats", "Show L0/L1/L2/L3 record counts.", emptySchema(), async () => {
+			const counts = await (await getRuntime()).stats();
+			return textResult(JSON.stringify(counts), counts);
+		}),
+		tool("memory_get_persona", "Get Persona", "List L3 persona records.", emptySchema(), async () => {
+			const records = await (await getRuntime()).getPersona();
+			return textResult(formatRecords(records), records);
+		}),
+		tool("memory_verify", "Verify", "Verify TdaiCore runtime health.", emptySchema(), async () => {
 			const result = await (await getRuntime()).verify();
 			return textResult(JSON.stringify(result, null, 2), result, !result.ok);
 		}),
@@ -205,29 +254,14 @@ function tool(
 				const detail = errors[0]?.message ?? "invalid parameters";
 				return textResult(`Invalid parameters for ${name}: ${detail}`, { errors }, true);
 			}
-			return execute(params);
+			try {
+				return await execute(params);
+			} catch (err) {
+				const msg = err instanceof Error ? err.message : String(err);
+				return textResult(`${name} failed: ${msg}`, undefined, true);
+			}
 		},
 	};
-}
-
-async function listLayer(getRuntime: RuntimeProvider, layer: MemoryLayer): Promise<PiToolResult> {
-	const records = await (await getRuntime()).list(layer);
-	return textResult(formatRecords(records), records);
-}
-
-async function layerStats(getRuntime: RuntimeProvider, layer: MemoryLayer): Promise<PiToolResult> {
-	const records = await (await getRuntime()).list(layer);
-	return textResult(`${layer} records: ${records.length}`, { layer, records: records.length });
-}
-
-async function getRecord(getRuntime: RuntimeProvider, id: string): Promise<PiToolResult> {
-	const record = await (await getRuntime()).get(id);
-	return record ? textResult(record.content, record) : textResult(`Memory not found: ${id}`, { id }, true);
-}
-
-async function removeRecord(getRuntime: RuntimeProvider, id: string): Promise<PiToolResult> {
-	const removed = await (await getRuntime()).remove(id);
-	return textResult(removed ? `Removed ${id}` : `Memory not found: ${id}`, { id, removed }, !removed);
 }
 
 function formatRecords(records: Array<{ id: string; layer: string; content: string }>): string {
@@ -247,15 +281,15 @@ function emptySchema(): TSchema {
 }
 
 function idSchema(): TSchema {
-	return Type.Object({ id: Type.String() });
+	return Type.Object({ id: Type.String({ minLength: 1 }) });
 }
 
-function fileSchema(): TSchema {
-	return Type.Object({ filePath: Type.String({ minLength: 1 }) });
-}
-
-function importTextSchema(): TSchema {
-	return Type.Object({ content: Type.String(), source: Type.Optional(Type.String()) });
+function searchSchema(): TSchema {
+	return Type.Object({
+		query: Type.String({ minLength: 1 }),
+		limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+		scope: Type.Optional(Type.Union([Type.Literal("all"), Type.Literal("L1"), Type.Literal("L2")])),
+	});
 }
 
 function rememberSchema(): TSchema {
@@ -265,37 +299,37 @@ function rememberSchema(): TSchema {
 	});
 }
 
+function textSchema(): TSchema {
+	return Type.Object({
+		content: Type.String({ minLength: 1 }),
+		source: Type.Optional(Type.String()),
+	});
+}
+
+function fileSchema(): TSchema {
+	return Type.Object({
+		filePath: Type.String({ minLength: 1 }),
+	});
+}
+
 function skillSchema(): TSchema {
 	return Type.Object({
-		name: Type.String({ minLength: 1 }),
+		name: Type.String({ pattern: "^[A-Za-z0-9._-]+$" }),
 		content: Type.String(),
 	});
 }
 
-function layerListSchema(): TSchema {
+function limitSchema(): TSchema {
 	return Type.Object({
-		limit: Type.Optional(Type.Number({ minimum: 1, maximum: 100 })),
+		limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
 	});
 }
 
-function recentSchema(): TSchema {
+function layerLimitSchema(): TSchema {
 	return Type.Object({
-		limit: Type.Optional(Type.Number({ minimum: 1, maximum: 50 })),
-	});
-}
-
-function searchSchema(): TSchema {
-	return Type.Object({
-		query: Type.String({ description: "Search query" }),
-		scope: Type.Optional(
-			Type.Union([
-				Type.Literal("knowledge"),
-				Type.Literal("scenario"),
-				Type.Literal("all"),
-				Type.Literal("L1"),
-				Type.Literal("L2"),
-			]),
+		layer: Type.Optional(
+			Type.Union([Type.Literal("L0"), Type.Literal("L1"), Type.Literal("L2"), Type.Literal("L3")]),
 		),
-		limit: Type.Optional(Type.Number({ minimum: 1, maximum: 20 })),
+		limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
 	});
 }

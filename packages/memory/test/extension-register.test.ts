@@ -1,270 +1,159 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mockRuntime = {
+	initialize: vi.fn().mockResolvedValue(undefined),
+	destroy: vi.fn().mockResolvedValue(undefined),
+	recall: vi.fn().mockResolvedValue({ prependContext: "ctx", appendSystemContext: undefined }),
+	captureTurn: vi.fn().mockResolvedValue({ l0RecordedCount: 1, schedulerNotified: true, l0VectorsWritten: 0 }),
+	verify: vi.fn().mockResolvedValue({
+		ok: true,
+		backend: "tencent",
+		dataDir: "/x",
+		layers: { L0: 0, L1: 0, L2: 0, L3: 0 },
+		warnings: [],
+	}),
+	search: vi.fn(),
+	searchConversations: vi.fn(),
+	remember: vi.fn(),
+	userFact: vi.fn(),
+	writeSkill: vi.fn(),
+	importText: vi.fn(),
+	importFile: vi.fn(),
+	listL0: vi.fn(),
+	getL0: vi.fn(),
+	removeL0: vi.fn(),
+	listL1: vi.fn(),
+	getL1: vi.fn(),
+	removeL1: vi.fn(),
+	buildL2: vi.fn(),
+	searchL2: vi.fn(),
+	statusL2: vi.fn(),
+	listRecent: vi.fn(),
+	list: vi.fn(),
+	get: vi.fn(),
+	remove: vi.fn(),
+	stats: vi.fn(),
+	getPersona: vi.fn(),
+};
+
+vi.mock("../src/runtime/tdai-core-runtime.ts", () => ({
+	TdaiCoreRuntime: vi.fn().mockImplementation(() => mockRuntime),
+}));
+
 import registerBoostMemory from "../src/extension/register.ts";
-import type { PiToolDefinition } from "../src/tools/definitions.ts";
 
-interface TestContext {
-	cwd: string;
-	sessionManager: {
-		getSessionFile(): string;
-		getSessionId(): string;
-	};
-	ui: {
-		notify(message: string): void;
-	};
-}
+describe("registerBoostMemory (single TdaiCore runtime)", () => {
+	let dataDir: string;
+	let handlers: Record<string, ((e: unknown, ctx: unknown) => Promise<unknown>) | undefined>;
+	let tools: Array<{ name: string }>;
+	let memoryCommand: ((args: string, ctx: unknown) => Promise<void>) | undefined;
+	const ctxBase = () => ({
+		cwd: dataDir,
+		sessionManager: {
+			getSessionFile: () => join(dataDir, "session.jsonl"),
+			getSessionId: () => "test-session",
+		},
+		ui: { notify: vi.fn() },
+	});
 
-interface TestCommand {
-	handler(args: string, ctx: TestContext): Promise<void>;
-}
-
-type Handler = (event: unknown, ctx: TestContext) => Promise<unknown> | unknown;
-
-let dataDir = "";
-let previousMemoryDir: string | undefined;
-
-beforeEach(async () => {
-	dataDir = await mkdtemp(join(tmpdir(), "pi-memory-extension-"));
-	previousMemoryDir = process.env.BOOSTME_MEMORY_DIR;
-	process.env.BOOSTME_MEMORY_DIR = dataDir;
-});
-
-afterEach(async () => {
-	if (previousMemoryDir === undefined) {
-		delete process.env.BOOSTME_MEMORY_DIR;
-	} else {
-		process.env.BOOSTME_MEMORY_DIR = previousMemoryDir;
-	}
-	await rm(dataDir, { recursive: true, force: true });
-});
-
-describe("Boost-me memory extension", () => {
-	it("registers tools, injects memory context, captures turns, and cleans up", async () => {
-		const handlers = new Map<string, Handler[]>();
-		const tools: PiToolDefinition[] = [];
-		const commands = new Map<string, TestCommand>();
-		const notifications: string[] = [];
-		const pi = {
-			on: (event: string, handler: Handler) => {
-				handlers.set(event, [...(handlers.get(event) ?? []), handler]);
-			},
-			registerTool: (tool: PiToolDefinition) => {
-				tools.push(tool);
-			},
-			registerCommand: (name: string, command: TestCommand) => {
-				commands.set(name, command);
-			},
-		};
-		const ctx = {
-			cwd: dataDir,
-			sessionManager: {
-				getSessionFile: () => join(dataDir, "agent", "sessions", "session.jsonl"),
-				getSessionId: () => "session-id",
-			},
-			ui: {
-				notify: (message: string) => {
-					notifications.push(message);
-				},
-			},
-		};
-
-		registerBoostMemory(pi as unknown as Parameters<typeof registerBoostMemory>[0]);
-
-		expect(tools.map((tool) => tool.name)).toContain("memory_search");
-		expect(commands.has("memory")).toBe(true);
-
-		const beforeAgentStart = handlers.get("before_agent_start")?.[0];
-		const agentEnd = handlers.get("agent_end")?.[0];
-		const sessionShutdown = handlers.get("session_shutdown")?.[0];
-		expect(beforeAgentStart).toBeDefined();
-		expect(agentEnd).toBeDefined();
-		expect(sessionShutdown).toBeDefined();
-
-		const firstRecall = await beforeAgentStart?.(
-			{ prompt: "Remember codename amber.", systemPrompt: "base", systemPromptOptions: {} },
-			ctx,
-		);
-		expect(firstRecall).toMatchObject({ systemPrompt: expect.stringContaining("<memory_layers>") });
-
-		const messages: unknown[] = [
-			{
-				role: "assistant",
-				content: [{ type: "text", text: "Noted codename amber." }],
-				timestamp: Date.now(),
-			},
-		];
-		await agentEnd?.({ messages }, ctx);
-
-		const secondRecall = await beforeAgentStart?.(
-			{ prompt: "What was amber?", systemPrompt: "base", systemPromptOptions: {} },
-			ctx,
-		);
-		expect(secondRecall).toMatchObject({
-			message: {
-				customType: "boostme-memory",
-				content: expect.stringContaining("codename amber"),
-			},
+	beforeEach(async () => {
+		dataDir = await mkdtemp(join(tmpdir(), "register-"));
+		handlers = {};
+		tools = [];
+		memoryCommand = undefined;
+		Object.values(mockRuntime).forEach((m) => {
+			(m as ReturnType<typeof vi.fn>).mockReset();
+		});
+		mockRuntime.initialize.mockResolvedValue(undefined);
+		mockRuntime.destroy.mockResolvedValue(undefined);
+		mockRuntime.recall.mockResolvedValue({ prependContext: "ctx", appendSystemContext: "system ctx" });
+		mockRuntime.captureTurn.mockResolvedValue({
+			l0RecordedCount: 1,
+			schedulerNotified: true,
+			l0VectorsWritten: 0,
+		});
+		mockRuntime.verify.mockResolvedValue({
+			ok: true,
+			backend: "tencent",
+			dataDir: "/x",
+			layers: { L0: 0, L1: 0, L2: 0, L3: 0 },
+			warnings: [],
 		});
 
-		await commands.get("memory")?.handler("", ctx);
-		expect(notifications[0]).toContain("memory ok");
+		const pi = {
+			registerTool: (t: { name: string }) => tools.push(t),
+			registerCommand: (_name: string, opts: { handler: typeof memoryCommand }) => {
+				memoryCommand = opts.handler;
+			},
+			on: (event: string, handler: (e: unknown, ctx: unknown) => Promise<unknown>) => {
+				handlers[event] = handler;
+			},
+		};
 
-		await sessionShutdown?.({ reason: "quit" }, ctx);
+		registerBoostMemory(pi as never);
 	});
 
-	it("captures assistant content as a plain string into L0", async () => {
-		const handlers = new Map<string, Handler[]>();
-		const pi = {
-			on: (event: string, handler: Handler) => {
-				handlers.set(event, [...(handlers.get(event) ?? []), handler]);
-			},
-			registerTool: () => {},
-			registerCommand: () => {},
-		};
-		const ctx = {
-			cwd: dataDir,
-			sessionManager: {
-				getSessionFile: () => join(dataDir, "agent", "sessions", "session.jsonl"),
-				getSessionId: () => "session-id-2",
-			},
-			ui: { notify: () => {} },
-		};
+	afterEach(async () => {
+		await rm(dataDir, { recursive: true, force: true });
+	});
 
-		registerBoostMemory(pi as unknown as Parameters<typeof registerBoostMemory>[0]);
+	it("registers 23 memory_* tools", () => {
+		expect(tools.length).toBe(23);
+	});
 
-		const beforeAgentStart = handlers.get("before_agent_start")?.[0];
-		const agentEnd = handlers.get("agent_end")?.[0];
-		const sessionShutdown = handlers.get("session_shutdown")?.[0];
+	it("registers a `memory` command", () => {
+		expect(memoryCommand).toBeDefined();
+	});
 
-		await beforeAgentStart?.({ prompt: "hi", systemPrompt: "base", systemPromptOptions: {} }, ctx);
-		await agentEnd?.(
+	it("before_agent_start returns systemPrompt from TdaiCore recall", async () => {
+		const result = await handlers.before_agent_start?.({ prompt: "hi", systemPrompt: "" }, ctxBase());
+		expect(result).toMatchObject({ systemPrompt: expect.any(String) });
+		expect(mockRuntime.recall).toHaveBeenCalled();
+	});
+
+	it("agent_end captures a turn via TdaiCore", async () => {
+		await handlers.before_agent_start?.({ prompt: "user prompt", systemPrompt: "" }, ctxBase());
+		await handlers.agent_end?.(
 			{
 				messages: [
-					{ role: "user", content: "hi" },
-					{ role: "assistant", content: "hello world" },
+					{ role: "user", content: "user prompt" },
+					{ role: "assistant", content: "reply" },
 				],
 			},
-			ctx,
+			ctxBase(),
 		);
-
-		const storeFile = join(dataDir, "memory-records.json");
-		const raw = await (await import("node:fs/promises")).readFile(storeFile, "utf8");
-		const parsed = JSON.parse(raw) as { records: Array<{ layer: string; content: string }> };
-		const l0 = parsed.records.find((record) => record.layer === "L0");
-		expect(l0?.content).toContain("Assistant: hello world");
-
-		await sessionShutdown?.({ reason: "quit" }, ctx);
+		expect(mockRuntime.captureTurn).toHaveBeenCalled();
 	});
 
-	it("ignores agent_end after session_shutdown and does not throw", async () => {
-		const handlers = new Map<string, Handler[]>();
-		const notifications: string[] = [];
-		const pi = {
-			on: (event: string, handler: Handler) => {
-				handlers.set(event, [...(handlers.get(event) ?? []), handler]);
-			},
-			registerTool: () => {},
-			registerCommand: () => {},
-		};
-		const ctx = {
-			cwd: dataDir,
-			sessionManager: {
-				getSessionFile: () => join(dataDir, "agent", "sessions", "session.jsonl"),
-				getSessionId: () => "session-id-3",
-			},
-			ui: {
-				notify: (message: string, type?: string) => {
-					notifications.push(`${type ?? "info"}:${message}`);
-				},
-			},
-		};
-
-		registerBoostMemory(pi as unknown as Parameters<typeof registerBoostMemory>[0]);
-		const beforeAgentStart = handlers.get("before_agent_start")?.[0];
-		const agentEnd = handlers.get("agent_end")?.[0];
-		const sessionShutdown = handlers.get("session_shutdown")?.[0];
-
-		await beforeAgentStart?.({ prompt: "first", systemPrompt: "base" }, ctx);
-		await sessionShutdown?.({ reason: "quit" }, ctx);
-		await expect(agentEnd?.({ messages: [{ role: "assistant", content: "late" }] }, ctx)).resolves.toBeUndefined();
-
-		expect(notifications.find((n) => n.includes("error"))).toBeUndefined();
+	it("session_shutdown destroys the runtime", async () => {
+		await handlers.before_agent_start?.({ prompt: "x", systemPrompt: "" }, ctxBase());
+		await handlers.session_shutdown?.({}, ctxBase());
+		expect(mockRuntime.destroy).toHaveBeenCalled();
 	});
 
-	it("getRuntime caches across events and reuses the runtime for the same session", async () => {
-		const handlers = new Map<string, Handler[]>();
-		const tools: PiToolDefinition[] = [];
-		const pi = {
-			on: (event: string, handler: Handler) => {
-				handlers.set(event, [...(handlers.get(event) ?? []), handler]);
-			},
-			registerTool: (tool: PiToolDefinition) => {
-				tools.push(tool);
-			},
-			registerCommand: () => {},
-		};
-		const ctx = {
-			cwd: dataDir,
-			sessionManager: {
-				getSessionFile: () => join(dataDir, "agent", "sessions", "session.jsonl"),
-				getSessionId: () => "session-id-4",
-			},
-			ui: { notify: () => {} },
-		};
-
-		registerBoostMemory(pi as unknown as Parameters<typeof registerBoostMemory>[0]);
-		const beforeAgentStart = handlers.get("before_agent_start")?.[0];
-		const searchTool = tools.find((tool) => tool.name === "memory_search");
-		expect(searchTool).toBeDefined();
-
-		await beforeAgentStart?.({ prompt: "p1", systemPrompt: "base" }, ctx);
-		await searchTool?.execute("c1", { query: "anything" }, new AbortController().signal, undefined, undefined);
-		await beforeAgentStart?.({ prompt: "p2", systemPrompt: "base" }, ctx);
-		await searchTool?.execute("c2", { query: "anything" }, new AbortController().signal, undefined, undefined);
-
-		const result = await searchTool?.execute(
-			"c3",
-			{ query: "anything" },
-			new AbortController().signal,
-			undefined,
-			undefined,
-		);
-		expect(result).not.toMatchObject({ isError: true });
+	it("concurrent before_agent_start yields one runtime (in-flight dedup)", async () => {
+		const ctx = ctxBase();
+		const [a, b] = await Promise.all([
+			handlers.before_agent_start?.({ prompt: "a", systemPrompt: "" }, ctx),
+			handlers.before_agent_start?.({ prompt: "b", systemPrompt: "" }, ctx),
+		]);
+		expect(a).toBeDefined();
+		expect(b).toBeDefined();
+		expect(mockRuntime.initialize).toHaveBeenCalledTimes(1);
 	});
 
-	it("notifies on agent_end capture failure", async () => {
-		const handlers = new Map<string, Handler[]>();
-		const notifications: string[] = [];
-		const pi = {
-			on: (event: string, handler: Handler) => {
-				handlers.set(event, [...(handlers.get(event) ?? []), handler]);
-			},
-			registerTool: () => {},
-			registerCommand: () => {},
-		};
+	it("memory command invokes runtime.verify and notifies", async () => {
+		await handlers.before_agent_start?.({ prompt: "x", systemPrompt: "" }, ctxBase());
+		const notifyMock = vi.fn();
 		const ctx = {
-			cwd: dataDir,
-			sessionManager: {
-				getSessionFile: () => join(dataDir, "agent", "sessions", "session.jsonl"),
-				getSessionId: () => "session-id-6",
-			},
-			ui: {
-				notify: (message: string, type?: string) => {
-					notifications.push(`${type ?? "info"}:${message}`);
-				},
-			},
+			...ctxBase(),
+			ui: { notify: notifyMock },
 		};
-
-		registerBoostMemory(pi as unknown as Parameters<typeof registerBoostMemory>[0]);
-		const beforeAgentStart = handlers.get("before_agent_start")?.[0];
-		const agentEnd = handlers.get("agent_end")?.[0];
-
-		await beforeAgentStart?.({ prompt: "p", systemPrompt: "base" }, ctx);
-		await writeFile(join(dataDir, "memory-records.json"), "{ broken", "utf8");
-
-		await agentEnd?.({ messages: [{ role: "assistant", content: "hello" }] }, ctx);
-		expect(notifications.find((n) => n.includes("memory capture failed"))).toBeDefined();
+		await memoryCommand?.("", ctx);
+		expect(mockRuntime.verify).toHaveBeenCalled();
+		expect(notifyMock).toHaveBeenCalled();
 	});
 });
