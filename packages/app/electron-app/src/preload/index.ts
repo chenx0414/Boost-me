@@ -9,7 +9,7 @@
  */
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import { IPC, type ApiResult, type ChatMessage, type ChatUpdateEvent, type PiStatus, type SessionId, type SessionInfo } from "../shared/api";
+import { IPC, type ApiResult, type ChatMessage, type ChatUpdateEvent, type PiStatus, type SessionId, type SessionInfo, type UserSoulReadResult } from "../shared/api";
 
 export interface BoostApi {
 	session: {
@@ -26,6 +26,11 @@ export interface BoostApi {
 		onUpdate(listener: (event: ChatUpdateEvent) => void): () => void;
 	};
 	status(): Promise<ApiResult<PiStatus>>;
+	userSoul: {
+		read(): Promise<ApiResult<UserSoulReadResult>>;
+		write(payload: { userContextContent?: string; agentSoulContent?: string }): Promise<ApiResult<{ hasUserContext: boolean; hasAgentSoul: boolean }>>;
+		reload(): Promise<ApiResult<{ hasUserContext: boolean; hasAgentSoul: boolean }>>;
+	};
 }
 
 const api: BoostApi = {
@@ -47,6 +52,11 @@ const api: BoostApi = {
 		},
 	},
 	status: () => ipcRenderer.invoke(IPC.Status),
+	userSoul: {
+		read: () => ipcRenderer.invoke(IPC.UserSoulRead),
+		write: (payload) => ipcRenderer.invoke(IPC.UserSoulWrite, payload),
+		reload: () => ipcRenderer.invoke(IPC.UserSoulReload),
+	},
 };
 
 contextBridge.exposeInMainWorld("api", api);

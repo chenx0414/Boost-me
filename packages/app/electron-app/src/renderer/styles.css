@@ -1281,3 +1281,231 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; }
 	vertical-align: middle;
 	box-shadow: 0 0 0 3px var(--moss-soft);
 }
+
+/* =============================================================================
+ * USER.md / SOUL.md editor (req-8)
+ *
+ * Reuses the editorial tokens (--bg-paper, --accent, --text-italic) so
+ * the editor reads as the same printed-magazine system as the other
+ * views. The textarea is a monospace + paper surface; the tabs are
+ * pulled from the .sessions pattern.
+ * ============================================================================= */
+.user-soul-view {
+	padding: 32px 36px;
+	overflow-y: auto;
+	max-width: 880px;
+	margin: 0 auto;
+	width: 100%;
+	display: flex;
+	flex-direction: column;
+	gap: 18px;
+}
+
+.user-soul-eyebrow {
+	font-family: var(--font-mono);
+	font-size: 10px;
+	letter-spacing: 0.24em;
+	color: var(--text-3);
+	text-transform: uppercase;
+}
+
+.user-soul-header {
+	display: flex;
+	justify-content: space-between;
+	align-items: flex-end;
+	gap: 24px;
+	flex-wrap: wrap;
+}
+
+.user-soul-header h2 {
+	margin: 0;
+	font-family: var(--font-display);
+	font-size: 36px;
+	font-weight: 500;
+	letter-spacing: -0.025em;
+	color: var(--text-0);
+	line-height: 1.1;
+}
+
+.user-soul-header h2 em {
+	font-style: italic;
+	font-weight: 400;
+	color: var(--accent);
+}
+
+.user-soul-header h2 .count {
+	font-family: var(--font-mono);
+	font-size: 11px;
+	color: var(--text-3);
+	letter-spacing: 0.06em;
+	margin-left: 12px;
+}
+
+.user-soul-status {
+	display: flex;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.user-soul-badge {
+	font-family: var(--font-mono);
+	font-size: 10px;
+	letter-spacing: 0.18em;
+	text-transform: uppercase;
+	padding: 6px 10px;
+	border-radius: var(--radius-sm);
+	border: 1px solid var(--line);
+	color: var(--text-2);
+	background: var(--bg-1);
+}
+
+.user-soul-badge.on {
+	color: var(--moss);
+	border-color: var(--moss-soft);
+	background: var(--moss-soft);
+}
+
+.user-soul-badge.off {
+	color: var(--text-3);
+}
+
+.user-soul-tabs {
+	display: flex;
+	gap: 4px;
+	border-bottom: 1px solid var(--line);
+}
+
+.user-soul-tab {
+	font-family: var(--font-mono);
+	font-size: 11px;
+	letter-spacing: 0.18em;
+	text-transform: uppercase;
+	padding: 10px 18px;
+	background: transparent;
+	color: var(--text-2);
+	border: none;
+	border-bottom: 2px solid transparent;
+	cursor: pointer;
+	transition: color var(--transition), border-color var(--transition);
+	margin-bottom: -1px;
+}
+
+.user-soul-tab:hover { color: var(--text-0); }
+.user-soul-tab.active {
+	color: var(--accent);
+	border-bottom-color: var(--accent);
+}
+
+.user-soul-path {
+	font-family: var(--font-mono);
+	font-size: 11px;
+	color: var(--text-3);
+	letter-spacing: 0.04em;
+	word-break: break-all;
+	padding: 0 4px;
+}
+
+.user-soul-editor {
+	font-family: var(--font-mono);
+	font-size: 13px;
+	line-height: 1.6;
+	color: var(--text-0);
+	background: var(--bg-paper);
+	border: 1px solid var(--line);
+	border-radius: var(--radius-md);
+	padding: 18px 20px;
+	resize: vertical;
+	min-height: 280px;
+	outline: none;
+	transition: border-color var(--transition), box-shadow var(--transition);
+}
+
+.user-soul-editor:focus {
+	border-color: var(--line-strong);
+	box-shadow: 0 0 0 1px var(--accent-soft);
+}
+
+.user-soul-editor:disabled {
+	opacity: 0.5;
+	cursor: not-allowed;
+}
+
+.user-soul-actions {
+	display: flex;
+	gap: 12px;
+	align-items: center;
+	flex-wrap: wrap;
+}
+
+.user-soul-button {
+	font-family: var(--font-mono);
+	font-size: 11px;
+	letter-spacing: 0.18em;
+	text-transform: uppercase;
+	padding: 10px 18px;
+	border-radius: var(--radius-sm);
+	background: var(--bg-2);
+	color: var(--text-1);
+	border: 1px solid var(--line);
+	cursor: pointer;
+	transition: background var(--transition), color var(--transition);
+}
+
+.user-soul-button:hover:not(:disabled) {
+	background: var(--bg-3);
+	color: var(--text-0);
+}
+
+.user-soul-button.primary {
+	background: var(--accent);
+	color: var(--bg-0);
+	border-color: var(--accent);
+}
+
+.user-soul-button.primary:hover:not(:disabled) {
+	background: var(--accent-hover);
+}
+
+.user-soul-button:disabled {
+	opacity: 0.5;
+	cursor: not-allowed;
+}
+
+.user-soul-feedback {
+	font-family: var(--font-mono);
+	font-size: 11px;
+	letter-spacing: 0.04em;
+	padding: 4px 10px;
+	border-radius: var(--radius-sm);
+}
+
+.user-soul-feedback.ok {
+	color: var(--moss);
+	background: var(--moss-soft);
+}
+
+.user-soul-feedback.err {
+	color: var(--danger);
+	background: var(--danger-soft);
+}
+
+.user-soul-hint {
+	font-family: var(--font-display);
+	font-style: italic;
+	font-size: 14px;
+	color: var(--text-2);
+	line-height: 1.5;
+	max-width: 640px;
+	margin: 8px 0 0;
+}
+
+.user-soul-hint code {
+	font-family: var(--font-mono);
+	font-style: normal;
+	font-size: 12px;
+	color: var(--text-italic);
+	background: var(--code-bg);
+	padding: 2px 8px;
+	border-radius: 3px;
+	border: 1px solid var(--line);
+}

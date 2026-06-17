@@ -5,7 +5,7 @@
  * lets the renderer code reference `window.api` with full type safety.
  */
 
-import type { ApiResult, ChatMessage, ChatUpdateEvent, PiStatus, SessionId, SessionInfo } from "../shared/api";
+import type { ApiResult, ChatMessage, ChatUpdateEvent, PiStatus, SessionId, SessionInfo, UserSoulReadResult } from "../shared/api";
 
 export interface BoostApi {
 	session: {
@@ -22,6 +22,11 @@ export interface BoostApi {
 		onUpdate(listener: (event: ChatUpdateEvent) => void): () => void;
 	};
 	status(): Promise<ApiResult<PiStatus>>;
+	userSoul: {
+		read(): Promise<ApiResult<UserSoulReadResult>>;
+		write(payload: { userContextContent?: string; agentSoulContent?: string }): Promise<ApiResult<{ hasUserContext: boolean; hasAgentSoul: boolean }>>;
+		reload(): Promise<ApiResult<{ hasUserContext: boolean; hasAgentSoul: boolean }>>;
+	};
 }
 
 declare global {

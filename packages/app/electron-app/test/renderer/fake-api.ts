@@ -1,21 +1,39 @@
 import type { BoostApi } from "../../src/preload/index";
-import type { ApiResult, ChatMessage, ChatUpdateEvent, PiStatus, SessionId, SessionInfo } from "../../src/shared/api";
+import type { ApiResult, ChatMessage, ChatUpdateEvent, PiStatus, SessionId, SessionInfo, UserSoulReadResult } from "../../src/shared/api";
 
 export interface FakeApiOptions {
 	sessions?: SessionInfo[];
 	history?: ChatMessage[];
 	status?: PiStatus | null;
+	userSoul?: {
+		readResult?: ApiResult<UserSoulReadResult>;
+		writeResult?: ApiResult<{ hasUserContext: boolean; hasAgentSoul: boolean }>;
+		reloadResult?: ApiResult<{ hasUserContext: boolean; hasAgentSoul: boolean }>;
+	};
 }
 
 export function createFakeApi(options: FakeApiOptions = {}): BoostApi & {
-	_fired: { send: Array<{ id: SessionId; content: string }>; delete: SessionId[]; create: (string | undefined)[] };
+	_fired: {
+		send: Array<{ id: SessionId; content: string }>;
+		delete: SessionId[];
+		create: (string | undefined)[];
+		userSoulWrite: Array<{ userContextContent?: string; agentSoulContent?: string }>;
+		userSoulReload: number;
+	};
 	_emit(event: ChatUpdateEvent): void;
 } {
 	const sessions = options.sessions ?? [];
 	const history = options.history ?? [];
 	const status = options.status ?? null;
-	const fired = { send: [] as Array<{ id: SessionId; content: string }>, delete: [] as SessionId[], create: [] as (string | undefined)[] };
+	const fired = {
+		send: [] as Array<{ id: SessionId; content: string }>,
+		delete: [] as SessionId[],
+		create: [] as (string | undefined)[],
+		userSoulWrite: [] as Array<{ userContextContent?: string; agentSoulContent?: string }>,
+		userSoulReload: 0,
+	};
 	const updateListeners = new Set<(e: ChatUpdateEvent) => void>();
+	const userSoul = options.userSoul ?? {};
 
 	const ok = <T>(data: T): ApiResult<T> => ({ ok: true, data });
 	const err = (e: string): ApiResult<never> => ({ ok: false, error: e });
@@ -73,11 +91,34 @@ export function createFakeApi(options: FakeApiOptions = {}): BoostApi & {
 			},
 		},
 		status: async () => (status ? ok(status) : ok({ provider: null, modelId: null, thinkingLevel: null, sessionId: null, sessionFile: null, hasCredential: false })),
+		userSoul: {
+			read: async () => userSoul.readResult ?? ok({
+				userContextPath: "/p/USER.md",
+				userContextContent: "hello user",
+				agentSoulPath: "/p/SOUL.md",
+				agentSoulContent: "hello soul",
+				userSoulStatus: { hasUserContext: true, hasAgentSoul: true },
+			}),
+			write: async (payload) => {
+				fired.userSoulWrite.push(payload);
+				return userSoul.writeResult ?? ok({ hasUserContext: true, hasAgentSoul: true });
+			},
+			reload: async () => {
+				fired.userSoulReload++;
+				return userSoul.reloadResult ?? ok({ hasUserContext: true, hasAgentSoul: true });
+			},
+		},
 	};
 }
 
 export function installFakeApi(options: FakeApiOptions = {}): BoostApi & {
-	_fired: { send: Array<{ id: SessionId; content: string }>; delete: SessionId[]; create: (string | undefined)[] };
+	_fired: {
+		send: Array<{ id: SessionId; content: string }>;
+		delete: SessionId[];
+		create: (string | undefined)[];
+		userSoulWrite: Array<{ userContextContent?: string; agentSoulContent?: string }>;
+		userSoulReload: number;
+	};
 	_emit(event: ChatUpdateEvent): void;
 } {
 	const api = createFakeApi(options);
