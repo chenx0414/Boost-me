@@ -209,5 +209,35 @@ th{background:#f6f8fa}
 <div class="callout decision">
 <strong>Phase 9-10 最终状态：</strong><code>cd packages/memory && npx vitest --run</code> → <strong>89/89 通过</strong>（73 round-2 baseline + 10 Phase 0-1 TdaiCoreRuntime 扩 method + 9 Phase 2 PiLLMRunner + 11 Phase 3 tools + 7 Phase 4 extension + 19 Phase 5 CLI；<code>tools-definitions.test.ts</code> 11 / <code>extension-register.test.ts</code> 7 / <code>cli-commands.test.ts</code> 19 + 各 Phase 单元测试）；coverage 90%+ stmts / 80%+ branches / 95%+ funcs（threshold 80% 全指标）。<code>npm run check</code> 全过（biome / pinned-deps / ts-imports / shrinkwrap / tsgo / browser-smoke）。Phase 9-10 共 11 个新 commit（plan / spec / Phase 0-1 / 2 / 3 / 4 / 5 / 6 / CHANGELOG / README / CLAUDE.md / handoff / goal）。
 </div>
+<div class="callout decision">
+<strong>Phase 11 设计决策（PiLLMRunner tool-call 循环，spec A1 follow-up，2026-06-17）：</strong>
+<ul>
+<li><strong>D1 streamSimple 事件流 + 内部 loop：</strong>主循环 <code>while (iter &lt; MAX_TOOL_ITERATIONS)</code>，每次调 <code>streamSimple</code> + <code>stream.result()</code> 拿最终 <code>AssistantMessage</code>，不再用 <code>completeSimple</code>（已删）。原因：<code>completeSimple</code> 是单轮 API，tool-call 需要循环喂回 tool_result 才能驱动 LLM 多步推理。spec A2 偏差通过此 phase 完全消除（raw fetch → <code>completeSimple</code> → <code>streamSimple</code> + loop）。</li>
+<li><strong>D2 3 个 sandboxed file tools：</strong><code>read_file</code> / <code>write_to_file</code> / <code>replace_in_file</code>，照搬 vendored <code>StandaloneLLMRunner</code> 的工具集。原因：TdaiCore 的 <code>scene-extractor</code> / <code>persona-generator</code>（两个 <code>enableTools=true</code> 调用方）历史上预期 file tools；与 vendored 实现一致降低理解成本。</li>
+<li><strong>D3 workspace sandbox：</strong><code>resolveSandboxedPath(workspaceDir, p)</code>，<code>resolved !== root && !resolved.startsWith(root + sep)</code> 拒绝。路径 <code>../etc/passwd</code> 经 <code>resolve()</code> 标准化后落在 <code>/tmp/etc/passwd</code>（不在 workspace <code>/tmp/workspace/</code> 下），返回 null → tool executor 返回 <code>{error: ...}</code> JSON → <code>isError: true</code> → LLM 看到错误信息。</li>
+<li><strong>D4 MAX_TOOL_ITERATIONS = 20 硬编码：</strong>与 <code>StandaloneLLMRunner.MAX_TOOL_ITERATIONS = 20</code> 一致。不做成 env-configurable，避免配置膨胀；后续真要调再重构。</li>
+<li><strong>D5 enableTools=false 路径统一 streamSimple：</strong>原来 false 路径走 <code>completeSimple</code>（一次性 text completion），true 路径 stub。现在统一走 <code>streamSimple</code>，false 路径就是 loop 0 步终止（无 tool_calls 立即 return）。单一实现路径，减少双分支。</li>
+<li><strong>D6 修 Context.systemPrompt 字段名 bug：</strong>原代码 line 56 写 <code>system: params.systemPrompt</code>，但 <code>packages/ai</code> <code>Context</code> interface 定义是 <code>systemPrompt?</code>（<code>packages/ai/src/types.ts:345</code>）。<code>completeSimple</code> 静默忽略未识别字段，但 <code>Context.tools</code> 在 tool-call 路径启用时同样会被忽略 → LLM 看不到工具 → tool-call 路径根本不会触发。修复使 LLM 既能看到 system prompt 也能看到 tool schema。</li>
+<li><strong>D7 错误恢复策略：</strong>tool 执行错误 → <code>{isError: true, content: &lt;error JSON&gt;}</code> 喂回 LLM（让 LLM 决定重试或 finish）；loop 超过 20 步 → 静默 return accumulatedText；stream 级错误（network/timeout / stopReason=error|aborted）→ 抛错给 caller。</li>
+<li><strong>D8 typebox schema + Value.Check：</strong>3 个 file tools 用 <code>Type.Object({...})</code> 定义参数；<code>executeToolCall()</code> 入口 <code>Value.Check(tool.parameters, tc.arguments)</code> 校验。LLM 幻觉参数类型时返回 <code>{error: "Invalid arguments: ..."}</code> JSON → <code>isError: true</code>。</li>
+<li><strong>D9 测试 mock 风格：</strong><code>vi.hoisted</code> 替换 <code>streamSimple</code> + <code>getModel</code>（与 coding-agent test 模式一致）；4 个 helper <code>textStream</code> / <code>toolUseStream</code> / <code>errorStream</code> / <code>errorStopReasonStream</code> 构造 fake stream object <code>{ result: () =&gt; Promise.resolve(message) }</code>。原因：<code>packages/ai/index.ts</code> 把 <code>AssistantMessageEventStream</code> 类以 <code>export type</code> 导出（不是 value），测试无法直接 new；用 fake stream object 绕过。</li>
+<li><strong>D10 PiLLMRunnerOptions 公开 API 不变：</strong>不引入 <code>maxIterations</code> / <code>tools</code> 等新选项，保持向后兼容。LLMRunnerFactory caller 无需改。</li>
+</ul>
+</div>
+<div class="callout deviation">
+<strong>Plan deviation: 工具 executor 返回 JSON <code>{error}</code> 时显式置 isError=true：</strong>原计划 tool 执行成功（不抛错）即 <code>isError: false</code>。但 sandbox violation 等情况下 executor 返回 <code>{error: ...}</code> JSON（不抛错），如果不二次检测会让 LLM 误以为 tool 成功。<code>executeToolCall()</code> catch block 后加 <code>JSON.parse(output).error</code> 检测 → <code>isError: true</code>。这与"软降级"原则一致：错误以信息形式喂回 LLM，不抛错。
+</div>
+<div class="callout deviation">
+<strong>Plan deviation: 不直接 import <code>Message</code> 类型从 tencent/core/types.ts：</strong>原计划从 <code>tencent/core/types.ts</code> 拿 <code>Message</code> 类型。但 vendored types.ts 不导出 Message（只导出 <code>UserMessage</code> / <code>AssistantMessage</code> / <code>ToolResultMessage</code> 各自的定义）。改为从 <code>@earendil-works/pi-ai</code> 拿 union 类型 <code>Message</code>，与 <code>Context.messages: Message[]</code> 契约一致。
+</div>
+<div class="callout deviation">
+<strong>Plan deviation: packages/ai 的 Tool interface 没有 execute 字段：</strong><code>packages/ai.Tool&lt;TSchema&gt;</code> 只有 name/description/parameters 三字段。vendored <code>StandaloneLLMRunner</code> 用 Vercel AI SDK 的 <code>tool()</code> helper（自动 wrap execute），但 packages/ai 没有这个 helper。方案：本地定义 <code>SandboxedTool extends Tool</code>，给 3 个 file tools 加 <code>execute</code> 字段；传给 packages/ai 时 <code>SANDBOXED_FILE_TOOLS.map((t) =&gt; ({ name, description, parameters }))</code> 投影回纯 Tool（剥离 execute）。执行侧单独维护 SandboxedTool 列表。
+</div>
+<div class="callout deviation">
+<strong>Plan deviation: 测试 mock 不构造真 AssistantMessageEventStream：</strong><code>packages/ai/index.ts</code> 把 <code>AssistantMessageEventStream</code> 类以 <code>export type</code> 导出（不是 value），测试无法直接 new；真构造需走 deep path <code>packages/ai/src/utils/event-stream.ts</code>（subpath exports 未声明）。方案：测试 mock <code>streamSimple</code> 返回 fake <code>{ result: () =&gt; Promise.resolve(message) }</code> 对象。这是 <code>completeSimple</code> 模式（line 73：<code>const s = streamSimple(...); return s.result();</code>）的简化版，实现只用 <code>result()</code> 拿最终 AssistantMessage，无需消费事件流（事件流是为实时 UI 渲染设计的，runner.run() 是 fire-and-await）。
+</div>
+<div class="callout decision">
+<strong>Phase 11 验证：</strong><code>cd packages/memory && npx vitest --run --coverage</code> → <strong>130/130 通过</strong>（Phase 9-10 baseline 89 + Phase 11 新增 17 tool-call 测试 + 1 FakeLLMRunner 回归 + 23 既存不变测试；其中 <code>pi-llm-runner.test.ts</code> 占 23 个）；coverage 86.23% / 80.25% / 91.01% / 86.23%（threshold 80% 全指标）。<code>npm run check</code> 全过。Phase 11 共 3 个新 commit（spec / red tests / impl）+ 1 docs commit。
+</div>
 </body>
 </html>
