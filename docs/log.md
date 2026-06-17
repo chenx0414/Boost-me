@@ -28,4 +28,6 @@ node_modules/.bin/electron .
 ⬇️
 2026-06-17: req-8 编辑器 + 热重载交付（侧边栏加"用户"tab 读 / 写 `~/.pi/agent/{USER,SOUL}.md`，"保存并热重载"按钮重启 Pi 子进程让下一轮提示词生效；新增 UserSoulService / UserSoulView / 三条 IPC，shared/user-soul.ts 扩 read+write，185 测试全绿，coverage 90.12% / 82.06%）。详见 `docs/handoff/2026-06-18-app-shell-handoff-req8.md` 与 `docs/implementation-notes.html` § Part II § 8。
 
+
+
 打包为macOS和Windows APP
