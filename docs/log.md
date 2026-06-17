@@ -27,7 +27,7 @@ node_modules/.bin/electron .
 2026-06-17: 在APP中加入新TAB页面，来修改USER.md,SOUL.md，并实现热重载功能
 ⬇️
 2026-06-17: req-8 编辑器 + 热重载交付（侧边栏加"用户"tab 读 / 写 `~/.pi/agent/{USER,SOUL}.md`，"保存并热重载"按钮重启 Pi 子进程让下一轮提示词生效；新增 UserSoulService / UserSoulView / 三条 IPC，shared/user-soul.ts 扩 read+write，185 测试全绿，coverage 90.12% / 82.06%）。详见 `docs/handoff/2026-06-18-app-shell-handoff-req8.md` 与 `docs/implementation-notes.html` § Part II § 8。
-
-
+⬇️
+2026-06-17: req-9 LLM 配置面板交付（"设置"页加"模型"子 tab：列出 Pi 当前可见的 provider/model，可逐 provider 真请求 ping、可 activate、可添加/删除自定义 provider 走 auth.json + models.json 写路径，保存后通过新增的 PiRpcClient.reloadModelsJson() 重启 Pi 子进程让新值立即生效；OAuth 提示"去终端跑 pi /login"；新建 4 个 shared/llm-config 模块 + LlmConfigService + 5 条 IPC + 3 个 React 组件，PiRpcClient +4 公共方法（listAvailableModels / setActiveModel / getActiveModelInfo / reloadModelsJson）+ 修复 getStatus() provider=null bug，265 测试全绿，coverage 90.41% / 81.36%）。详见 `docs/superpowers/specs/2026-06-17-req-9-llm-config-design.md` 与 `docs/implementation-notes.html` § Part II § 9。
 
 打包为macOS和Windows APP
