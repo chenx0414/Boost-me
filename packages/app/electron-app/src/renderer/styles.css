@@ -1509,3 +1509,416 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; }
 	border-radius: 3px;
 	border: 1px solid var(--line);
 }
+
+/* =============================================================================
+ * Settings tabs (req-9) — three sub-tabs (状态 / 模型 / 关于) inside
+ * the existing Settings view. Reuses the user-soul tab visual so the
+ * Settings nav reads as a single system.
+ * ============================================================================= */
+.settings-tabs {
+	display: flex;
+	gap: 4px;
+	border-bottom: 1px solid var(--line);
+	margin-bottom: 24px;
+}
+
+.settings-tab {
+	font-family: var(--font-mono);
+	font-size: 11px;
+	letter-spacing: 0.18em;
+	text-transform: uppercase;
+	padding: 10px 18px;
+	background: transparent;
+	color: var(--text-2);
+	border: none;
+	border-bottom: 2px solid transparent;
+	cursor: pointer;
+	transition: color var(--transition), border-color var(--transition);
+	margin-bottom: -1px;
+}
+
+.settings-tab:hover { color: var(--text-0); }
+.settings-tab.active {
+	color: var(--accent);
+	border-bottom-color: var(--accent);
+}
+
+/* =============================================================================
+ * LLM config view (req-9) — list / ping / activate / add / delete.
+ * Editorially aligned with the rest of the app: serif headlines, mono
+ * ids, accent vermilion, warm dark surface, dashed borders for placeholders.
+ * ============================================================================= */
+.llm-config-view {
+	padding: 0 0 64px;
+	display: flex;
+	flex-direction: column;
+	gap: 20px;
+}
+
+.llm-config-eyebrow {
+	font-family: var(--font-mono);
+	font-size: 10px;
+	letter-spacing: 0.24em;
+	color: var(--text-3);
+	text-transform: uppercase;
+}
+
+.llm-config-header h3 {
+	font-family: var(--font-mono);
+	font-size: 10px;
+	letter-spacing: 0.2em;
+	text-transform: uppercase;
+	color: var(--accent);
+	margin: 0 0 12px;
+	font-weight: 600;
+}
+
+.llm-config-active-card {
+	display: flex;
+	gap: 12px;
+	align-items: center;
+	font-family: var(--font-display);
+	font-size: 18px;
+	padding: 14px 18px;
+	background: var(--bg-paper);
+	border: 1px solid var(--line);
+	border-radius: var(--radius-lg);
+	color: var(--text-0);
+}
+
+.llm-config-active-provider {
+	font-weight: 500;
+	color: var(--accent);
+}
+
+.llm-config-active-sep { color: var(--text-3); }
+
+.llm-config-active-id {
+	font-family: var(--font-mono);
+	font-size: 15px;
+	color: var(--text-0);
+	letter-spacing: -0.01em;
+}
+
+.llm-config-active-thinking {
+	margin-left: auto;
+	font-family: var(--font-mono);
+	font-size: 11px;
+	color: var(--text-2);
+	letter-spacing: 0.04em;
+}
+
+.llm-config-oauth-hint {
+	margin-top: 12px;
+	font-family: var(--font-display);
+	font-style: italic;
+	font-size: 14px;
+	color: var(--text-2);
+	line-height: 1.5;
+	padding: 10px 14px;
+	border: 1px dashed var(--line-bright);
+	border-radius: var(--radius-md);
+	background: var(--bg-paper);
+}
+
+.llm-config-oauth-hint code {
+	font-family: var(--font-mono);
+	font-style: normal;
+	font-size: 12px;
+	color: var(--text-italic);
+	background: var(--code-bg);
+	padding: 2px 8px;
+	border-radius: 3px;
+	border: 1px solid var(--line);
+}
+
+.llm-config-error-pill {
+	display: inline-flex;
+	gap: 6px;
+	align-items: center;
+	padding: 6px 10px;
+	background: var(--danger-soft);
+	color: var(--danger);
+	border-radius: var(--radius-sm);
+	font-family: var(--font-mono);
+	font-size: 11px;
+	letter-spacing: 0.04em;
+}
+
+.llm-config-provider-list {
+	display: flex;
+	flex-direction: column;
+	gap: 18px;
+}
+
+.llm-config-provider-card {
+	border: 1px solid var(--line);
+	border-radius: var(--radius-lg);
+	padding: 18px;
+	background: var(--bg-paper);
+}
+
+.llm-config-provider-head {
+	display: flex;
+	gap: 12px;
+	align-items: center;
+	margin-bottom: 10px;
+}
+
+.llm-config-provider-head h4 {
+	margin: 0;
+	font-family: var(--font-display);
+	font-size: 18px;
+	font-weight: 500;
+	color: var(--text-0);
+}
+
+.llm-config-provider-count {
+	font-family: var(--font-mono);
+	font-size: 10px;
+	color: var(--text-3);
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+
+.llm-config-badge {
+	font-family: var(--font-mono);
+	font-size: 9px;
+	letter-spacing: 0.18em;
+	text-transform: uppercase;
+	padding: 3px 8px;
+	border-radius: var(--radius-sm);
+	background: var(--bg-2);
+	color: var(--text-2);
+	border: 1px solid var(--line);
+}
+
+.llm-config-badge.active {
+	background: var(--accent);
+	color: var(--bg-0);
+	border-color: var(--accent);
+}
+
+.llm-config-badge.custom {
+	background: var(--accent-faint);
+	color: var(--accent-text);
+	border-color: var(--accent-soft);
+}
+
+.llm-config-model-list {
+	list-style: none;
+	padding: 0;
+	margin: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.llm-config-model-row {
+	display: flex;
+	gap: 10px;
+	align-items: center;
+	padding: 10px 0;
+	border-top: 1px solid var(--line);
+	font-size: 13px;
+	color: var(--text-1);
+}
+
+.llm-config-model-row.active { color: var(--accent); }
+
+.llm-config-model-id {
+	font-family: var(--font-mono);
+	font-size: 12px;
+	flex: 1;
+	color: inherit;
+	word-break: break-all;
+}
+
+.llm-config-model-meta {
+	font-family: var(--font-mono);
+	font-size: 10px;
+	color: var(--text-3);
+	letter-spacing: 0.04em;
+}
+
+.llm-config-icon-button {
+	font-family: var(--font-mono);
+	font-size: 10px;
+	letter-spacing: 0.16em;
+	text-transform: uppercase;
+	background: transparent;
+	border: 1px solid var(--line);
+	color: var(--text-1);
+	padding: 6px 10px;
+	border-radius: var(--radius-sm);
+	cursor: pointer;
+	transition: border-color var(--transition), color var(--transition), background var(--transition);
+	display: inline-flex;
+	gap: 4px;
+	align-items: center;
+}
+
+.llm-config-icon-button:hover:not(:disabled) {
+	border-color: var(--accent);
+	color: var(--accent);
+}
+
+.llm-config-icon-button.primary {
+	background: var(--accent);
+	color: var(--bg-0);
+	border-color: var(--accent);
+}
+
+.llm-config-icon-button.primary:hover:not(:disabled) {
+	background: var(--accent-hover);
+	border-color: var(--accent-hover);
+	color: var(--bg-0);
+}
+
+.llm-config-icon-button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.llm-config-ping-result {
+	font-family: var(--font-mono);
+	font-size: 11px;
+	padding: 3px 8px;
+	border-radius: var(--radius-sm);
+	border: 1px solid var(--line);
+	letter-spacing: 0.04em;
+}
+
+.llm-config-ping-result.ok {
+	color: var(--moss);
+	background: var(--moss-soft);
+	border-color: var(--moss-soft);
+}
+
+.llm-config-ping-result.err {
+	color: var(--danger);
+	background: var(--danger-soft);
+	border-color: var(--danger-soft);
+}
+
+.llm-config-add-button {
+	margin-top: 8px;
+	font-family: var(--font-mono);
+	font-size: 11px;
+	letter-spacing: 0.18em;
+	text-transform: uppercase;
+	background: transparent;
+	border: 1px dashed var(--line-bright);
+	color: var(--text-2);
+	padding: 12px 18px;
+	border-radius: var(--radius-md);
+	cursor: pointer;
+	transition: border-color var(--transition), color var(--transition);
+	display: inline-flex;
+	gap: 6px;
+	align-items: center;
+}
+
+.llm-config-add-button:hover {
+	border-color: var(--accent);
+	color: var(--accent);
+}
+
+.llm-config-modal-backdrop {
+	position: fixed;
+	inset: 0;
+	background: rgba(0, 0, 0, 0.6);
+	backdrop-filter: blur(2px);
+	display: grid;
+	place-items: center;
+	z-index: 100;
+}
+
+.llm-config-modal {
+	background: var(--bg-1);
+	border: 1px solid var(--line-bright);
+	border-radius: var(--radius-lg);
+	padding: 24px;
+	min-width: 420px;
+	max-width: 540px;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	box-shadow: 0 24px 60px -16px rgba(0, 0, 0, 0.7);
+}
+
+.llm-config-modal-head {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+}
+
+.llm-config-modal-head h3 {
+	margin: 0;
+	font-family: var(--font-display);
+	font-size: 20px;
+	font-weight: 500;
+	color: var(--text-0);
+}
+
+.llm-config-modal label {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	font-family: var(--font-mono);
+	font-size: 10px;
+	letter-spacing: 0.16em;
+	text-transform: uppercase;
+	color: var(--text-2);
+}
+
+.llm-config-modal input,
+.llm-config-modal select {
+	background: var(--bg-paper);
+	border: 1px solid var(--line);
+	color: var(--text-0);
+	padding: 8px 10px;
+	border-radius: var(--radius-sm);
+	font-family: var(--font-mono);
+	font-size: 13px;
+	letter-spacing: 0;
+	text-transform: none;
+	transition: border-color var(--transition);
+}
+
+.llm-config-modal input:focus,
+.llm-config-modal select:focus {
+	outline: none;
+	border-color: var(--accent);
+}
+
+.llm-config-modal label:has(input[type="checkbox"]) {
+	flex-direction: row;
+	align-items: center;
+	gap: 8px;
+	font-size: 12px;
+	letter-spacing: 0.04em;
+	text-transform: none;
+}
+
+.llm-config-modal-actions {
+	display: flex;
+	gap: 8px;
+	justify-content: flex-end;
+	margin-top: 8px;
+}
+
+.llm-config-modal-actions button:not(.llm-config-icon-button) {
+	font-family: var(--font-mono);
+	font-size: 11px;
+	letter-spacing: 0.18em;
+	text-transform: uppercase;
+	background: transparent;
+	border: 1px solid var(--line);
+	color: var(--text-1);
+	padding: 8px 14px;
+	border-radius: var(--radius-sm);
+	cursor: pointer;
+	transition: border-color var(--transition), color var(--transition);
+}
+
+.llm-config-modal-actions button:not(.llm-config-icon-button):hover {
+	border-color: var(--accent);
+	color: var(--accent);
+}
