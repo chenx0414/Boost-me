@@ -118,10 +118,17 @@ export class LlmConfigService {
 			return {
 				...m,
 				// Per-model baseUrl lives on the provider entry, not on
-				// each model. Undefined for built-in providers with no
-				// override; the renderer falls back to a known hardcoded
-				// guess (Anthropic's API host) for those.
-				baseUrl: modelsJsonEntry?.baseUrl,
+				// each model. Priority:
+				//   1. `models.json.providers[<provider>].baseUrl` (user override)
+				//   2. Pi's built-in baseUrl (projected from
+				//      `listAvailableModels` and already on `m.baseUrl`)
+				//   3. undefined — the renderer falls back to a
+				//      hardcoded `<provider>.example.com/v1` guess,
+				//      which is wrong for almost every built-in but
+				//      harmless because the user will normally have
+				//      overridden the provider in `models.json` or
+				//      Pi will have supplied its own baseUrl.
+				baseUrl: modelsJsonEntry?.baseUrl ?? m.baseUrl,
 				hasCredential: Boolean(cred) || m.hasCredential,
 				isUsingOAuth: cred?.type === "oauth",
 				// "Custom" means the user added this provider to

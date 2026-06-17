@@ -528,3 +528,171 @@ describe("LlmConfigService.agentDir (req-9 P1 regression)", () => {
 		expect(resolveAgentDir(bareHome)).toBe(join(bareHome, ".pi", "agent"));
 	});
 });
+
+// Regression: when the user clicks "ping" on a built-in provider
+// (e.g. `minimax-cn`) that they have NOT overridden in `models.json`,
+// the service must still see Pi's built-in `baseUrl` for that
+// provider — otherwise the renderer falls back to the bogus
+// `https://<provider>.example.com/v1` guess and the ping hits a
+// non-existent host (returning "Request not allowed" or
+// "auth" because example.com rejects everything).
+//
+// The previous draft projected Pi's `listAvailableModels` response
+// into `PiModel` but dropped the `baseUrl` field. `LlmConfigService.list()`
+// then overlaid the field from `models.json` (always undefined for
+// non-overridden built-ins), and the renderer was left guessing.
+// This describe locks both halves of the fix: the projection in
+// `piClient.listAvailableModels()` keeps `baseUrl`, and the overlay
+// in `LlmConfigService.list()` falls back to it when the user has
+// no models.json override for the provider.
+describe("LlmConfigService.list baseUrl overlay (req-9 P1 regression #2)", () => {
+	it("emits the Pi-supplied baseUrl when the user has no models.json override", async () => {
+		// Simulate a built-in provider (`minimax-cn`) returned by Pi
+		// with its canonical baseUrl, and the user has no models.json
+		// override for it.
+		const fakePi: FakePiClient = Object.assign(new FakePiClient(), {
+			listAvailableModels: vi.fn(async () => [
+				{
+					provider: "minimax-cn",
+					id: "MiniMax-M3",
+					api: "anthropic-messages",
+					hasCredential: false,
+					isUsingOAuth: false,
+					isCustom: false,
+					isHidden: false,
+					reasoning: true,
+					input: ["text"],
+					contextWindow: 204800,
+					maxTokens: 131072,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+					// The Pi-side Model always has a `baseUrl` for
+					// built-in providers. The previous draft's
+					// listAvailableModels projection dropped it.
+					baseUrl: "https://api.minimaxi.com/anthropic",
+				} as PiModel,
+			]),
+		});
+		const svc = new LlmConfigService({
+			agentDir: tmp,
+			piClient: fakePi as unknown as ConstructorParameters<typeof LlmConfigService>[0]["piClient"],
+		});
+		const snapshot = await svc.list();
+		const minimax = snapshot.models.find((m) => m.provider === "minimax-cn");
+		expect(minimax).toBeDefined();
+		// The bug: baseUrl was always undefined for built-in providers
+		// the user hadn't overridden in models.json, so the renderer
+		// fell back to `https://minimax-cn.example.com/v1` and the
+		// ping hit a non-existent host. Post-fix, baseUrl must be
+		// Pi's canonical URL.
+		expect(minimax?.baseUrl).toBe("https://api.minimaxi.com/anthropic");
+	});
+
+	it("ping uses the resolved baseUrl, not the example.com fallback", async () => {
+		// Full end-to-end: plant the user's real key for `minimax-cn`,
+		// configure a fake piClient that returns the built-in model
+		// with its real baseUrl, and assert the fetch is dispatched
+		// against the canonical URL with the right x-api-key header.
+		writeFileSync(
+			join(tmp, "auth.json"),
+			JSON.stringify({ "minimax-cn": { type: "api_key", key: "sk-test-key" } }),
+		);
+		const fakePi: FakePiClient = Object.assign(new FakePiClient(), {
+			listAvailableModels: vi.fn(async () => [
+				{
+					provider: "minimax-cn",
+					id: "MiniMax-M3",
+					api: "anthropic-messages",
+					hasCredential: true,
+					isUsingOAuth: false,
+					isCustom: false,
+					isHidden: false,
+					reasoning: true,
+					input: ["text"],
+					contextWindow: 204800,
+					maxTokens: 131072,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+					baseUrl: "https://api.minimaxi.com/anthropic",
+				} as PiModel,
+			]),
+		});
+		const fetchSpy = vi.fn(async (url: string, init?: RequestInit) => {
+			// Echo the request back as a 200 so the test only asserts
+			// on the probe SHAPE, not on a real network round trip.
+			return new Response("{}", { status: 200 });
+		});
+		const svc = new LlmConfigService({
+			agentDir: tmp,
+			piClient: fakePi as unknown as ConstructorParameters<typeof LlmConfigService>[0]["piClient"],
+			fetchImpl: fetchSpy,
+		});
+		// Drive the ping path the same way the renderer does.
+		const snapshot = await svc.list();
+		const minimax = snapshot.models.find((m) => m.provider === "minimax-cn");
+		expect(minimax?.baseUrl).toBe("https://api.minimaxi.com/anthropic");
+		const result = await svc.ping({
+			provider: minimax!.provider,
+			api: minimax!.api,
+			baseUrl: minimax!.baseUrl ?? "",
+			modelId: minimax!.id,
+		});
+		// Pre-fix: the fetch was dispatched against
+		// `https://minimax-cn.example.com/v1` (the renderer's
+		// hardcoded fallback when model.baseUrl was undefined).
+		// Post-fix: it must hit the canonical Pi baseUrl with
+		// `/v1/messages` appended (per buildProbe's anthropic branch).
+		expect(fetchSpy).toHaveBeenCalledTimes(1);
+		const [calledUrl, calledInit] = fetchSpy.mock.calls[0]!;
+		expect(calledUrl).toBe("https://api.minimaxi.com/anthropic/v1/messages");
+		const headers = (calledInit?.headers ?? {}) as Record<string, string>;
+		expect(headers["x-api-key"]).toBe("sk-test-key");
+		expect(headers["anthropic-version"]).toBe("2023-06-01");
+		expect(result.ok).toBe(true);
+	});
+
+	it("models.json baseUrl override takes precedence over Pi's built-in", async () => {
+		// The overlay order is: models.json.providers[X].baseUrl
+		// (user override) → Pi's built-in baseUrl → undefined.
+		// Verifies the user can still point a built-in provider at
+		// their own gateway without us losing the fallback.
+		const fakePi: FakePiClient = Object.assign(new FakePiClient(), {
+			listAvailableModels: vi.fn(async () => [
+				{
+					provider: "minimax-cn",
+					id: "MiniMax-M3",
+					api: "anthropic-messages",
+					hasCredential: false,
+					isUsingOAuth: false,
+					isCustom: false,
+					isHidden: false,
+					reasoning: true,
+					input: ["text"],
+					contextWindow: 204800,
+					maxTokens: 131072,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+					baseUrl: "https://api.minimaxi.com/anthropic",
+				} as PiModel,
+			]),
+		});
+		// User overrides the baseUrl to their own gateway.
+		writeFileSync(
+			join(tmp, "models.json"),
+			JSON.stringify({
+				providers: {
+					"minimax-cn": {
+						api: "anthropic-messages",
+						baseUrl: "https://my-gateway.example.com/proxy",
+						models: [],
+					},
+				},
+			}),
+		);
+		const svc = new LlmConfigService({
+			agentDir: tmp,
+			piClient: fakePi as unknown as ConstructorParameters<typeof LlmConfigService>[0]["piClient"],
+		});
+		const snapshot = await svc.list();
+		const minimax = snapshot.models.find((m) => m.provider === "minimax-cn");
+		// Override wins, not the built-in.
+		expect(minimax?.baseUrl).toBe("https://my-gateway.example.com/proxy");
+	});
+});

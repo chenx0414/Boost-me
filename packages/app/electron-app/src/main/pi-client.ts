@@ -650,6 +650,20 @@ export class PiRpcClient implements PiClient {
 			maxTokens?: number;
 			cost?: { input: number; output: number; cacheRead: number; cacheWrite: number };
 			api?: string;
+			// Pi's Model type makes baseUrl a required field (see
+			// `packages/ai/src/types.ts`). For built-in providers Pi
+			// returns its canonical endpoint (e.g.
+			// `https://api.minimaxi.com/anthropic` for `minimax-cn`);
+			// for custom providers it returns whatever the user put
+			// in `models.json`. The renderer (and the ping path)
+			// previously fell back to a hardcoded `<provider>.example.com`
+			// guess when this field was missing — which made ping
+			// for any non-Anthropic built-in provider route to a
+			// non-existent host and surface as `auth: Request not
+			// allowed`. We project it through to the overlay layer;
+			// `LlmConfigService.list()` then uses it as a fallback
+			// when the user has no `models.json` override.
+			baseUrl?: string;
 		}> }>("get_available_models", {});
 		return models.map((m) => ({
 			provider: m.provider,
@@ -661,6 +675,7 @@ export class PiRpcClient implements PiClient {
 			maxTokens: m.maxTokens ?? 16384,
 			cost: m.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 			api: m.api ?? "",
+			baseUrl: m.baseUrl,
 			hasCredential: false, // filled by LlmConfigService before reaching the renderer
 			isUsingOAuth: false,
 			isCustom: false,

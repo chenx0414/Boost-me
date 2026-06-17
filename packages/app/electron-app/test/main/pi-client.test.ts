@@ -1094,6 +1094,21 @@ describe("PiRpcClient", () => {
 					id: "claude-sonnet-4-20250514",
 					api: "anthropic-messages",
 					reasoning: true,
+					// Pi's Model.baseUrl is a required field. We project
+					// it through to PiModel.baseUrl so the ping path
+					// can resolve a real URL for built-in providers
+					// without consulting the user's models.json.
+					baseUrl: "https://api.anthropic.com",
+				}, {
+					// Lock the minimax-cn case too — it's the
+					// load-bearing one for the "ping Request not
+					// allowed" bug. The fake must carry its non-`/v1`
+					// Anthropic-style baseUrl.
+					provider: "minimax-cn",
+					id: "MiniMax-M3",
+					api: "anthropic-messages",
+					reasoning: true,
+					baseUrl: "https://api.minimaxi.com/anthropic",
 				}],
 			});
 			const got = await modelsPromise;
@@ -1107,6 +1122,22 @@ describe("PiRpcClient", () => {
 				maxTokens: 16384,
 				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 				api: "anthropic-messages",
+				baseUrl: "https://api.anthropic.com",
+				hasCredential: false,
+				isUsingOAuth: false,
+				isCustom: false,
+				isHidden: false,
+			}, {
+				provider: "minimax-cn",
+				id: "MiniMax-M3",
+				name: undefined,
+				reasoning: true,
+				input: ["text"],
+				contextWindow: 128000,
+				maxTokens: 16384,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				api: "anthropic-messages",
+				baseUrl: "https://api.minimaxi.com/anthropic",
 				hasCredential: false,
 				isUsingOAuth: false,
 				isCustom: false,
