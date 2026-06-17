@@ -5,3 +5,5 @@
 2026-06-17: neat-freak 同步（commit cf3647d）— 错误路径测试 + ws@8.21.0 dep 补齐 + doc 整理（详见 implementation-notes.html §5.8）
 ⬇️
 2026-06-17: 移除 Cron daemon backlog（用户不再需要 cron 定时任务）；用户确认 app cli_aaa25e0eee385cbd 在飞书开放平台「事件订阅」面板里勾选了「使用长连接接收事件」— implementation-notes.html §4.1 标 [已废弃] / §5.7 卡点消除 / §5.9 + §6 待做报告
+⬇️
+2026-06-17: 完成 §6 4.1 P1 — 飞书 token 主动刷新 + ack 帧发送（TDD,15/15 tests pass,tsc 干净）。§2.3 / §2.4 偏差关闭,§4.1 移到 §5.10 交付记录。详见 implementation-notes.html §5.10

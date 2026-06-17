@@ -132,6 +132,7 @@ export class FeishuSocket implements FeishuSocket {
 	private token: string | undefined;
 	private tokenExpiresAt = 0;
 	private pingTimer: ReturnType<typeof setInterval> | undefined;
+	private tokenRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 	private opts: Required<Omit<FeishuSocketOptions, "onState" | "onMessage" | "creds">> & {
 		creds: FeishuCredentials;
 	};
@@ -202,12 +203,12 @@ export class FeishuSocket implements FeishuSocket {
 	}
 
 	private async getTenantAccessToken(): Promise<string> {
-		// Cache until the server-stated expiry passes. We deliberately
-		// do NOT refresh at 80% of lifetime: the token is only sent on
-		// the WS connect URL and on the REST Authorization header, both
-		// short-lived calls; if the server revokes early, the next
-		// REST call returns 99991663 and we surface that error to the
-		// caller (it should re-trigger connect or surface to the user).
+		// Cache until the server-stated expiry passes. We proactively
+		// refresh at 80% of lifetime (see scheduleTokenRefresh) so a
+		// long-running connection doesn't get caught out by a freshly
+		// expired token mid-session. The 80% threshold absorbs clock
+		// drift between client and server; the leftover 20% is the
+		// safety margin during which the previous token is still valid.
 		if (this.token && this.tokenExpiresAt - Date.now() > 0) {
 			return this.token;
 		}
@@ -235,7 +236,14 @@ export class FeishuSocket implements FeishuSocket {
 				throw new Error(`feishu token error code=${json.code} msg=${json.msg}`);
 			}
 			this.token = json.tenant_access_token;
-			this.tokenExpiresAt = Date.now() + (json.expire ?? 7200) * 1000;
+			const expireSeconds = json.expire ?? 7200;
+			this.tokenExpiresAt = Date.now() + expireSeconds * 1000;
+			// Schedule a refresh at 80% of lifetime. Any failure here
+			// is logged via setState("error", ...) but does NOT throw
+			// back to the caller — the original token is still valid
+			// for another `expireSeconds * 0.2` seconds, and the next
+			// REST call will surface the real error to the consumer.
+			this.scheduleTokenRefresh(expireSeconds);
 			return this.token;
 		})();
 
@@ -243,6 +251,70 @@ export class FeishuSocket implements FeishuSocket {
 			return await this.tokenRequest;
 		} finally {
 			this.tokenRequest = undefined;
+		}
+	}
+
+	/** Schedule a refresh of the tenant_access_token at 80% of the
+	 *  current token's lifetime. Cancels any previously scheduled
+	 *  refresh. */
+	private scheduleTokenRefresh(expireSeconds: number): void {
+		this.cancelTokenRefresh();
+		const delayMs = Math.max(0, Math.floor(expireSeconds * 1000 * 0.8));
+		this.tokenRefreshTimer = setTimeout(() => {
+			this.tokenRefreshTimer = undefined;
+			// Skip refresh if we've already torn down (disconnect).
+			if (this.state === "disconnected") return;
+			// Fire-and-forget: refresh the cache in place. The existing
+			// token is still valid for the remaining 20% lifetime, so
+			// any in-flight REST call that races us won't fail. We do
+			// NOT await — the next REST call after the cache updates
+			// picks up the new token transparently.
+			this.refreshTenantAccessToken().catch((err: unknown) => {
+				const msg = err instanceof Error ? err.message : String(err);
+				// Don't flip to "error" state — keep the connection
+				// alive; the next REST call will surface 99991663 to
+				// the consumer, which can re-trigger connect().
+				for (const l of this.stateListeners) l(this.state, `token refresh failed: ${msg}`);
+			});
+		}, delayMs);
+	}
+
+	/** Force-refresh the tenant_access_token cache. Bypasses the
+	 *  `if (cached && valid) return cache` shortcut in
+	 *  getTenantAccessToken. Used by the proactive refresh timer. */
+	private async refreshTenantAccessToken(): Promise<void> {
+		const res = await this.opts.fetchImpl(TENANT_TOKEN_URL, {
+			method: "POST",
+			headers: { "Content-Type": "application/json; charset=utf-8" },
+			body: JSON.stringify({
+				app_id: this.opts.creds.appId,
+				app_secret: this.opts.creds.appSecret,
+			}),
+		});
+		if (!res.ok) {
+			throw new Error(`HTTP ${res.status} ${res.statusText}`);
+		}
+		const json = (await res.json()) as {
+			code: number;
+			msg: string;
+			tenant_access_token?: string;
+			expire?: number;
+		};
+		if (json.code !== 0 || !json.tenant_access_token) {
+			throw new Error(`feishu token error code=${json.code} msg=${json.msg}`);
+		}
+		this.token = json.tenant_access_token;
+		const expireSeconds = json.expire ?? 7200;
+		this.tokenExpiresAt = Date.now() + expireSeconds * 1000;
+		// Re-arm the timer for the next 80%-of-lifetime mark.
+		this.scheduleTokenRefresh(expireSeconds);
+	}
+
+	/** Cancel a pending token refresh. Safe to call multiple times. */
+	private cancelTokenRefresh(): void {
+		if (this.tokenRefreshTimer) {
+			clearTimeout(this.tokenRefreshTimer);
+			this.tokenRefreshTimer = undefined;
 		}
 	}
 
@@ -333,7 +405,7 @@ export class FeishuSocket implements FeishuSocket {
 
 	private handleFrame(data: unknown): void {
 		// Server frames are JSON: {type, message_id, payload, ...}
-		let parsed: { type?: string; header?: unknown; event?: unknown };
+		let parsed: { type?: string; message_id?: string; header?: unknown; event?: unknown };
 		try {
 			parsed = JSON.parse(String(data)) as typeof parsed;
 		} catch {
@@ -360,6 +432,15 @@ export class FeishuSocket implements FeishuSocket {
 		const sender = event.sender as { sender_id?: { open_id?: string } } | undefined;
 		if (!message?.message_id || !message.chat_id) return;
 
+		// Ack the inbound frame BEFORE notifying listeners. The Feishu
+		// server uses ack frames to suppress its 3s redelivery retry; if
+		// the ack send throws (socket already gone), onclose will fire
+		// shortly and the consumer's messageId dedup handles the duplicate.
+		// The frame-level message_id is what ack requires (per the Feishu
+		// socket protocol), distinct from message.message_id which is the
+		// event payload id.
+		this.sendAck(parsed.message_id);
+
 		let text = "";
 		try {
 			const content = message.content ? JSON.parse(message.content) : {};
@@ -377,6 +458,20 @@ export class FeishuSocket implements FeishuSocket {
 				text,
 				...(message.root_id ? { rootId: message.root_id } : {}),
 			});
+		}
+	}
+
+	/** Send an ack frame for an inbound event. Best-effort: a failed send
+	 *  here just means the server will redeliver, and the consumer's
+	 *  messageId dedup is responsible for that. */
+	private sendAck(frameMessageId: string | undefined): void {
+		if (!frameMessageId) return;
+		const ws = this.ws;
+		if (!ws || ws.readyState !== ws.OPEN) return;
+		try {
+			ws.send(JSON.stringify({ type: "ack", message_id: frameMessageId }));
+		} catch {
+			/* socket may be down; onclose will fire */
 		}
 	}
 
@@ -412,6 +507,7 @@ export class FeishuSocket implements FeishuSocket {
 	/** Graceful close. */
 	disconnect(): void {
 		this.stopPing();
+		this.cancelTokenRefresh();
 		try {
 			this.ws?.close(1000, "client-disconnect");
 		} catch {

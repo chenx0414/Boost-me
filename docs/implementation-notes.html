@@ -73,7 +73,7 @@ hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
   border-radius: 3px;
 }
 .tag { display: inline-block; background: #e0e0e0; color: #424242; padding: 2px 8px; border-radius: 10px; font-size: 0.8em; margin-left: 6px; }
-.tag-p0 { background: #ffcdd2; color: #b71c1c; }
+.tag-done { background: #c8e6c9; color: #1b5e20; }
 .tag-p1 { background: #ffe0b2; color: #e65100; }
 .tag-p2 { background: #c8e6c9; color: #1b5e20; }
 </style>
@@ -365,6 +365,20 @@ hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
 </ul>
 </div>
 
+<div class="delivery">
+<strong>5.10 后续: 实现飞书 token 主动刷新 + ack 帧 (2026-06-17, §6 4.1):</strong>
+<ul>
+  <li><strong>动机:</strong> §2.3 / §2.4 偏差列的两项 P1 backlog。长会话 (>&nbsp;2h) 在 token 过期瞬间会失败一次 (99991663); 飞书服务端在 3s 后会重发未 ack 的 inbound 帧, 业务侧必须按 messageId 去重, 增加心智负担。</li>
+  <li><strong>改动 1 (ack 帧):</strong> <code>handleFrame</code> 在解析 <code>im.message.receive_v1</code> 成功后, 立即 <code>ws.send(JSON.stringify({type:"ack", message_id: parsed.message_id}))</code>。用帧顶层 <code>message_id</code> (飞书 socket 协议要求), 不是 <code>event.message.message_id</code>。非 receive 事件不发 ack, 避免误 ack pong 之类的帧。失败的 send 不抛 — 让 onclose 处理。</li>
+  <li><strong>改动 2 (token 主动刷新):</strong> 新增 <code>refreshTenantAccessToken()</code> 走 fetch 路径, 跳过 cache 短路。token 拿到后调用 <code>scheduleTokenRefresh(expireSeconds)</code>, 安排 setTimeout 在 80% lifetime 触发; 触发时 fire-and-forget 调 <code>refreshTenantAccessToken</code>, 失败只通过 onState 通知 (不切到 error 态, 旧 token 还有 20% 余量)。<code>disconnect()</code> 调 <code>cancelTokenRefresh()</code> 清掉 timer。</li>
+  <li><strong>测试:</strong> feishu-socket.test.ts 13→15: ① 收到 receive_v1 事件后 sentFrames 含 <code>{type:"ack", message_id:&lt;frame_id&gt;}</code>; ② 非 receive 事件不发 ack; ③ 在 80% lifetime (10s → 8s) 触发刷新, fetchImpl 被调用 2 次; ④ disconnect 在 80% 之前取消刷新, fetchImpl 只调 1 次。全部 15/15 pass。</li>
+  <li><strong>tsc --noEmit:</strong> 干净。</li>
+  <li><strong>设计取舍:</strong> refresh 是 fire-and-forget, 不 await。理由: a) 旧 token 在 20% 余量内仍合法, 任何 in-flight REST 不会因 refresh 而失败; b) 如果 refresh 失败, 下一次 REST 调用会拿到 99991663, 业务侧决定重试或重连 — 跟刷新前行为一致, 不引入新的失败模式。</li>
+  <li><strong>对应 backlog 项:</strong> §4.1 (原 4.2) 关闭, 移到交付记录; §2.3 / §2.4 偏差关闭。</li>
+  <li><strong>Commits:</strong> 跟 docs 改动一并提交 (见 git log)。</li>
+</ul>
+</div>
+
 <hr>
 
 <h2>6. 待做报告 (2026-06-17)</h2>
@@ -377,11 +391,11 @@ hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
 <tr>
   <td>4.1</td>
   <td>飞书 token 主动刷新 + ack 帧</td>
-  <td><span class="tag tag-p1">P1</span></td>
+  <td><span class="tag tag-done">DONE</span></td>
   <td>~40 行 + 4 测试</td>
   <td>coding-agent/src/modes/feishu-socket.ts</td>
   <td>无</td>
-  <td>长会话 (>&nbsp;2h) 稳定性; 3s 重发造成业务侧重复处理。修复后影响 §2.3 / §2.4 两个偏差。</td>
+  <td><strong>2026-06-17 完成。</strong> §5.10。关闭 §2.3 / §2.4 偏差。</td>
 </tr>
 <tr>
   <td>4.2</td>
@@ -439,7 +453,7 @@ hr { border: none; border-top: 2px solid #e1e4e8; margin: 36px 0; }
 <hr>
 
 <p style="color: #586069; font-size: 0.9em;">
-  最后更新: 2026-06-17 · 由 <code>wt/gateway-feishu</code> 分支上的 neat-freak 同步生成（§5.8 / §5.9 / §6）。
+  最后更新: 2026-06-17 · 由 <code>wt/gateway-feishu</code> 分支上的 neat-freak 同步生成（§5.8 / §5.9 / §5.10 / §6）。
 </p>
 
 </body>

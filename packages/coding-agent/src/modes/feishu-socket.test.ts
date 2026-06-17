@@ -166,6 +166,72 @@ describe("FeishuSocket", () => {
 		expect(onMessage).not.toHaveBeenCalled();
 	});
 
+	test("onmessage acks the inbound message via WS send (frame {type: ack, message_id})", async () => {
+		const fetchImpl = makeFakeFetch(fetchResponses);
+		const onMessage = vi.fn();
+		const socket = new FeishuSocket({
+			creds: { appId: "a", appSecret: "b" },
+			WebSocketImpl: webSocketFactory,
+			fetchImpl,
+		});
+		socket.onMessage(onMessage);
+		const { conn } = await startConnect(socket);
+		lastWs?.emitOpen();
+		await conn;
+
+		const sentBefore = lastWs?.sentFrames.length ?? 0;
+		lastWs?.emitMessage(
+			JSON.stringify({
+				type: "event",
+				message_id: "om_inbound_42",
+				header: { event_type: "im.message.receive_v1" },
+				event: {
+					sender: { sender_id: { open_id: "ou_user1" } },
+					message: {
+						message_id: "om_msg1",
+						chat_id: "oc_chat1",
+						chat_type: "p2p",
+						content: JSON.stringify({ text: "hello" }),
+					},
+				},
+			}),
+		);
+
+		const sentAfter = lastWs?.sentFrames.length ?? 0;
+		expect(sentAfter).toBe(sentBefore + 1);
+		const ack = lastWs?.sentFrames[sentAfter - 1];
+		expect(ack).toBeDefined();
+		const parsed = JSON.parse(ack as string) as { type?: string; message_id?: string };
+		expect(parsed.type).toBe("ack");
+		expect(parsed.message_id).toBe("om_inbound_42");
+	});
+
+	test("onmessage for non-receive event does NOT send an ack frame", async () => {
+		const fetchImpl = makeFakeFetch(fetchResponses);
+		const onMessage = vi.fn();
+		const socket = new FeishuSocket({
+			creds: { appId: "a", appSecret: "b" },
+			WebSocketImpl: webSocketFactory,
+			fetchImpl,
+		});
+		socket.onMessage(onMessage);
+		const { conn } = await startConnect(socket);
+		lastWs?.emitOpen();
+		await conn;
+
+		const sentBefore = lastWs?.sentFrames.length ?? 0;
+		lastWs?.emitMessage(
+			JSON.stringify({
+				type: "event",
+				message_id: "om_ignore_99",
+				header: { event_type: "im.chat.member.bot.added_v1" },
+				event: {},
+			}),
+		);
+		expect(onMessage).not.toHaveBeenCalled();
+		expect(lastWs?.sentFrames.length).toBe(sentBefore);
+	});
+
 	test("ping interval sends JSON {type: ping} every intervalMs", async () => {
 		vi.useFakeTimers();
 		const fetchImpl = makeFakeFetch(fetchResponses);
@@ -261,6 +327,59 @@ describe("FeishuSocket", () => {
 		// pings should stop
 		await vi.advanceTimersByTimeAsync(5000);
 		expect(lastWs?.pingFrames.length).toBe(0);
+	});
+
+	test("token cache proactively refreshes at 80% of lifetime", async () => {
+		// Two token responses queued: first for initial connect,
+		// second for the proactive refresh.
+		fetchResponses = [
+			okJson({ code: 0, msg: "ok", tenant_access_token: "tok-1", expire: 10 }),
+			okJson({ code: 0, msg: "ok", tenant_access_token: "tok-2", expire: 10 }),
+		];
+		const fetchImpl = makeFakeFetch(fetchResponses);
+		vi.useFakeTimers();
+		const socket = new FeishuSocket({
+			creds: { appId: "a", appSecret: "b" },
+			WebSocketImpl: webSocketFactory,
+			fetchImpl,
+		});
+		const { conn } = await startConnect(socket);
+		lastWs?.emitOpen();
+		await conn;
+		expect(fetchImpl.spy).toHaveBeenCalledTimes(1);
+
+		// 80% of 10s = 8s; advance to 7.9s — no refresh yet.
+		await vi.advanceTimersByTimeAsync(7_900);
+		expect(fetchImpl.spy).toHaveBeenCalledTimes(1);
+		// Cross the 8s mark — proactive refresh fires.
+		await vi.advanceTimersByTimeAsync(200);
+		expect(fetchImpl.spy).toHaveBeenCalledTimes(2);
+		// The new token endpoint is the same URL (tenant_access_token/internal).
+		const [url2] = fetchImpl.spy.mock.calls[1] as [string, RequestInit];
+		expect(url2).toContain("tenant_access_token/internal");
+	});
+
+	test("disconnect() cancels proactive token refresh", async () => {
+		fetchResponses = [
+			okJson({ code: 0, msg: "ok", tenant_access_token: "tok-1", expire: 10 }),
+		];
+		const fetchImpl = makeFakeFetch(fetchResponses);
+		vi.useFakeTimers();
+		const socket = new FeishuSocket({
+			creds: { appId: "a", appSecret: "b" },
+			WebSocketImpl: webSocketFactory,
+			fetchImpl,
+		});
+		const { conn } = await startConnect(socket);
+		lastWs?.emitOpen();
+		await conn;
+		expect(fetchImpl.spy).toHaveBeenCalledTimes(1);
+
+		// Disconnect before the 80% mark; the timer should be cleared.
+		socket.disconnect();
+		await vi.advanceTimersByTimeAsync(20_000);
+		// No additional fetch calls.
+		expect(fetchImpl.spy).toHaveBeenCalledTimes(1);
 	});
 });
 
