@@ -1,4 +1,7 @@
 // @vitest-environment node
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	buildSystemPrompt,
@@ -248,6 +251,7 @@ describe("makeLlmDecide (preflight errors)", () => {
 
 	it("throws no_active_model when provider is null", async () => {
 		const decide = makeLlmDecide({
+			agentDir: "",
 			llmConfig: { getActiveModelInfo: () => ({ provider: null, modelId: null, thinkingLevel: null }) },
 		});
 		await expect(decide(state, soul)).rejects.toThrow(/no_active_model/);
@@ -257,14 +261,182 @@ describe("makeLlmDecide (preflight errors)", () => {
 		// getModel looks up via internal registry; we use a provider id that does
 		// not exist in MODELS to force the undefined path.
 		const decide = makeLlmDecide({
+			agentDir: "",
 			llmConfig: { getActiveModelInfo: () => ({ provider: "anthropic", modelId: "totally-not-a-real-model-xyz", thinkingLevel: null }) },
 		});
 		await expect(decide(state, soul)).rejects.toThrow(/model_not_found/);
 	});
 
-	it("throws missing_api_key when getEnvApiKey returns empty", async () => {
+	it("throws missing_api_key when env, auth.json, and models.json are all empty", async () => {
+		// Bug-fix regression: previously this test only verified the
+		// env-var path. After the fix, the resolver also reads
+		// auth.json and models.json, so an empty agentDir (no on-disk
+		// files at all) plus an unset env var is the only way to hit
+		// the missing_api_key path.
 		delete process.env.ANTHROPIC_API_KEY;
 		const decide = makeLlmDecide({
+			agentDir: "",
+			llmConfig: { getActiveModelInfo: () => ({ provider: "anthropic", modelId: "claude-sonnet-4-20250514", thinkingLevel: null }) },
+		});
+		await expect(decide(state, soul)).rejects.toThrow(/missing_api_key/);
+	});
+});
+
+describe("makeLlmDecide (API key resolution priority)", () => {
+	const state = buildState();
+	const soul = SOUL;
+	let tmp: string;
+	let savedKey: string | undefined;
+
+	beforeEach(() => {
+		savedKey = process.env.ANTHROPIC_API_KEY;
+		// Default: no env var set. Each test that needs it sets it.
+		delete process.env.ANTHROPIC_API_KEY;
+		tmp = mkdtempSync(join(tmpdir(), "boost-me-poker-llm-"));
+		// vi.doMock() in the test body only affects the next import()
+		// call, so we must reset the module cache here. The
+		// "happy path" suite already does this; we follow the same
+		// pattern to avoid stale `@earendil-works/pi-ai` references.
+		vi.resetModules();
+	});
+
+	afterEach(() => {
+		if (savedKey === undefined) delete process.env.ANTHROPIC_API_KEY;
+		else process.env.ANTHROPIC_API_KEY = savedKey;
+		rmSync(tmp, { recursive: true, force: true });
+		vi.resetModules();
+		vi.restoreAllMocks();
+	});
+
+	it("reads key from auth.json when env var is unset", async () => {
+		// The Pi default: key stored in auth.json, no env var. This
+		// is the case the original bug hit — getEnvApiKey returned
+		// undefined and PokerService fell back to the rule engine
+		// with "[missing_api_key] 未配置 API key" even though Pi
+		// itself happily used the same key for chat.
+		writeFileSync(
+			join(tmp, "auth.json"),
+			JSON.stringify({ anthropic: { type: "api_key", key: "sk-from-auth-json" } }),
+		);
+		const completeSimple = vi.fn(async () => ({
+			content: [{ type: "text", text: '{"action":"call","reason":"ok"}' }],
+		}));
+		vi.doMock("@earendil-works/pi-ai", () => ({
+			completeSimple,
+			getEnvApiKey: vi.fn(() => undefined),
+			getModel: vi.fn(() => ({ provider: "anthropic", id: "claude-sonnet-4-20250514" } as never)),
+		}));
+		const { makeLlmDecide: makeLlmDecideFresh } = await import("../../../src/main/poker-llm");
+		const decide = makeLlmDecideFresh({
+			agentDir: tmp,
+			llmConfig: { getActiveModelInfo: () => ({ provider: "anthropic", modelId: "claude-sonnet-4-20250514", thinkingLevel: null }) },
+		});
+		const d = await decide(state, soul);
+		expect(d.action).toBe("call");
+		// The completeSimple call must have received the on-disk key,
+		// not the (undefined) env-var key.
+		expect(completeSimple).toHaveBeenCalledWith(
+			expect.anything(),
+			expect.anything(),
+			expect.objectContaining({ apiKey: "sk-from-auth-json" }),
+		);
+	});
+
+	it("falls back to models.json apiKey when auth.json has no entry for the provider", async () => {
+		writeFileSync(
+			join(tmp, "models.json"),
+			JSON.stringify({
+				providers: {
+					anthropic: { api: "anthropic-messages", apiKey: "sk-from-models", models: [] },
+				},
+			}),
+		);
+		const completeSimple = vi.fn(async () => ({
+			content: [{ type: "text", text: '{"action":"call","reason":"ok"}' }],
+		}));
+		vi.doMock("@earendil-works/pi-ai", () => ({
+			completeSimple,
+			getEnvApiKey: vi.fn(() => undefined),
+			getModel: vi.fn(() => ({ provider: "anthropic", id: "claude-sonnet-4-20250514" } as never)),
+		}));
+		const { makeLlmDecide: makeLlmDecideFresh } = await import("../../../src/main/poker-llm");
+		const decide = makeLlmDecideFresh({
+			agentDir: tmp,
+			llmConfig: { getActiveModelInfo: () => ({ provider: "anthropic", modelId: "claude-sonnet-4-20250514", thinkingLevel: null }) },
+		});
+		await decide(state, soul);
+		expect(completeSimple).toHaveBeenCalledWith(
+			expect.anything(),
+			expect.anything(),
+			expect.objectContaining({ apiKey: "sk-from-models" }),
+		);
+	});
+
+	it("falls back to env var when neither auth.json nor models.json has a key", async () => {
+		process.env.ANTHROPIC_API_KEY = "sk-from-env";
+		const completeSimple = vi.fn(async () => ({
+			content: [{ type: "text", text: '{"action":"call","reason":"ok"}' }],
+		}));
+		vi.doMock("@earendil-works/pi-ai", () => ({
+			completeSimple,
+			getEnvApiKey: vi.fn(() => "sk-from-env"),
+			getModel: vi.fn(() => ({ provider: "anthropic", id: "claude-sonnet-4-20250514" } as never)),
+		}));
+		const { makeLlmDecide: makeLlmDecideFresh } = await import("../../../src/main/poker-llm");
+		const decide = makeLlmDecideFresh({
+			agentDir: tmp,
+			llmConfig: { getActiveModelInfo: () => ({ provider: "anthropic", modelId: "claude-sonnet-4-20250514", thinkingLevel: null }) },
+		});
+		await decide(state, soul);
+		expect(completeSimple).toHaveBeenCalledWith(
+			expect.anything(),
+			expect.anything(),
+			expect.objectContaining({ apiKey: "sk-from-env" }),
+		);
+	});
+
+	it("auth.json api_key wins over both models.json apiKey and env var", async () => {
+		// Priority test: matches the priority order documented in
+		// shared/llm-config/key-resolver.ts and the ping path.
+		writeFileSync(
+			join(tmp, "auth.json"),
+			JSON.stringify({ anthropic: { type: "api_key", key: "sk-auth-wins" } }),
+		);
+		writeFileSync(
+			join(tmp, "models.json"),
+			JSON.stringify({
+				providers: { anthropic: { api: "anthropic-messages", apiKey: "sk-models", models: [] } },
+			}),
+		);
+		process.env.ANTHROPIC_API_KEY = "sk-env";
+		const completeSimple = vi.fn(async () => ({
+			content: [{ type: "text", text: '{"action":"call","reason":"ok"}' }],
+		}));
+		vi.doMock("@earendil-works/pi-ai", () => ({
+			completeSimple,
+			getEnvApiKey: vi.fn(() => "sk-env"),
+			getModel: vi.fn(() => ({ provider: "anthropic", id: "claude-sonnet-4-20250514" } as never)),
+		}));
+		const { makeLlmDecide: makeLlmDecideFresh } = await import("../../../src/main/poker-llm");
+		const decide = makeLlmDecideFresh({
+			agentDir: tmp,
+			llmConfig: { getActiveModelInfo: () => ({ provider: "anthropic", modelId: "claude-sonnet-4-20250514", thinkingLevel: null }) },
+		});
+		await decide(state, soul);
+		expect(completeSimple).toHaveBeenCalledWith(
+			expect.anything(),
+			expect.anything(),
+			expect.objectContaining({ apiKey: "sk-auth-wins" }),
+		);
+	});
+
+	it("ignores OAuth entries in auth.json (cannot be used as a bearer token)", async () => {
+		writeFileSync(
+			join(tmp, "auth.json"),
+			JSON.stringify({ anthropic: { type: "oauth", refresh: "r", access: "a", expires: 9999999999 } }),
+		);
+		const decide = makeLlmDecide({
+			agentDir: tmp,
 			llmConfig: { getActiveModelInfo: () => ({ provider: "anthropic", modelId: "claude-sonnet-4-20250514", thinkingLevel: null }) },
 		});
 		await expect(decide(state, soul)).rejects.toThrow(/missing_api_key/);
@@ -299,6 +471,7 @@ describe("makeLlmDecide (happy path with mocked completeSimple)", () => {
 		}));
 		const { makeLlmDecide: makeLlmDecideFresh } = await import("../../../src/main/poker-llm");
 		const decide = makeLlmDecideFresh({
+			agentDir: "",
 			llmConfig: { getActiveModelInfo: () => ({ provider: "anthropic", modelId: "claude-sonnet-4-20250514", thinkingLevel: null }) },
 		});
 		const d = await decide(state, soul);

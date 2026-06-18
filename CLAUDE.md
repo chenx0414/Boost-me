@@ -540,6 +540,21 @@ Key contracts:
   实现见 `src/main/poker-llm.ts` + `src/main/poker-service.ts`
   的 `maybeAutoPlay`（async + dirty flag）。LLM 不可用时永远
   fallback 到规则引擎，绝不"完全不出牌"。
+- **Poker-llm API key 解析（req-13 修复，已实现）。**
+  `poker-llm.ts` 的 `resolvePokerApiKey(agentDir, provider)` 按
+  优先级 `auth.json[provider].key` (api_key type) →
+  `models.json.providers[provider].apiKey` → env var 解析 key，
+  跟 `LlmConfigService.ping`（`shared/llm-config/key-resolver.ts`）
+  的前两个 tier 一致。OAuth entries 显式 skip（`completeSimple`
+  拿 OAuth access token 调不工作，必须走 `pi /login` 后 export
+  env 或改 `auth.json` 为 `api_key`）。**不要再用
+  `getEnvApiKey(provider)` 直接读 key**——该 helper 只读
+  environment variables，不读 `auth.json`，req-12 的 bug 正是
+  由此而来（"LLM 不可用：[missing_api_key]" 在 Pi 已配好 key
+  时也照样出现）。`LlmDecideDeps.agentDir: string` 是 required
+  字段；production 由 `PokerService` 注入
+  `llmConfig.getAgentDir()`，测试 fixture 用 `agentDir: ""`
+  显式 opt-out 磁盘读。
 - **PokerTable/PlayerSeat/PlayingCard 复制而非重写。** 三个
   组件从 `agentpoker-main/src/components/` 原样复制（agentpoker
   是 source of truth），只改了 import path（`@/lib/types` →

@@ -47,13 +47,21 @@ const STRATEGY_COOLDOWN_MS = 1_500; // throttle auto-plays to give the user time
  * var name, or a long SDK error string.
  */
 function mapLlmErrorToMessage(e: unknown): string {
-	if (e instanceof LlmError) return e.message;
-	if (e instanceof Error) {
-		const redacted = e.message
+	// Defense-in-depth redaction: even though every `LlmError`
+	// constructor today uses a static zh-CN literal (no key data),
+	// apply the same `sk-` / `sk_` / `Bearer` redaction we use for
+	// raw `Error` instances. A future `LlmError` constructor that
+	// accidentally embeds a key fragment (e.g. by interpolating
+	// `e.cause.message`) would otherwise reach the renderer via
+	// `fallbackReason` → `IPC.PokerRealtimeState` → UI helper text.
+	const redact = (msg: string): string =>
+		msg
 			.replace(/sk-[A-Za-z0-9_-]+/g, "sk-***")
 			.replace(/sk_[A-Za-z0-9_-]+/g, "sk_***")
-			.replace(/Bearer\s+[A-Za-z0-9._-]+/g, "Bearer ***")
-			.slice(0, 60);
+			.replace(/Bearer\s+[A-Za-z0-9._-]+/g, "Bearer ***");
+	if (e instanceof LlmError) return redact(e.message).slice(0, 60);
+	if (e instanceof Error) {
+		const redacted = redact(e.message).slice(0, 60);
 		return `LLM 失败: ${redacted}`;
 	}
 	return "LLM 失败: 未知错误";
@@ -143,8 +151,16 @@ export class PokerService {
 		// renderer (the "AI 不可用，请先在 设置 → 模型 里配置凭据"
 		// message). This is the same code path a misconfigured user
 		// hits in production.
+		//
+		// `agentDir` is the resolved Pi agent dir (typically
+		// `<homedir>/.pi/agent`). The LLM resolver reads the API key
+		// from `auth.json` / `models.json` under this path so the
+		// poker-llm path picks up the same key Pi's own chat uses.
+		// Without this, PokerService would silently fall back to the
+		// rule engine with "[missing_api_key]" even when Pi is
+		// happily running on a fully-configured `auth.json`.
 		this.llmAutoDecide = this.llmConfig
-			? makeLlmDecide({ llmConfig: this.llmConfig })
+			? makeLlmDecide({ agentDir: this.llmConfig.getAgentDir(), llmConfig: this.llmConfig })
 			: async () => {
 					throw new LlmError("no_llm_wired", "LLM 未配置");
 				};

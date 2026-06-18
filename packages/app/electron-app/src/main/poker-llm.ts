@@ -10,7 +10,13 @@
  * responsible for the fallback to the rule engine.
  *
  * The API key never crosses the IPC boundary — it is read here
- * via `getEnvApiKey(provider)` and used only inside this module.
+ * from `auth.json` (api_key) → `models.json.providers[provider].apiKey`
+ * → env var, and used only inside this module. The same priority
+ * order is used by `LlmConfigService.ping` (see
+ * `shared/llm-config/key-resolver.ts`); we re-implement it inline
+ * here so the poker-llm module does not need a runtime dep on the
+ * shared helper layer (the helper takes a `modelsJson` snapshot;
+ * we read it ourselves to keep the file's imports tight).
  */
 
 import {
@@ -20,6 +26,8 @@ import {
 } from "@earendil-works/pi-ai";
 import type { Decision, ParsedSoul } from "./poker-strategy";
 import type { ClientGameStateWithYou, PlayerAction } from "../shared/poker/types";
+import { readAuthJson } from "../shared/llm-config/auth-json";
+import { readModelsJson } from "../shared/llm-config/models-json";
 
 export const LLM_TIMEOUT_MS = 4_000;
 
@@ -37,6 +45,16 @@ export type AsyncAutoDecide = (
 ) => Promise<Decision>;
 
 export interface LlmDecideDeps {
+	/**
+	 * Absolute path to the Pi agent dir (typically
+	 * `<homedir>/.pi/agent`). Used to read the API key from
+	 * `auth.json` / `models.json`. Pass an empty string in tests
+	 * that exercise other failure paths — the env-var branch
+	 * (priority 3) will still resolve if a key is set in
+	 * `process.env`, so the test can use that to opt out of disk
+	 * reads.
+	 */
+	agentDir: string;
 	llmConfig: { getActiveModelInfo(): { provider: string | null; modelId: string | null; thinkingLevel: string | null } };
 	logger?: (msg: string) => void;
 }
@@ -57,6 +75,45 @@ export class LlmError extends Error {
 	}
 }
 
+/**
+ * Resolve the API key for `provider` with the same priority order
+ * as `LlmConfigService.ping` (see `shared/llm-config/key-resolver.ts`).
+ *
+ * Priority:
+ *   1. `auth.json` entry of type `api_key` (the canonical Pi location)
+ *   2. `models.json.providers[provider].apiKey` (legacy fallback)
+ *   3. env var (covers the `--api-key` runtime override path; the
+ *      test suite also relies on this for hermetic key injection)
+ *
+ * OAuth entries in `auth.json` are deliberately skipped — OAuth
+ * providers like Claude Pro/Max and ChatGPT Plus require the
+ * Better Auth login flow, which the renderer surfaces via the
+ * "去终端跑 `pi /login`" hint rather than a usable bearer token.
+ * Empty-string keys are treated as missing so a corrupted
+ * `auth.json` does not yield a malformed `Bearer ` header.
+ *
+ * Returns `undefined` when no key is found; the caller is expected
+ * to throw a stable `LlmError("missing_api_key", ...)`.
+ */
+export function resolvePokerApiKey(agentDir: string, provider: string): string | undefined {
+	if (agentDir) {
+		const auth = readAuthJson(agentDir);
+		const cred = auth[provider];
+		if (cred && cred.type === "api_key" && cred.key.length > 0) {
+			return cred.key;
+		}
+		const modelsJson = readModelsJson(agentDir);
+		const modelsKey = modelsJson?.providers[provider]?.apiKey;
+		if (modelsKey && modelsKey.length > 0) {
+			return modelsKey;
+		}
+	}
+	// env-var fallback. `getEnvApiKey` is the source of truth for
+	// which env var maps to which provider (handles
+	// `ANTHROPIC_OAUTH_TOKEN` precedence for anthropic, etc.).
+	return getEnvApiKey(provider) ?? undefined;
+}
+
 export function makeLlmDecide(deps: LlmDecideDeps): AsyncAutoDecide {
 	return async (state, soul) => {
 		const info = deps.llmConfig.getActiveModelInfo();
@@ -70,7 +127,7 @@ export function makeLlmDecide(deps: LlmDecideDeps): AsyncAutoDecide {
 				`模型 ${info.provider}/${info.modelId} 不存在`,
 			);
 		}
-		const apiKey = getEnvApiKey(info.provider) ?? "";
+		const apiKey = resolvePokerApiKey(deps.agentDir, info.provider);
 		if (!apiKey) {
 			throw new LlmError("missing_api_key", "未配置 API key");
 		}

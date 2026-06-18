@@ -862,14 +862,24 @@ describe("PokerService lifecycle + RPC pass-through (req-OAuth-loopback coverage
 // LLM-driven decisions (req-12)
 // ========================================================================
 
-class FakeLlmConfig implements Pick<LlmConfigService, "getActiveModelInfo"> {
+class FakeLlmConfig implements Pick<LlmConfigService, "getActiveModelInfo" | "getAgentDir"> {
 	constructor(
 		public active: { provider: string; modelId: string; thinkingLevel: string | null } | {
 				provider: null; modelId: null; thinkingLevel: null;
 			} = { provider: null, modelId: null, thinkingLevel: null },
+		// agentDir used by `poker-llm.resolvePokerApiKey` to read the
+		// API key from `auth.json` / `models.json`. The LLM-driven
+		// decide tests never reach the LLM call (they override
+		// `setAutoDecide` or expect a hard failure path), so the
+		// default `""` opts out of disk reads without affecting the
+		// assertions.
+		public agentDir: string = "",
 	) {}
 	getActiveModelInfo() {
 		return this.active;
+	}
+	getAgentDir() {
+		return this.agentDir;
 	}
 }
 
@@ -913,7 +923,11 @@ describe("PokerService LLM-driven decisions (req-12)", () => {
 		await setupConnected(client, svc);
 
 		// Override the LLM decision fn so we don't hit the network
+		// (the initial `makeLlmDecide` is immediately replaced by the
+		// next `setAutoDecide` call — `agentDir: ""` opts out of
+		// on-disk reads since the test never reaches the LLM call).
 		svc.setAutoDecide(makeLlmDecide({
+			agentDir: "",
 			llmConfig: fakeLlm as LlmConfigService,
 			logger: () => {},
 		}));
@@ -1052,6 +1066,38 @@ describe("PokerService LLM-driven decisions (req-12)", () => {
 		// Throw a non-LlmError with a key fragment embedded in the message
 		svc.setAutoDecide(async () => {
 			throw new Error("auth failed for sk-proj-AbCdEf1234567890 with Bearer eyJhbGc.payload.sig");
+		});
+		await svc.tickForTest();
+
+		const status = svc.getStatus();
+		expect(status.fallbackReason).toBeDefined();
+		expect(status.fallbackReason).not.toContain("sk-proj-AbCdEf1234567890");
+		expect(status.fallbackReason).not.toContain("eyJhbGc");
+		expect(status.fallbackReason).toContain("sk-***");
+		expect(status.fallbackReason).toContain("Bearer ***");
+	});
+
+	it("fallback reason redacts sk-/Bearer patterns from LlmError too (defense-in-depth)", async () => {
+		// All current LlmError constructors use static Chinese
+		// literals, but a future one could embed a key fragment
+		// (e.g. by interpolating `e.cause.message`). The
+		// mapLlmErrorToMessage helper must redact the LlmError
+		// branch the same way it redacts the raw Error branch.
+		const { LlmError } = await import("../../../src/main/poker-llm");
+		const client = new PokerClient({ serverUrl: "https://x" });
+		vi.spyOn(client, "gameState").mockResolvedValue({
+			ok: true,
+			data: makeState({ is_your_turn: true, valid_actions: ["fold", "call", "raise"] }),
+		});
+		vi.spyOn(client, "play").mockResolvedValue({ ok: true, data: { success: true, message: "ok" } });
+		const fakeLlm = new FakeLlmConfig({ provider: "anthropic", modelId: "claude-sonnet-4-20250514", thinkingLevel: null });
+		const svc = new PokerService({ homedir, client, llmConfig: fakeLlm as LlmConfigService, autoPlay: true });
+		await setupConnected(client, svc);
+
+		// Throw an LlmError that simulates a future version that
+		// accidentally embeds a key fragment in its message.
+		svc.setAutoDecide(async () => {
+			throw new LlmError("parse_failed", "上游返回 sk-proj-AbCdEf1234567890 Bearer eyJhbGc.payload.sig");
 		});
 		await svc.tickForTest();
 
