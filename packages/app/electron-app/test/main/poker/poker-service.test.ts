@@ -272,3 +272,31 @@ describe("PokerService (req-11)", () => {
 		}
 	});
 });
+
+describe("PokerService OAuth loopback (req-OAuth-loopback)", () => {
+	let homedir: string;
+	let pushMock: ReturnType<typeof vi.fn>;
+
+	beforeEach(() => {
+		homedir = mkdtempSync(join(tmpdir(), "boost-me-poker-oauth-"));
+		pushMock = vi.fn();
+	});
+
+	afterEach(() => {
+		rmSync(homedir, { recursive: true, force: true });
+	});
+
+	it("startOAuthLoopback assigns a port and returns url with port= and state=", async () => {
+		const svc = new PokerService({ homedir });
+		svc.setBroadcaster(pushMock);
+		const r = await svc.startOAuthLoopback();
+		expect(r.ok).toBe(true);
+		if (!r.ok) return;
+		expect(r.data.url).toMatch(/^https?:\/\/[^/]+\/cli\/connect\?/);
+		expect(r.data.url).toMatch(/port=\d+/);
+		expect(r.data.url).toMatch(/state=[0-9a-f]{32}/);
+		expect(r.data.state).toMatch(/^[0-9a-f]{32}$/);
+		// cleanup
+		svc.cancelOAuthLoopback();
+	});
+});

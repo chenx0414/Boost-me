@@ -18,6 +18,8 @@
  */
 
 import type { BrowserWindow } from "electron";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { randomBytes } from "node:crypto";
 import { PokerClient, type ApiResult } from "./poker-client";
 import { PokerStore } from "./poker-store";
 import { decide, parseSoul, type Decision, type ParsedSoul } from "./poker-strategy";
@@ -53,6 +55,15 @@ export interface PokerServiceOptions {
 
 type PushFn = (channel: string, payload: unknown) => void;
 
+interface OAuthLoopback {
+	server: Server;
+	port: number;
+	state: string;
+	timeout: NodeJS.Timeout;
+}
+
+const OAUTH_LOOPBACK_TIMEOUT_MS = 180_000;
+
 export class PokerService {
 	private readonly client: PokerClient;
 	private readonly store: PokerStore;
@@ -74,6 +85,7 @@ export class PokerService {
 	private tickInFlight = false;
 	private push: PushFn | null = null;
 	private autoDecide: ((state: ClientGameStateWithYou, soul: ParsedSoul) => Decision) = decide;
+	private oauthLoopback: OAuthLoopback | null = null;
 
 	constructor(options: PokerServiceOptions) {
 		this.client = options.client ?? new PokerClient();
@@ -108,9 +120,80 @@ export class PokerService {
 	dispose(): void {
 		this.stopPolling();
 		this.stopHeartbeat();
+		this.cleanupOAuthLoopback();
 		this.auth = null;
 		this.roomId = null;
 		this.roomName = null;
+	}
+
+	// ========================================================================
+	// OAuth loopback (P1 backlog → in progress)
+	// ========================================================================
+
+	/**
+	 * Open a transient HTTP listener on 127.0.0.1:<random> and return a
+	 * URL the renderer can open in the user's browser. The Better Auth
+	 * callback at `<serverUrl>/cli/connect?port=N&state=S` will POST
+	 * the one-time code back to `127.0.0.1:N` with the matching `state`.
+	 * The HTTP server is closed by `cancelOAuthLoopback` (user cancel),
+	 * the timeout (180s default), or the callback handler.
+	 */
+	async startOAuthLoopback(): Promise<ApiResult<{ url: string; state: string }>> {
+		// Replace any existing loopback (defensive against rapid clicks).
+		this.cleanupOAuthLoopback();
+
+		const state = randomBytes(16).toString("hex");
+		const server = createServer((req, res) => {
+			void this.handleOAuthCallback(req, res);
+		});
+		server.on("error", (e) => {
+			this.pushOAuthError("listen_failed", `启动 OAuth 监听器失败: ${e.message}`);
+			this.cleanupOAuthLoopback();
+		});
+
+		return new Promise<ApiResult<{ url: string; state: string }>>((resolve) => {
+			server.once("listening", () => {
+				const addr = server.address();
+				if (!addr || typeof addr !== "object") {
+					server.close();
+					resolve({ ok: false, error: "无法获取 OAuth 监听端口" });
+					return;
+				}
+				const port = addr.port;
+				const url = `${this.client.getServerUrl()}/cli/connect?port=${port}&state=${encodeURIComponent(state)}`;
+				const timeout = setTimeout(() => {
+					this.pushOAuthError("timeout", "OAuth 登录超时（180s）");
+					this.cleanupOAuthLoopback();
+				}, OAUTH_LOOPBACK_TIMEOUT_MS);
+				this.oauthLoopback = { server, port, state, timeout };
+				this.push?.(IPC.PokerRealtimeState, { kind: "oauth_state", phase: "waiting" });
+				resolve({ ok: true, data: { url, state } });
+			});
+			server.listen(0, "127.0.0.1");
+		});
+	}
+
+	/** User-initiated cancel (or programmatic teardown). */
+	cancelOAuthLoopback(): void {
+		if (!this.oauthLoopback) return;
+		this.push?.(IPC.PokerRealtimeState, { kind: "oauth_state", phase: "cancelled" });
+		this.cleanupOAuthLoopback();
+	}
+
+	private cleanupOAuthLoopback(): void {
+		const o = this.oauthLoopback;
+		if (!o) return;
+		clearTimeout(o.timeout);
+		o.server.close();
+		this.oauthLoopback = null;
+	}
+
+	private pushOAuthError(reason: import("../shared/api").OAuthErrorReason, message: string): void {
+		this.push?.(IPC.PokerRealtimeState, { kind: "oauth_error", reason, message });
+	}
+
+	private async handleOAuthCallback(_req: IncomingMessage, _res: ServerResponse): Promise<void> {
+		// Implemented in later tasks; placeholder for now.
 	}
 
 	// ========================================================================
