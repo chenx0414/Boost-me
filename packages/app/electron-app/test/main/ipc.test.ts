@@ -321,7 +321,6 @@ describe("USER.md / SOUL.md IPC (req-8)", () => {
 		handleIpc({ store, client: makeFakeClient(), ipc });
 		const channels: Array<[string, unknown[], RegExp]> = [
 			[IPC.PokerStatus, [], /not configured/],
-			[IPC.PokerBuildOAuthUrl, [], /not configured/],
 			[IPC.PokerStartOAuth, [], /not configured/],
 			[IPC.PokerOAuthCancel, [], /not configured/],
 			[IPC.PokerConnectCode, ["code_xyz"], /not configured/],

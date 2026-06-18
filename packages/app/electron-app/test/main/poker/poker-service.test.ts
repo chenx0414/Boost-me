@@ -495,14 +495,6 @@ describe("PokerService lifecycle + RPC pass-through (req-OAuth-loopback coverage
 		expect(svc.getServerUrl()).toBe("https://custom.server");
 	});
 
-	it("buildOAuthUrl delegates to the client", () => {
-		const client = new PokerClient({ serverUrl: "https://custom.server" });
-		const svc = new PokerService({ homedir, client });
-		const url = svc.buildOAuthUrl("cli_state");
-		expect(url).toContain("https://custom.server/cli/connect?");
-		expect(url).toContain("state=cli_state");
-	});
-
 	it("setAutoPlay + getAutoPlay round-trip the toggle", () => {
 		const { svc } = makeAuthedService({ autoPlay: true });
 		expect(svc.getAutoPlay()).toBe(true);

@@ -250,10 +250,6 @@ export class PokerService {
 		return this.client.getServerUrl();
 	}
 
-	buildOAuthUrl(state: string): string {
-		return this.client.buildOAuthUrl(state);
-	}
-
 	async connectViaCode(code: string): Promise<ApiResult<Omit<AuthInfo, "secretKey" | "publishableKey">>> {
 		const r = await this.client.exchangeOAuthCode(code);
 		if (!r.ok) return r;

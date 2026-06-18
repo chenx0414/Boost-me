@@ -117,7 +117,6 @@ export const IPC = {
 	AgentFilesWrite: "agent:files:write",
 	// req-11: poker client (Boost-me as a poker agent)
 	PokerStatus: "poker:status",
-	PokerBuildOAuthUrl: "poker:build-oauth-url",
 	PokerConnectCode: "poker:connect-code",
 	PokerConnectKey: "poker:connect-key",
 	PokerDisconnect: "poker:disconnect",
@@ -273,12 +272,6 @@ export interface PokerStatusPayload {
 	roomId: string | null;
 	roomName: string | null;
 	autoPlay: boolean;
-}
-
-/** Returned by `IPC.PokerBuildOAuthUrl`. */
-export interface PokerOAuthUrl {
-	url: string;
-	state: string;
 }
 
 /** Returned by `IPC.PokerConnectCode` / `IPC.PokerConnectKey`. */

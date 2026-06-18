@@ -15,7 +15,6 @@ import type {
 	PokerGameStatePayload,
 	PokerJoinResult,
 	PokerOAuthStartResult,
-	PokerOAuthUrl,
 	PokerPlayResult,
 	PokerRealtimeEvent,
 	PokerRoomsResult,
@@ -46,7 +45,6 @@ export interface FakeAgent {
 /** Partial overrides for the `poker` namespace (req-11). */
 export interface FakePoker {
 	status?: () => Promise<ApiResult<PokerStatusPayload>>;
-	buildOAuthUrl?: () => Promise<ApiResult<PokerOAuthUrl>>;
 	startOAuth?: () => Promise<ApiResult<PokerOAuthStartResult>>;
 	oauthCancel?: () => Promise<ApiResult<true>>;
 	connectCode?: (code: string) => Promise<ApiResult<PokerConnectResult>>;
@@ -225,7 +223,6 @@ export function createFakeApi(options: FakeApiOptions = {}): FakeApi {
 
 	const pokerApi = {
 		status: poker.status ?? (async () => ok(DEFAULT_POKER_STATUS)),
-		buildOAuthUrl: poker.buildOAuthUrl ?? (async () => ok({ url: "https://autoptc.sohuno.com/cli/connect?state=test", state: "test" })),
 		startOAuth: poker.startOAuth ?? (async () => ok<PokerOAuthStartResult>({ url: "https://autoptc.sohuno.com/cli/connect?port=54321&state=cli_default", state: "cli_default" })),
 		oauthCancel: poker.oauthCancel ?? (async () => ok(true as const)),
 		connectCode: poker.connectCode ?? (async (code: string) => {

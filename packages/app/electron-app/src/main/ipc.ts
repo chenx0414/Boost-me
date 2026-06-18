@@ -14,8 +14,7 @@ import type { SessionStore } from "./session-store";
 import type { UserSoulService } from "./user-soul-service";
 import type { LlmConfigService } from "./llm-config-service";
 import type { PokerService } from "./poker-service";
-import { randomBytes } from "node:crypto";
-import { IPC, type AgentFilesReadResult, type AgentFilesWriteResult, type AgentListPayload, type ApiResult, type ChatMessage, type ChatUpdateEvent, type LlmConfigSnapshot, type PiStatus, type PingResultPayload, type PokerClaimResult, type PokerConnectResult, type PokerGameStatePayload, type PokerJoinResult, type PokerOAuthStartResult, type PokerOAuthUrl, type PokerPlayResult, type PokerRoomsResult, type PokerStatusPayload, type ProviderUpsertInput, type UserSoulReadResult, err, ok, type SessionId, type SessionInfo } from "../shared/api";
+import { IPC, type AgentFilesReadResult, type AgentFilesWriteResult, type AgentListPayload, type ApiResult, type ChatMessage, type ChatUpdateEvent, type LlmConfigSnapshot, type PiStatus, type PingResultPayload, type PokerClaimResult, type PokerConnectResult, type PokerGameStatePayload, type PokerJoinResult, type PokerOAuthStartResult, type PokerPlayResult, type PokerRoomsResult, type PokerStatusPayload, type ProviderUpsertInput, type UserSoulReadResult, err, ok, type SessionId, type SessionInfo } from "../shared/api";
 import { PRESET_AGENTS } from "../shared/agent/registry";
 import { readAgentFiles, writeAgentFiles } from "../shared/agent/agent-files";
 import { homedir as defaultHomedir } from "node:os";
@@ -325,12 +324,6 @@ export function handleIpc(deps: HandleIpcDeps): void {
 			roomName: s.roomName,
 			autoPlay: poker.getAutoPlay(),
 		});
-	});
-
-	ipc.handle(IPC.PokerBuildOAuthUrl, async (): Promise<ApiResult<PokerOAuthUrl>> => {
-		if (!poker) return err("PokerService is not configured");
-		const state = randomBytes(16).toString("hex");
-		return ok({ url: poker.buildOAuthUrl(state), state });
 	});
 
 	ipc.handle(IPC.PokerStartOAuth, async (): Promise<ApiResult<PokerOAuthStartResult>> => {
