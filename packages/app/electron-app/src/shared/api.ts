@@ -271,6 +271,12 @@ export interface PokerStatusPayload {
 	roomId: string | null;
 	roomName: string | null;
 	autoPlay: boolean;
+	/**
+	 * null = LLM is healthy. Non-null = LLM is unavailable, value is the
+	 * zh-CN reason (e.g. "LLM 超时 4s"). Renderer surfaces this as a
+	 * helper text next to the auto-play toggle.
+	 */
+	fallbackReason: string | null;
 }
 
 /** Returned by `IPC.PokerBuildOAuthUrl`. */

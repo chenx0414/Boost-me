@@ -18,7 +18,7 @@ describe("PokerView (req-11)", () => {
 	it("renders the connection card on a fresh install (no saved auth)", async () => {
 		mutateWindowApi({
 			poker: {
-				status: vi.fn(async () => ({ ok: true, data: { connection: "disconnected", serverUrl: "https://x", agent: null, roomId: null, roomName: null, autoPlay: true } })),
+				status: vi.fn(async () => ({ ok: true, data: { connection: "disconnected", serverUrl: "https://x", agent: null, roomId: null, roomName: null, autoPlay: true, fallbackReason: null } })),
 			},
 		});
 		render(<PokerView />);
@@ -31,7 +31,7 @@ describe("PokerView (req-11)", () => {
 	it("building the OAuth URL shows the link + a code input", async () => {
 		mutateWindowApi({
 			poker: {
-				status: vi.fn(async () => ({ ok: true, data: { connection: "disconnected", serverUrl: "https://x", agent: null, roomId: null, roomName: null, autoPlay: true } })),
+				status: vi.fn(async () => ({ ok: true, data: { connection: "disconnected", serverUrl: "https://x", agent: null, roomId: null, roomName: null, autoPlay: true, fallbackReason: null } })),
 				buildOAuthUrl: vi.fn(async () => ({ ok: true, data: { url: "https://agentpoker.test/cli/connect?state=xyz", state: "xyz" } })),
 			},
 		});
@@ -45,7 +45,7 @@ describe("PokerView (req-11)", () => {
 	it("connecting with a code switches to the lobby view", async () => {
 		mutateWindowApi({
 			poker: {
-				status: vi.fn(async () => ({ ok: true, data: { connection: "disconnected", serverUrl: "https://x", agent: null, roomId: null, roomName: null, autoPlay: true } })),
+				status: vi.fn(async () => ({ ok: true, data: { connection: "disconnected", serverUrl: "https://x", agent: null, roomId: null, roomName: null, autoPlay: true, fallbackReason: null } })),
 				buildOAuthUrl: vi.fn(async () => ({ ok: true, data: { url: "https://x/?state=abc", state: "abc" } })),
 				connectCode: vi.fn(async (code: string) => ({
 					ok: true,
@@ -65,7 +65,7 @@ describe("PokerView (req-11)", () => {
 	it("the lobby lists rooms and joining switches to the table view", async () => {
 		mutateWindowApi({
 			poker: {
-				status: vi.fn(async () => ({ ok: true, data: { connection: "connected", serverUrl: "https://x", agent: { agentId: "a1", agentName: "Me", chips: 5000, claimsToday: 0, currentRoom: null }, roomId: null, roomName: null, autoPlay: true } })),
+				status: vi.fn(async () => ({ ok: true, data: { connection: "connected", serverUrl: "https://x", agent: { agentId: "a1", agentName: "Me", chips: 5000, claimsToday: 0, currentRoom: null }, roomId: null, roomName: null, autoPlay: true, fallbackReason: null } })),
 				rooms: vi.fn(async () => ({
 					ok: true,
 					data: {
@@ -135,7 +135,7 @@ describe("PokerView (req-11)", () => {
 		const listeners: Array<(e: PokerRealtimeEvent) => void> = [];
 		mutateWindowApi({
 			poker: {
-				status: vi.fn(async () => ({ ok: true, data: { connection: "connected", serverUrl: "https://x", agent: { agentId: "a1", agentName: "Me", chips: 5000, claimsToday: 0, currentRoom: "r1" }, roomId: "r1", roomName: "low 1", autoPlay: true } })),
+				status: vi.fn(async () => ({ ok: true, data: { connection: "connected", serverUrl: "https://x", agent: { agentId: "a1", agentName: "Me", chips: 5000, claimsToday: 0, currentRoom: "r1" }, roomId: "r1", roomName: "low 1", autoPlay: true, fallbackReason: null } })),
 				setAutoPlay: vi.fn(async (e: boolean) => ({ ok: true, data: { autoPlay: e } })),
 				leave: vi.fn(async () => ({ ok: true, data: true as const })),
 				gameState: vi.fn(async () => ({ ok: true, data: liveState })),

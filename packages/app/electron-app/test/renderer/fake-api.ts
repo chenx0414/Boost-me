@@ -194,6 +194,7 @@ export function createFakeApi(options: FakeApiOptions = {}): FakeApi {
 		roomId: null,
 		roomName: null,
 		autoPlay: true,
+		fallbackReason: null,
 	};
 
 	const EMPTY_GAME_STATE: PokerGameStatePayload = {
