@@ -260,6 +260,7 @@ export function PokerView({ initialView, onBackToAgent }: PokerViewProps): JSX.E
 				toggleAutoPlay={() => void toggleAutoPlay()}
 				onAction={(action, amount) => void play(action, amount)}
 				onLeave={() => void leave()}
+				fallbackReason={status?.fallbackReason ?? null}
 			/> : null}
 		</section>
 	);
@@ -473,9 +474,10 @@ interface TableViewProps {
 	toggleAutoPlay: () => void;
 	onAction: (action: PlayerAction, amount?: number) => void;
 	onLeave: () => void;
+	fallbackReason: string | null;
 }
 
-function TableView({ gameState, autoPlay, lastDecision, toggleAutoPlay, onAction, onLeave }: TableViewProps) {
+function TableView({ gameState, autoPlay, lastDecision, toggleAutoPlay, onAction, onLeave, fallbackReason }: TableViewProps) {
 	const myAgentId = useMemo(() => gameState?.you?.agentId ?? "", [gameState]);
 	if (!gameState) {
 		return (
@@ -497,17 +499,30 @@ function TableView({ gameState, autoPlay, lastDecision, toggleAutoPlay, onAction
 						</span>
 					) : null}
 				</div>
-				<div style={{ display: "flex", gap: 8 }}>
+				<div style={{ display: "flex", gap: 8, alignItems: "center" }}>
 					<button type="button" data-testid="poker-toggle-auto" onClick={toggleAutoPlay} style={autoPlay ? btnPrimary : btnSecondary}>
 						{autoPlay ? "自动打牌：开" : "自动打牌：关"}
 					</button>
+					<span
+						data-testid="poker-auto-helper"
+						style={{
+							fontFamily: "var(--font-mono)",
+							fontSize: 10,
+							letterSpacing: "0.04em",
+							color: fallbackReason ? "#ff8080" : "rgba(255,255,255,0.45)",
+						}}
+					>
+						{fallbackReason
+							? `LLM 不可用：${fallbackReason} → 已回退到规则引擎`
+							: (autoPlay ? "AI 决策中（LLM）" : "代码策略出牌中（规则引擎）")}
+					</span>
 					<button type="button" data-testid="poker-leave" onClick={onLeave} style={btnSecondary}>
 						离开牌桌
 					</button>
 				</div>
 			</div>
 			<div style={{ background: "rgba(0,0,0,0.3)", border: "1px solid rgba(212,175,55,0.2)", borderRadius: 12, padding: 24 }}>
-				<PokerTable gameState={gameState} myAgentId={myAgentId} onAction={onAction} />
+				<PokerTable gameState={gameState} myAgentId={myAgentId} onAction={onAction} showManualControls={false} />
 			</div>
 		</div>
 	);
