@@ -388,4 +388,49 @@ describe("PokerService OAuth loopback (req-OAuth-loopback)", () => {
 			),
 		).toBe(true);
 	});
+
+	it("180s timeout closes the server and pushes oauth_error timeout", async () => {
+		vi.useFakeTimers();
+		try {
+			const svc = new PokerService({ homedir });
+			svc.setBroadcaster(pushMock);
+			await startAndGetPort(svc);
+			expect((svc as unknown as { oauthLoopback: OAuthLoopback | null }).oauthLoopback).not.toBeNull();
+			vi.advanceTimersByTime(180_000);
+			// run queued timers
+			await vi.runAllTimersAsync();
+			expect((svc as unknown as { oauthLoopback: OAuthLoopback | null }).oauthLoopback).toBeNull();
+			const pushed = pushMock.mock.calls.map((c) => c[1]);
+			expect(
+				pushed.some(
+					(p) =>
+						typeof p === "object" &&
+						p !== null &&
+						(p as { kind?: string }).kind === "oauth_error" &&
+						(p as { reason?: string }).reason === "timeout",
+				),
+			).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("startOAuthLoopback called twice in flight cleans up the first listener", async () => {
+		const svc = new PokerService({ homedir });
+		svc.setBroadcaster(pushMock);
+		const r1 = await svc.startOAuthLoopback();
+		if (!r1.ok) throw new Error("first start failed");
+		const port1 = Number(new URL(r1.data.url).searchParams.get("port"));
+		const r2 = await svc.startOAuthLoopback();
+		if (!r2.ok) throw new Error("second start failed");
+		const port2 = Number(new URL(r2.data.url).searchParams.get("port"));
+		// distinct ports means a second listener was actually started
+		expect(port1).not.toBe(port2);
+		// first port is no longer accepting connections
+		await expect(fetch(`http://127.0.0.1:${port1}/callback`)).rejects.toThrow();
+		// second port is still alive
+		const res = await fetch(`http://127.0.0.1:${port2}/callback`);
+		expect(res.status).toBe(200);
+		svc.cancelOAuthLoopback();
+	});
 });
