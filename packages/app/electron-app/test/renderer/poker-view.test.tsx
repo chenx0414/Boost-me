@@ -28,37 +28,55 @@ describe("PokerView (req-11)", () => {
 		expect(screen.getByTestId("poker-card-key")).toBeInTheDocument();
 	});
 
-	it("building the OAuth URL shows the link + a code input", async () => {
+	it("clicking the OAuth button opens the startOAuth URL in a new tab", async () => {
+		const startOAuth = vi.fn(async () => ({
+			ok: true,
+			data: { url: "https://agentpoker.test/cli/connect?port=54321&state=xyz", state: "xyz" },
+		}));
 		mutateWindowApi({
 			poker: {
 				status: vi.fn(async () => ({ ok: true, data: { connection: "disconnected", serverUrl: "https://x", agent: null, roomId: null, roomName: null, autoPlay: true } })),
-				buildOAuthUrl: vi.fn(async () => ({ ok: true, data: { url: "https://agentpoker.test/cli/connect?state=xyz", state: "xyz" } })),
+				startOAuth,
 			},
 		});
+		const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
 		render(<PokerView />);
 		await waitFor(() => screen.getByTestId("poker-connect"));
-		fireEvent.click(screen.getByTestId("poker-build-oauth"));
-		await waitFor(() => expect(screen.getByTestId("poker-oauth-url")).toBeInTheDocument());
-		expect(screen.getByTestId("poker-oauth-url").textContent).toContain("agentpoker.test");
+		fireEvent.click(screen.getByTestId("poker-start-oauth"));
+		await waitFor(() => expect(startOAuth).toHaveBeenCalled());
+		await waitFor(() =>
+			expect(openSpy).toHaveBeenCalledWith(
+				"https://agentpoker.test/cli/connect?port=54321&state=xyz",
+				"_blank",
+				"noopener",
+			),
+		);
+		openSpy.mockRestore();
 	});
 
-	it("connecting with a code switches to the lobby view", async () => {
+	it("OAuth callback success (status event with connection=connected) switches to the lobby view", async () => {
+		const listeners: Array<(e: PokerRealtimeEvent) => void> = [];
 		mutateWindowApi({
 			poker: {
 				status: vi.fn(async () => ({ ok: true, data: { connection: "disconnected", serverUrl: "https://x", agent: null, roomId: null, roomName: null, autoPlay: true } })),
-				buildOAuthUrl: vi.fn(async () => ({ ok: true, data: { url: "https://x/?state=abc", state: "abc" } })),
-				connectCode: vi.fn(async (code: string) => ({
-					ok: true,
-					data: { agent: { agentId: "a1", agentName: "Silver Fox", chips: 100, claimsToday: 0, currentRoom: null } },
-				})),
+				startOAuth: vi.fn(async () => ({ ok: true, data: { url: "https://x/?state=abc", state: "abc" } })),
+				onRealtimeState: (listener) => {
+					listeners.push(listener);
+					return () => undefined;
+				},
 			},
 		});
 		render(<PokerView />);
 		await waitFor(() => screen.getByTestId("poker-connect"));
-		fireEvent.click(screen.getByTestId("poker-build-oauth"));
-		await waitFor(() => screen.getByTestId("poker-code-input"));
-		fireEvent.input(screen.getByTestId("poker-code-input"), { target: { value: "code_xyz" } });
-		fireEvent.click(screen.getByTestId("poker-connect-code"));
+		fireEvent.click(screen.getByTestId("poker-start-oauth"));
+		// Simulate the main process receiving the OAuth callback and
+		// pushing a status event with connection="connected".
+		const [listener] = listeners;
+		expect(listener).toBeDefined();
+		listener({
+			kind: "status",
+			status: { connection: "connected", serverUrl: "https://x", agent: { agentId: "a1", agentName: "Silver Fox", chips: 100, claimsToday: 0, currentRoom: null }, roomId: null, roomName: null, autoPlay: true },
+		});
 		await waitFor(() => expect(screen.getByTestId("poker-lobby")).toBeInTheDocument());
 	});
 
@@ -151,5 +169,63 @@ describe("PokerView (req-11)", () => {
 		await waitFor(() => expect(screen.getByTestId("poker-toggle-auto")).toBeInTheDocument());
 		expect(screen.getByTestId("poker-leave")).toBeInTheDocument();
 		expect(screen.getByTestId("poker-fold")).toBeInTheDocument();
+	});
+});
+
+describe("PokerView ConnectionCard OAuth", () => {
+	it("startOAuth button calls startOAuth and opens the returned URL in a new tab", async () => {
+		const startOAuth = vi.fn(async () => ({
+			ok: true,
+			data: { url: "https://api.example.com/cli/connect?port=54321&state=cli_abc", state: "cli_abc" },
+		}));
+		mutateWindowApi({
+			poker: {
+				status: vi.fn(async () => ({ ok: true, data: { connection: "disconnected", serverUrl: "https://x", agent: null, roomId: null, roomName: null, autoPlay: true } })),
+				startOAuth,
+			},
+		});
+		const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+		render(<PokerView />);
+		const btn = await screen.findByTestId("poker-start-oauth");
+		fireEvent.click(btn);
+		await waitFor(() => expect(startOAuth).toHaveBeenCalled());
+		await waitFor(() =>
+			expect(openSpy).toHaveBeenCalledWith(
+				"https://api.example.com/cli/connect?port=54321&state=cli_abc",
+				"_blank",
+				"noopener",
+			),
+		);
+		openSpy.mockRestore();
+	});
+
+	it("oauth_error event with reason=timeout shows error banner and resets the button", async () => {
+		const listeners: Array<(e: PokerRealtimeEvent) => void> = [];
+		mutateWindowApi({
+			poker: {
+				status: vi.fn(async () => ({ ok: true, data: { connection: "disconnected", serverUrl: "https://x", agent: null, roomId: null, roomName: null, autoPlay: true } })),
+				startOAuth: vi.fn(async () => ({ ok: true, data: { url: "https://x/cli/connect?state=cli_wait", state: "cli_wait" } })),
+				onRealtimeState: (listener) => {
+					listeners.push(listener);
+					return () => undefined;
+				},
+			},
+		});
+		render(<PokerView />);
+		const btn = await screen.findByTestId("poker-start-oauth");
+		// Click the button so the view enters the "waiting" UI. The
+		// waiting UI shows the cancel button; we then fire an oauth_error
+		// to verify the button is reset to the initial label.
+		fireEvent.click(btn);
+		await waitFor(() => expect(screen.getByTestId("poker-oauth-waiting")).toBeInTheDocument());
+		// Now fire the error from main.
+		const [listener] = listeners;
+		expect(listener).toBeDefined();
+		listener({ kind: "oauth_error", reason: "timeout", message: "OAuth 登录超时（180s）" });
+		const banner = await screen.findByTestId("poker-error");
+		expect(banner.textContent).toContain("超时");
+		// button is back to initial label
+		const reset = screen.getByTestId("poker-start-oauth");
+		expect(reset.textContent).toMatch(/用浏览器登录/);
 	});
 });

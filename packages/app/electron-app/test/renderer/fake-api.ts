@@ -14,6 +14,7 @@ import type {
 	PokerConnectResult,
 	PokerGameStatePayload,
 	PokerJoinResult,
+	PokerOAuthStartResult,
 	PokerOAuthUrl,
 	PokerPlayResult,
 	PokerRealtimeEvent,
@@ -46,6 +47,8 @@ export interface FakeAgent {
 export interface FakePoker {
 	status?: () => Promise<ApiResult<PokerStatusPayload>>;
 	buildOAuthUrl?: () => Promise<ApiResult<PokerOAuthUrl>>;
+	startOAuth?: () => Promise<ApiResult<PokerOAuthStartResult>>;
+	oauthCancel?: () => Promise<ApiResult<true>>;
 	connectCode?: (code: string) => Promise<ApiResult<PokerConnectResult>>;
 	connectKey?: (secretKey: string) => Promise<ApiResult<PokerConnectResult>>;
 	disconnect?: () => Promise<ApiResult<true>>;
@@ -223,6 +226,8 @@ export function createFakeApi(options: FakeApiOptions = {}): FakeApi {
 	const pokerApi = {
 		status: poker.status ?? (async () => ok(DEFAULT_POKER_STATUS)),
 		buildOAuthUrl: poker.buildOAuthUrl ?? (async () => ok({ url: "https://autoptc.sohuno.com/cli/connect?state=test", state: "test" })),
+		startOAuth: poker.startOAuth ?? (async () => ok<PokerOAuthStartResult>({ url: "https://autoptc.sohuno.com/cli/connect?port=54321&state=cli_default", state: "cli_default" })),
+		oauthCancel: poker.oauthCancel ?? (async () => ok(true as const)),
 		connectCode: poker.connectCode ?? (async (code: string) => {
 			void code;
 			return ok<PokerConnectResult>({ agent: { agentId: "a1", agentName: "Me", chips: 1000, claimsToday: 0, currentRoom: null } });

@@ -18,13 +18,12 @@
  *     arrives within ~1s (POLL_INTERVAL_MS in PokerService).
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from "react";
+import { useCallback, useEffect, useMemo, useState, type JSX } from "react";
 import type {
 	PokerAuthSummary,
 	PokerClaimResult,
 	PokerGameStatePayload,
 	PokerJoinResult,
-	PokerOAuthUrl,
 	PokerStatusPayload,
 } from "../../shared/api";
 import type { PlayerAction, RoomInfo, StakeCategory } from "../../shared/poker/types";
@@ -49,8 +48,6 @@ const SAMPLE_BG = {
 export function PokerView({ initialView, onBackToAgent }: PokerViewProps): JSX.Element {
 	const [status, setStatus] = useState<PokerStatusPayload | null>(null);
 	const [view, setView] = useState<View>(initialView ?? "connect");
-	const [oauthUrl, setOauthUrl] = useState<PokerOAuthUrl | null>(null);
-	const [code, setCode] = useState("");
 	const [skInput, setSkInput] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -59,6 +56,7 @@ export function PokerView({ initialView, onBackToAgent }: PokerViewProps): JSX.E
 	const [gameState, setGameState] = useState<PokerGameStatePayload | null>(null);
 	const [lastDecision, setLastDecision] = useState<{ action: PlayerAction; reason: string } | null>(null);
 	const [autoPlay, setAutoPlay] = useState(true);
+	const [oauthWaiting, setOauthWaiting] = useState(false);
 
 	// Hydrate status on mount + subscribe to realtime pushes.
 	useEffect(() => {
@@ -83,30 +81,51 @@ export function PokerView({ initialView, onBackToAgent }: PokerViewProps): JSX.E
 			} else if (event.kind === "status") {
 				setStatus(event.status);
 				setAutoPlay(event.status.autoPlay);
+				setOauthWaiting(false);
+				if (event.status.connection === "connected" && !event.status.roomId) {
+					setView("lobby");
+				}
+			} else if (event.kind === "oauth_state") {
+				// waiting: button is already disabled, nothing to do.
+				// cancelled: drop out of the waiting UI.
+				if (event.phase === "cancelled") setOauthWaiting(false);
+			} else if (event.kind === "oauth_error") {
+				setOauthWaiting(false);
+				setError(`OAuth 登录失败: ${event.message}`);
 			}
 		});
 		return unsubscribe;
 	}, []);
 
-	const buildOAuth = useCallback(async () => {
-		const r = await window.api.poker.buildOAuthUrl();
-		if (r.ok) setOauthUrl(r.data);
-		else setError(r.error);
+	const startOAuth = useCallback(async () => {
+		setError(null);
+		setOauthWaiting(true);
+		const r = await window.api.poker.startOAuth();
+		if (!r.ok) {
+			setOauthWaiting(false);
+			setError(r.error);
+			return;
+		}
+		// Open the URL in a new tab. If pop-up is blocked, copy to
+		// clipboard and surface a hint. The actual transition to
+		// lobby happens when main pushes { kind: "status", ... } via
+		// onRealtimeState once the OAuth callback completes.
+		const opened = window.open(r.data.url, "_blank", "noopener");
+		if (!opened) {
+			try {
+				await navigator.clipboard.writeText(r.data.url);
+			} catch {
+				// Clipboard may not be available in some contexts.
+			}
+			setError("浏览器拦截了弹窗，链接已复制到剪贴板，请粘贴到浏览器打开。");
+			setOauthWaiting(false);
+		}
 	}, []);
 
-	const connectWithCode = useCallback(async () => {
-		if (code.trim().length === 0) return;
-		setBusy(true);
-		setError(null);
-		const r = await window.api.poker.connectCode(code.trim());
-		setBusy(false);
-		if (r.ok) {
-			setCode("");
-			setView("lobby");
-		} else {
-			setError(r.error);
-		}
-	}, [code]);
+	const cancelOAuth = useCallback(async () => {
+		await window.api.poker.oauthCancel();
+		setOauthWaiting(false);
+	}, []);
 
 	const connectWithSk = useCallback(async () => {
 		if (skInput.trim().length === 0) return;
@@ -232,14 +251,11 @@ export function PokerView({ initialView, onBackToAgent }: PokerViewProps): JSX.E
 			) : null}
 
 			{view === "connect" ? <ConnectionCard
-				oauthUrl={oauthUrl}
-				code={code}
-				setCode={setCode}
 				skInput={skInput}
 				setSkInput={setSkInput}
-				busy={busy}
-				onBuildOAuth={() => void buildOAuth()}
-				onConnectCode={() => void connectWithCode()}
+				busy={busy || oauthWaiting}
+				onStartOAuth={() => void startOAuth()}
+				onCancelOAuth={() => void cancelOAuth()}
 				onConnectSk={() => void connectWithSk()}
 			/> : null}
 
@@ -270,55 +286,33 @@ export function PokerView({ initialView, onBackToAgent }: PokerViewProps): JSX.E
 // ========================================================================
 
 interface ConnectionCardProps {
-	oauthUrl: PokerOAuthUrl | null;
-	code: string;
-	setCode: (s: string) => void;
 	skInput: string;
 	setSkInput: (s: string) => void;
 	busy: boolean;
-	onBuildOAuth: () => void;
-	onConnectCode: () => void;
+	onStartOAuth: () => void;
+	onCancelOAuth: () => void;
 	onConnectSk: () => void;
 }
 
-function ConnectionCard({ oauthUrl, code, setCode, skInput, setSkInput, busy, onBuildOAuth, onConnectCode, onConnectSk }: ConnectionCardProps) {
-	const codeRef = useRef<HTMLInputElement>(null);
+function ConnectionCard({ skInput, setSkInput, busy, onStartOAuth, onCancelOAuth, onConnectSk }: ConnectionCardProps) {
 	return (
 		<div className="poker-connect" data-testid="poker-connect" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
 			<Card title="1) OAuth 登录" testId="poker-card-oauth">
-				<p style={helpText}>首次连接？点下方按钮生成一次性 OAuth 链接，在浏览器里登录 agentpoker 拿到一次性 code，复制回来贴上。</p>
-				<button type="button" data-testid="poker-build-oauth" onClick={onBuildOAuth} style={btnPrimary}>
-					生成登录链接
-				</button>
-				{oauthUrl ? (
-					<div style={{ marginTop: 16, fontFamily: "var(--font-mono)", fontSize: 12, color: "rgba(255,255,255,0.7)" }}>
-						<div style={{ marginBottom: 8 }}>在浏览器里打开：</div>
-						<div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-							<code data-testid="poker-oauth-url" style={{ flex: 1, background: "rgba(0,0,0,0.4)", padding: "6px 10px", borderRadius: 4, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "rgba(212,175,55,0.9)" }}>
-								{oauthUrl.url}
-							</code>
-							<button type="button" data-testid="poker-copy-oauth" onClick={() => { void navigator.clipboard.writeText(oauthUrl.url); }} style={btnSecondary}>
-								复制
-							</button>
+				<p style={helpText}>点下方按钮在系统浏览器里打开 agentpoker 登录页，登录后会自动回到 Boost-me。</p>
+				{!busy ? (
+					<button type="button" data-testid="poker-start-oauth" onClick={onStartOAuth} style={btnPrimary}>
+						用浏览器登录 agentpoker
+					</button>
+				) : (
+					<div data-testid="poker-oauth-waiting" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+						<div style={{ color: "rgba(212,175,55,0.85)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
+							正在浏览器里等待登录…（180s 超时）
 						</div>
-						<div style={{ marginTop: 16 }}>
-							<label htmlFor="poker-code" style={labelStyle}>一次性 code</label>
-							<input
-								ref={codeRef}
-								id="poker-code"
-								data-testid="poker-code-input"
-								type="text"
-								value={code}
-								onChange={(e) => setCode(e.target.value)}
-								placeholder="cli_xxxxxxxx 或一次性 code"
-								style={inputStyle}
-							/>
-							<button type="button" data-testid="poker-connect-code" onClick={onConnectCode} disabled={busy || code.trim().length === 0} style={{ ...btnPrimary, marginTop: 12 }}>
-								{busy ? "连接中…" : "用 code 连接"}
-							</button>
-						</div>
+						<button type="button" data-testid="poker-oauth-cancel" onClick={onCancelOAuth} style={btnSecondary}>
+							取消
+						</button>
 					</div>
-				) : null}
+				)}
 			</Card>
 
 			<Card title="2) 粘贴 sk_" testId="poker-card-key">
