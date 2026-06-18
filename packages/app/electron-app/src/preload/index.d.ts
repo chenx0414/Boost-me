@@ -5,7 +5,7 @@
  * lets the renderer code reference `window.api` with full type safety.
  */
 
-import type { AgentFilesReadResult, AgentFilesWriteResult, AgentListPayload, ApiResult, ChatMessage, ChatUpdateEvent, LlmConfigSnapshot, PiStatus, PingResultPayload, PokerAuthSummary, PokerClaimResult, PokerConnectResult, PokerGameStatePayload, PokerJoinResult, PokerOAuthUrl, PokerPlayResult, PokerRealtimeEvent, PokerRoomsResult, PokerStatusPayload, ProviderUpsertInput, SessionId, SessionInfo, UserSoulReadResult } from "../shared/api";
+import type { AgentFilesReadResult, AgentFilesWriteResult, AgentListPayload, ApiResult, ChatMessage, ChatUpdateEvent, LlmConfigSnapshot, PiStatus, PingResultPayload, PokerAuthSummary, PokerClaimResult, PokerConnectResult, PokerGameStatePayload, PokerJoinResult, PokerOAuthStartResult, PokerOAuthUrl, PokerPlayResult, PokerRealtimeEvent, PokerRoomsResult, PokerStatusPayload, ProviderUpsertInput, SessionId, SessionInfo, UserSoulReadResult } from "../shared/api";
 
 export interface BoostApi {
 	session: {
@@ -42,6 +42,8 @@ export interface BoostApi {
 	poker: {
 		status(): Promise<ApiResult<PokerStatusPayload>>;
 		buildOAuthUrl(): Promise<ApiResult<PokerOAuthUrl>>;
+		startOAuth(): Promise<ApiResult<PokerOAuthStartResult>>;
+		oauthCancel(): Promise<ApiResult<true>>;
 		connectCode(code: string): Promise<ApiResult<PokerConnectResult>>;
 		connectKey(secretKey: string): Promise<ApiResult<PokerConnectResult>>;
 		disconnect(): Promise<ApiResult<true>>;

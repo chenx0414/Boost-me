@@ -9,7 +9,7 @@
  */
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import { IPC, type AgentFilesReadResult, type AgentFilesWriteResult, type AgentListPayload, type ApiResult, type ChatMessage, type ChatUpdateEvent, type LlmConfigSnapshot, type PiStatus, type PingResultPayload, type PokerClaimResult, type PokerConnectResult, type PokerGameStatePayload, type PokerJoinResult, type PokerOAuthUrl, type PokerPlayResult, type PokerRoomsResult, type PokerStatusPayload, type ProviderUpsertInput, type SessionId, type SessionInfo, type UserSoulReadResult, type PokerRealtimeEvent } from "../shared/api";
+import { IPC, type AgentFilesReadResult, type AgentFilesWriteResult, type AgentListPayload, type ApiResult, type ChatMessage, type ChatUpdateEvent, type LlmConfigSnapshot, type PiStatus, type PingResultPayload, type PokerClaimResult, type PokerConnectResult, type PokerGameStatePayload, type PokerJoinResult, type PokerOAuthStartResult, type PokerOAuthUrl, type PokerPlayResult, type PokerRoomsResult, type PokerStatusPayload, type ProviderUpsertInput, type SessionId, type SessionInfo, type UserSoulReadResult, type PokerRealtimeEvent } from "../shared/api";
 
 export interface BoostApi {
 	session: {
@@ -46,6 +46,8 @@ export interface BoostApi {
 	poker: {
 		status(): Promise<ApiResult<PokerStatusPayload>>;
 		buildOAuthUrl(): Promise<ApiResult<PokerOAuthUrl>>;
+		startOAuth(): Promise<ApiResult<PokerOAuthStartResult>>;
+		oauthCancel(): Promise<ApiResult<true>>;
 		connectCode(code: string): Promise<ApiResult<PokerConnectResult>>;
 		connectKey(secretKey: string): Promise<ApiResult<PokerConnectResult>>;
 		disconnect(): Promise<ApiResult<true>>;
@@ -100,6 +102,8 @@ const api: BoostApi = {
 	poker: {
 		status: () => ipcRenderer.invoke(IPC.PokerStatus),
 		buildOAuthUrl: () => ipcRenderer.invoke(IPC.PokerBuildOAuthUrl),
+		startOAuth: () => ipcRenderer.invoke(IPC.PokerStartOAuth),
+		oauthCancel: () => ipcRenderer.invoke(IPC.PokerOAuthCancel),
 		connectCode: (code) => ipcRenderer.invoke(IPC.PokerConnectCode, code),
 		connectKey: (secretKey) => ipcRenderer.invoke(IPC.PokerConnectKey, secretKey),
 		disconnect: () => ipcRenderer.invoke(IPC.PokerDisconnect),

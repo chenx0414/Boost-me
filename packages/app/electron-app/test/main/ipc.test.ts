@@ -322,6 +322,8 @@ describe("USER.md / SOUL.md IPC (req-8)", () => {
 		const channels: Array<[string, unknown[], RegExp]> = [
 			[IPC.PokerStatus, [], /not configured/],
 			[IPC.PokerBuildOAuthUrl, [], /not configured/],
+			[IPC.PokerStartOAuth, [], /not configured/],
+			[IPC.PokerOAuthCancel, [], /not configured/],
 			[IPC.PokerConnectCode, ["code_xyz"], /not configured/],
 			[IPC.PokerConnectKey, ["sk_x"], /not configured/],
 			[IPC.PokerDisconnect, [], /not configured/],
