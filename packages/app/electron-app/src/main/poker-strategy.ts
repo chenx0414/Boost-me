@@ -23,6 +23,7 @@
  *     improvement justifies the latency.
  */
 
+import type { AsyncAutoDecide } from "./poker-llm";
 import type { Card, ClientGameStateWithYou, PlayerAction } from "../shared/poker/types";
 
 export type PlayStyle = "tight-aggressive" | "tight-passive" | "loose-aggressive" | "loose-passive";
@@ -395,3 +396,5 @@ export function explain(state: ClientGameStateWithYou, soul: ParsedSoul): string
 
 // Re-export for tests
 export const __test__ = { preflopHandTier, evaluateHand, parseSoul, decide };
+
+export const decideAsync: AsyncAutoDecide = async (state, soul) => decide(state, soul);
