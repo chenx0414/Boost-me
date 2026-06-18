@@ -15,10 +15,12 @@
 
 先阅读：
 - @docs/goal存档/ 下的过往 goal
+- @docs/goal存档/memory-runtime/ 下的过往 goal
 - @docs/implementation-notes.html
 - @docs/d-reports/
 - @docs/handoff/ 的交接文档
 - @docs/spec/ 下的设计文档
+- @docs/superpowers/plans
 - 下面的 `### 其他背景知识` 
 来获取充足的相关上下文，再完成以下需求：
 
@@ -39,7 +41,8 @@
 
 1. OpenClaw 源码位于 `/Users/xzc/Downloads/Boost-me依赖/openclaw-main` 
 2. 老 boost-me 源码位于 `/Users/xzc/Downloads/boost-me` 
-3. Pi 相关文档：
+3. TencentDB-Agent-Memory 源码位于 `/Users/macmini/workspace/Boost-me依赖/TencentDB-Agent-Memory-main` 
+4. Pi 相关文档：
 	- 主文档：packages/coding-agent/README.md
 	- 附加文档：/packages/coding-agent/docs/
 	- 示例：/packages/coding-agent/examples/（扩展、自定义工具、SDK）

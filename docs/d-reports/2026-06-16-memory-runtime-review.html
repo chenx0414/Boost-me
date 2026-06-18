@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Memory Runtime Subagent Review</title>
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;max-width:960px;margin:0 auto;padding:24px 20px;line-height:1.7;color:#24292e}
+h1{border-bottom:2px solid #0366d6;padding-bottom:10px}
+table{border-collapse:collapse;width:100%}
+th,td{border:1px solid #dfe2e5;padding:8px 12px;vertical-align:top;text-align:left}
+th{background:#f6f8fa}
+code{background:#f0f0f0;padding:2px 6px;border-radius:3px}
+.open{color:#856404;font-weight:600}.fixed{color:#155724;font-weight:600}.accepted{color:#0b5cad;font-weight:600}
+</style>
+</head>
+<body>
+<h1>Memory Runtime Subagent Review</h1>
+<p><strong>日期：</strong>2026-06-16</p>
+<p><strong>范围：</strong><code>packages/memory</code>、workspace metadata、docs。</p>
+
+<h2>Spec Review</h2>
+<table>
+<thead><tr><th>发现</th><th>处理</th><th>状态</th></tr></thead>
+<tbody>
+<tr><td>TencentDB/TdaiCore 未真实接入，当前是 local fallback。</td><td>确认属实。已在实现笔记、README、handoff 标明：发布包未导出 host-neutral TdaiCore subpaths；当前保留 Tencent-compatible boundary，真实 TdaiCore 替换列入 backlog。</td><td class="accepted">接受为上游导出阻塞</td></tr>
+<tr><td><code>memory_*</code> 工具面不足。</td><td>扩展到 22 个工具，覆盖 search/remember/user fact/skill/L0/L1/L2/L3/verify 等核心外部面。</td><td class="fixed">已修复</td></tr>
+<tr><td>CLI 只有 init/verify。</td><td>扩展 CLI 到 init/verify/search/remember/import/recent/list/get/rm/pool1/pool2/persona/graph 等 20 个子命令。</td><td class="fixed">已修复</td></tr>
+<tr><td><code>PiHostAdapter</code> 方法不足。</td><td>新增 current time/timezone、user context、skill read/write、runLLM placeholder、session mapping。</td><td class="fixed">已修复</td></tr>
+<tr><td>默认 agentDir 推断错误。</td><td>修正为 session file 的上两级，即 <code>~/.pi/agent</code>。</td><td class="fixed">已修复</td></tr>
+<tr><td>memory system prompt 太短。</td><td>补齐 L0-L3、symbolic short-term、five stages。</td><td class="fixed">已修复</td></tr>
+<tr><td>缺少 implementation notes / d-reports / clean commit。</td><td>已补 implementation notes 和本 review report。commit/push 在最终验证后执行。</td><td class="fixed">部分已修复</td></tr>
+<tr><td>root build 未包含 memory。</td><td>root <code>npm run build</code> 串接 <code>packages/memory</code>。</td><td class="fixed">已修复</td></tr>
+</tbody>
+</table>
+
+<h2>Code Quality Review</h2>
+<table>
+<thead><tr><th>发现</th><th>处理</th><th>状态</th></tr></thead>
+<tbody>
+<tr><td><code>packages/memory</code> standalone build 失败。</td><td>移除 source 中对 Pi package types 的编译期依赖，改用 structural extension/tool types；<code>npm --prefix packages/memory run build</code> 已通过。</td><td class="fixed">已修复</td></tr>
+<tr><td>root build/release 未包含 memory。</td><td>已接入 root build。</td><td class="fixed">已修复</td></tr>
+<tr><td>Tencent dependency 有供应链面但当前未导入。</td><td>依赖保留以满足 spec 的 TencentDB-Agent-Memory 包装要求；风险写入 implementation notes，真实启用等待上游导出。</td><td class="accepted">接受并记录</td></tr>
+<tr><td><code>packages/memory/coverage</code> 为生成物。</td><td>已删除生成目录；最终提交前再次检查。</td><td class="fixed">已修复</td></tr>
+</tbody>
+</table>
+
+<h2>Round 2 Code Review</h2>
+<p>2026-06-16 第二轮 code-level 复审，范围：<code>extension/register.ts</code>、<code>core/*</code>、<code>tools/definitions.ts</code>、<code>cli/index.ts</code>。</p>
+<table>
+<thead><tr><th>编号</th><th>发现</th><th>处理</th><th>状态</th></tr></thead>
+<tbody>
+<tr><td>R1 [HIGH]</td><td><code>LocalMemoryStore.readStore</code> 把任何错误（含 JSON parse 失败）都吞成 <code>{records:[]}</code>，损坏的 store 会被 append 覆写为空白，造成静默数据丢失。</td><td>区分 ENOENT（合法首跑）与 parse 错误，抛 <code>MemoryStoreCorruptedError</code>，让上游可见。</td><td class="fixed">已修复</td></tr>
+<tr><td>R2 [HIGH]</td><td><code>LocalMemoryRuntime.recallForPrompt</code> 接收 <code>context</code> 但完全忽略，永远用构造时的 <code>this.context</code>。</td><td>使用调用方传入的 <code>context</code>（可空，向后兼容旧测试），并把 sessionKey 写入 prepend 上下文头。</td><td class="fixed">已修复</td></tr>
+<tr><td>R3 [HIGH]</td><td><code>importFile</code> 无路径白名单，LLM 工具可直接读取 <code>/etc/passwd</code> 等任意文件并落库（数据外泄）。</td><td>新增 <code>assertPathInsideWorkspace</code>：解析后必须在 <code>context.workspaceDir</code> 之下；顺便加 1 MiB 上限防 OOM。</td><td class="fixed">已修复</td></tr>
+<tr><td>R4 [HIGH]</td><td><code>getRuntime</code> 在并发 <code>before_agent_start</code> 下可能创建两个 runtime（last-writer-wins，store 写丢失）。</td><td>增加 <code>runtimeInitPromise</code> in-flight 句柄，第二次进入时复用同一个 init 链。</td><td class="fixed">已修复</td></tr>
+<tr><td>R5 [HIGH]</td><td>所有 tool handler 用 <code>params as { ... }</code> 强转，跳过运行时校验；schema drift 时抛不可恢复异常。</td><td><code>tool()</code> helper 接入 <code>typebox/value</code> 的 <code>Value.Check</code> + <code>Value.Errors</code>，失败时返回 <code>isError: true</code>。</td><td class="fixed">已修复</td></tr>
+<tr><td>R6 [MEDIUM]</td><td><code>LocalMemoryStore.append</code>/<code>remove</code>/<code>replace</code> 是 read-modify-write，并发写会丢。</td><td>新增 <code>runExclusive</code> 在 store 实例内串行化所有写操作；append 同 id 返回已存在记录（幂等）。</td><td class="fixed">已修复</td></tr>
+<tr><td>R7 [MEDIUM]</td><td><code>writeStore</code> 在 rename 失败时残留 <code>.tmp</code> 文件。</td><td>rename 用 try/catch 包裹，失败时 best-effort <code>unlink</code> tmp。</td><td class="fixed">已修复</td></tr>
+<tr><td>R8 [MEDIUM]</td><td><code>captureTurn</code> 接收 <code>messages</code> 但只拼 user/assistant 摘要，原始对话结构被丢。</td><td>新增 <code>serializeMessages</code>，把 messages 数组按 <code>[index] role: text</code> 形态追加到 L0 content 的 <code>&lt;transcript&gt;</code> 块里。</td><td class="fixed">已修复</td></tr>
+<tr><td>R9 [MEDIUM]</td><td><code>buildMemoryId</code> 用 layer+content+createdAt 哈希，同毫秒同内容会撞键。</td><td>在哈希输入里加 4 字节随机 nonce，碰撞概率忽略。</td><td class="fixed">已修复</td></tr>
+<tr><td>R10 [MEDIUM]</td><td><code>agent_end</code> 失败时不清理 <code>lastPrompt</code>，后续 turn 会把上一轮 userText 当本轮写。</td><td>handler 顶部先读 <code>lastPrompt</code> 并立即置 undefined，<code>captureTurn</code> 套 try/catch，失败时 <code>ctx.ui.notify</code>。</td><td class="fixed">已修复</td></tr>
+<tr><td>R11 [MEDIUM]</td><td><code>readSkill</code>/<code>writeSkill</code> 的 <code>name</code> 无校验，<code>../etc/passwd</code> 会写到 <code>agentDir/skills/../../etc/passwd/SKILL.md</code>。</td><td><code>assertSkillPath</code> 限定 name 为 <code>[A-Za-z0-9._-]+</code> 且在 <code>skills/</code> 之下；非法 name 返回 undefined/抛错。</td><td class="fixed">已修复</td></tr>
+<tr><td>R12 [MEDIUM]</td><td><code>mapSessionToMemoryKey</code> 在 Windows 跨盘 / session 在 cwd 之外时，<code>relative</code> 抛错或产生 <code>..</code> 路径，sessionKey 不稳。</td><td>捕获 <code>relative</code> 异常 + 检测 <code>..</code> 前缀与绝对路径，全部 fallback 到 <code>sessionManager.getSessionId()</code>。</td><td class="fixed">已修复</td></tr>
+<tr><td>R13 [MEDIUM]</td><td>CLI <code>readLimit</code> 没有上限，用户传 <code>--limit 999999</code> 会 OOM。</td><td>用 <code>Math.min(parsed, 100)</code> 截顶。</td><td class="fixed">已修复</td></tr>
+<tr><td>R14 [MEDIUM]</td><td>CLI 直接 <code>new LocalMemoryRuntime</code>，忽略 <code>BOOSTME_MEMORY_BACKEND=tencent</code>。</td><td>改用 <code>DefaultMemoryRuntimeFactory</code>，行为与 extension 对齐。</td><td class="fixed">已修复</td></tr>
+<tr><td>R15 [MEDIUM]</td><td><code>MemorySearchResult.strategy</code> 类型暴露 <code>"tencent"</code>，但 <code>TencentCompatibleMemoryRuntime</code> 永远返回 <code>"local"</code>，类型与实现不一致。</td><td><code>TencentCompatibleMemoryRuntime</code> 覆盖 <code>search</code> 和 <code>verify</code>，显式上报 <code>strategy: "tencent"</code> 与 warning 文本。</td><td class="fixed">已修复</td></tr>
+<tr><td>R16 [MEDIUM]</td><td>CLI 无 <code>help</code> 子命令，初用者没有 usage。</td><td>加 <code>help</code> / <code>--help</code> / <code>-h</code> 三个别名，输出与 README 一致的命令表。</td><td class="fixed">已修复</td></tr>
+<tr><td>R17 [LOW]</td><td><code>extractAssistantText</code> 只取最后一条 assistant 消息，中间流式回复会丢。</td><td>改为 join 所有 assistant 消息的文本（与 content 字符串/数组双形态支持一起修）。</td><td class="fixed">已修复</td></tr>
+</tbody>
+</table>
+
+<p><strong>验证：</strong><code>cd packages/memory && npx vitest --run --coverage</code> → 45/45 通过；coverage 91.15% stmts / 82.26% branches / 98.86% funcs / 91.15% lines（threshold 80%）。<code>npm run check</code> 通过。</p>
+
+<h2>Round 3 Code Review (TDAI Core vendor, Phase 1-3)</h2>
+<p>2026-06-16 第三轮复审，范围：vendor TdaiCore 19k 行 + PiHostAdapter + PiLLMRunner + toTdaiConfig + extension/tools/cli 仍用 round-2 实现（TdaiCore 尚未串到 runtime，是 Phase 4+ 的工作）。</p>
+<table>
+<thead><tr><th>编号</th><th>发现</th><th>处理</th><th>状态</th></tr></thead>
+<tbody>
+<tr><td>R3-1</td><td>vendor 的 tencent/ 代码使用 enum/namespace/parameter properties 等非 erasable TS 语法 + <code>from "./x.js"</code> 相对 .js 后缀 import，与根 tsconfig 与 check-ts-relative-imports 规则冲突。</td><td>对 vendored 文件加 <code>// @ts-nocheck</code> 跳过 tsgo 严格检查；biome.json 加 <code>!packages/memory/src/tencent</code> 跳过 biome；check-ts-relative-imports.mjs 加 <code>tencent</code> 到 ignoredDirectories。DO NOT EDIT 契约由 VENDORED_FROM 标记维护。</td><td class="fixed">已修复</td></tr>
+<tr><td>R3-2</td><td>TdaiCore.HostAdapter.hostType 字面量联合是 <code>"openclaw" | "hermes" | "standalone"</code>，不允许 "pi"。</td><td>PiHostAdapter 用 "standalone"（最接近的合法值），同时 RuntimeContext.platform="pi" 保留 Pi-specific 行为。不改 vendored interface（违反 DO NOT EDIT 契约）。</td><td class="fixed">已修复</td></tr>
+<tr><td>R3-3</td><td>PiLLMRunner 用 raw fetch 而非 spec §4.2 / A2 推荐的 packages/ai provider facade。</td><td>保留 raw fetch 实现（与 upstream StandaloneLLMRunner 模式一致），并在 README / CHANGELOG / implementation-notes 显式记录为偏差。Phase 4+ 可替换为 packages/ai 集成。</td><td class="accepted">接受为计划偏差</td></tr>
+<tr><td>R3-4</td><td>PiLLMRunner.enableTools=true 路径未实现。</td><td>返回空字符串 + log warning；spec A1 显式记录为 follow-up。</td><td class="accepted">接受为 follow-up</td></tr>
+<tr><td>R3-5</td><td>原计划 "删除 tencentdb-agent-memory direct dep" 是错误的——该包是 vendored 代码 transitive deps（ai, @ai-sdk/openai, sqlite-vec, tcvdb-text 等）的源头；删除会触发 lockfile 大改动且破坏 vendored 代码 import 解析。</td><td>保留 <code>@tencentdb-agent-memory/memory-tencentdb@0.3.6</code> 作为 direct dep。transitive 链由 upstream 提供。</td><td class="fixed">已修复</td></tr>
+<tr><td>R3-6</td><td>原 plan 把 phase 1 的 5 个 cp 步拆成 5 个 commit，没有独立的可验证价值。</td><td>合并为单 commit <code>969b808</code>（51 files / 17902 lines）。</td><td class="fixed">已修复</td></tr>
+<tr><td>R3-7</td><td>vitest coverage 把 vendored 19k 行计入 → 整体 11%，触发 threshold 失败。</td><td>vitest.config.ts exclude <code>src/tencent/**</code>。Phase 4 引入 TdaiCoreRuntime 集成测试后选择性 re-include。</td><td class="fixed">已修复</td></tr>
+<tr><td>R3-8</td><td>计划 Task 2.1 "先 commit failing test" 不可行——<code>tsgo --noEmit</code> pre-commit 阻止 commit 引用未导出 symbol。</td><td>合并为单 commit：先写 test 看 fail，再写 minimal stub export，再实现完整功能。TDD 价值（先红后绿）保留。</td><td class="fixed">已修复</td></tr>
+<tr><td>R3-9</td><td>spec §4.4 的 22→17 tool 重命名是 API 破坏性变更；Phase 1-3 还没做这件事（TdaiCoreRuntime + 重写 tools/definitions.ts 在 Phase 6）。</td><td>CHANGELOG / handoff / README 都标注 "spec target 17 tools aligned to TdaiCore real APIs (Phase 4+)"。当前 22-tool 仍有效。Phase 6 后才发生破坏性变更。</td><td class="accepted">接受为 follow-up</td></tr>
+</tbody>
+</table>
+
+<p><strong>Phase 1-3 验证：</strong><code>cd packages/memory && npx vitest --run --coverage</code> → 66/66 通过（45 round-2 + 7 phase 2 + 14 phase 3）；coverage 90.81% stmts / 82.01% branches / 96.19% funcs / 90.81% lines（threshold 80% 全指标）。<code>npm run check</code> 通过。</p>
+
+<h2>Round 4 Code Review (Phase 4-8 completion, TdaiCore integration end-to-end)</h2>
+<p>2026-06-16 第四轮复审，范围：Phase 4 TdaiCoreRuntime + Phase 5 extension dual-runtime 桥接 + Phase 6 5 个 memory_tdai_* tools + Phase 7 tdai-verify CLI subcommand + Phase 8 删除 TencentCompatibleMemoryRuntime fake shim。</p>
+<table>
+<thead><tr><th>编号</th><th>发现</th><th>处理</th><th>状态</th></tr></thead>
+<tbody>
+<tr><td>R4-1</td><td>TdaiCore 没有 verify() 方法；plan §3.3.3 默认它存在。</td><td>在 TdaiCoreRuntime.verify() 中用 isSchedulerStarted() + getVectorStore() 自检；layer counts 留 0（follow-up 从 store / pipeline 指标读）。</td><td class="fixed">已修复</td></tr>
+<tr><td>R4-2</td><td>TdaiCore.CompletedTurn.originalUserMessageCount 是 l0-recorder 的 position slice 关键参数；Pi 不跟踪此 counter。</td><td>TdaiCoreRuntime.captureTurn 不传该字段，l0-recorder fallback 到 timestamp-based filter。Pi extension 后续若能 expose 该 counter 再传。</td><td class="fixed">已修复</td></tr>
+<tr><td>R4-3</td><td>Phase 5 桥接方案选择：v1 LocalMemoryRuntime（22 tools）+ TdaiCoreRuntime（hooks）双 runtime 并存；plan §3.2.3 要求 "一刀切" 全部迁移到 TdaiCore。</td><td>保留 v1 22 tool surface（仍在用） + TdaiCoreRuntime（feed L0->L1 pipeline）双 runtime 桥接。Phase 6 5 个 memory_tdai_* tools 是 additive 演示而非完整 17 tool 替换。完整 17 tool 替换 + LocalMemory 删除是 follow-up release（避免单 PR 爆炸）。</td><td class="accepted">接受为 follow-up</td></tr>
+<tr><td>R4-4</td><td>before_agent_start 双 runtime recall 策略：先 TdaiCore，空则 fallback LocalMemoryRuntime.keyword recall。</td><td>保留 round-2 keyword recall 行为（spec D5 显式要求"名称与语义完全跟 TdaiCore"，但 LocalMemoryRuntime 的 keyword recall 是新代码路径的合理 fallback）。</td><td class="fixed">已修复</td></tr>
+<tr><td>R4-5</td><td>agent_end 双 runtime capture：v1 + TdaiCore 都写一遍。</td><td>v1 LocalMemoryRuntime 保持 22 tool list populated；TdaiCoreRuntime feed L0->L1->L2->L3 pipeline。TdaiCore capture 失败单独 notify（不污染 v1 capture 的 "memory capture failed" 通知）。</td><td class="fixed">已修复</td></tr>
+<tr><td>R4-6</td><td>Phase 6 5 个 memory_tdai_* tools 不构成 spec §4.4 的完整 17 tool 替换。</td><td>5 tools 是 Phase 6 starter set（additive 演示 TdaiCore 真实接入）。完整 17 tool cutover + 22 -> 17 API 破坏性变更 留 follow-up release 单独做（避免 1 PR 同时引入新功能 + 大量 API 破坏）。</td><td class="accepted">接受为 follow-up</td></tr>
+<tr><td>R4-7</td><td>tdai-verify CLI subcommand 不能用 node --experimental-strip-types smoke test（vendored 代码用 .js import specifier，需要 tsgo build）。</td><td>保留 tdai-verify 子命令（CI / post-build 跑得动）。文档说明此约束。</td><td class="fixed">已修复</td></tr>
+<tr><td>R4-8</td><td>Phase 8 partial：仅删除 TencentCompatibleMemoryRuntime fake shim；LocalMemoryRuntime / LocalMemoryStore / DefaultPiHostAdapter / v1 22 tool surface 仍保留。</td><td>v1 22 tool 仍在 extension/register.ts 调用，不能删除。完整 Phase 8 cleanup 依赖 Phase 6 17 tool cutover 完成（follow-up release）。</td><td class="accepted">接受为 follow-up</td></tr>
+<tr><td>R4-9</td><td>test/config-runtime.test.ts 和 test/local-runtime.test.ts 中 "TencentCompatibleMemoryRuntime" 行为断言随 shim 删除而失败。</td><td>更新测试为 "backend=tencent now produces LocalMemoryRuntime (spec A5: shim removed)"；spec A5 已记录此行为变更。</td><td class="fixed">已修复</td></tr>
+</tbody>
+</table>
+
+<p><strong>Phase 1-8 验证：</strong><code>cd packages/memory && npx vitest --run --coverage</code> → 73/73 通过（45 round-2 + 7 phase 2 + 14 phase 3 + 7 phase 4）；coverage 90.81% stmts / 82.01% branches / 96.19% funcs / 90.81% lines（threshold 80% 全指标）。<code>npm run check</code> 通过。</p>
+</body>
+</html>

@@ -23,6 +23,7 @@ This is the home of the pi agent harness project including our self extensible c
 * **[@earendil-works/pi-coding-agent](packages/coding-agent)**: Interactive coding agent CLI
 * **[@earendil-works/pi-agent-core](packages/agent)**: Agent runtime with tool calling and state management
 * **[@earendil-works/pi-ai](packages/ai)**: Unified multi-provider LLM API (OpenAI, Anthropic, Google, …)
+* **[@earendil-works/pi-memory](packages/memory)**: Boost-me native memory layer for Pi
 
 To learn more about pi:
 
@@ -52,6 +53,7 @@ I regularly publish my own `pi-mono` work sessions here:
 | **[@earendil-works/pi-ai](packages/ai)** | Unified multi-provider LLM API (OpenAI, Anthropic, Google, etc.) |
 | **[@earendil-works/pi-agent-core](packages/agent)** | Agent runtime with tool calling and state management |
 | **[@earendil-works/pi-coding-agent](packages/coding-agent)** | Interactive coding agent CLI |
+| **[@earendil-works/pi-memory](packages/memory)** | Boost-me native L0-L3 memory package and Pi extension |
 | **[@earendil-works/pi-tui](packages/tui)** | Terminal UI library with differential rendering |
 | **[@boost-me/app](packages/app/electron-app)** | Boost-me desktop app shell (Electron + React) — drives the Pi runtime via an RPC subprocess |
 

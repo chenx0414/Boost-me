@@ -23,6 +23,14 @@
 - Never hardcode key checks (e.g. `matchesKey(keyData, "ctrl+x")`). Add defaults to `DEFAULT_EDITOR_KEYBINDINGS` or `DEFAULT_APP_KEYBINDINGS` so they stay configurable.
 - Never modify `packages/ai/src/models.generated.ts` directly; update `packages/ai/scripts/generate-models.ts` instead, then regenerate. Including the resulting `models.generated.ts` diff is always OK, even if regeneration includes unrelated upstream model metadata changes.
 
+## Package Map
+
+- `packages/ai`: provider/model facade.
+- `packages/agent`: core agent runtime.
+- `packages/coding-agent`: CLI, sessions, extensions, package loading, and TUI integration.
+- `packages/memory`: Boost-me native memory layer and Pi extension.
+- `packages/tui`: terminal UI primitives.
+
 ## Commands
 
 - After code changes (not docs): `npm run check` (full output, no tail). Fix all errors, warnings, and infos before committing. Does not run tests.
