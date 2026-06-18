@@ -23,6 +23,11 @@
 - @docs/superpowers/ 
 来获取充足的相关上下文，再完成以下需求：
 
+任务 1: 下游 IPC 适配（merge 硬阻塞，必最先做）
+   ↓
+任务 2: PiLLMRunner tool-call 循环（核心功能升级，与 1 独立）
+   ↓
+任务 3: Vendor rebase 流程文档化（低优先级，随时可做）
 
 
 ### 要求：  

@@ -36,6 +36,22 @@
 - `pi-host-adapter` `readSkill` / `writeSkill` now validate the skill name against `[A-Za-z0-9._-]+` and refuse to resolve outside `agentDir/skills/`, closing a path traversal.
 - `session-mapper` `mapSessionToMemoryKey` falls back to `sessionManager.getSessionId()` when `path.relative` throws (Windows cross-drive) or yields a `..`-prefixed or absolute path.
 - `tencent-runtime` now overrides `search` and `verify` to surface `strategy: "tencent"` plus a fallback warning, so the `MemorySearchResult.strategy` union matches runtime behavior.
+
+## [Unreleased] — PiLLMRunner tool-call loop (spec A1)
+
+### Added
+
+- `PiLLMRunner` now runs a real tool-call loop when `enableTools=true` (previously a stub returning empty string). The loop uses `packages/ai` `streamSimple()` event-stream API and exposes 3 sandboxed file tools: `read_file` / `write_to_file` / `replace_in_file`. Max 20 iterations (matches `StandaloneLLMRunner`). Workspace dir comes from `params.workspaceDir ?? process.cwd()`; paths that escape the workspace return `{ isError: true, content: <error JSON> }` to the LLM (which may retry or finish). Sequential tool execution (matches `StandaloneLLMRunner`).
+- TdaiCore's `scene-extractor` (L2 scene aggregation) and `persona-generator` (L3 persona sync) are now able to drive LLM through Pi (they had been getting empty string back from the stub).
+
+### Changed
+
+- `PiLLMRunner.run()` refactored to use `streamSimple` (one-shot for `enableTools=false`, loop for `enableTools=true`). Single implementation path.
+- `packages/ai` `Context.systemPrompt` field used correctly (was `Context.system` — silently ignored by `completeSimple` and would have ignored `Context.tools` too once tool-call path is in use).
+
+### Fixed
+
+- `Context.system` field name bug: `packages/ai` `Context` interface defines `systemPrompt?` not `system?`. Old `completeSimple` code passed `system: params.systemPrompt`; the field was silently dropped, but `Context.tools` would have been dropped too in the tool-call path. Fixed.
 - `tools/definitions.ts` `tool()` helper now runs `Value.Check` on every call; invalid params return `isError: true` with the first validation error instead of throwing on `params.query.trim()`. `searchSchema` now accepts the `L1` / `L2` literal scopes exposed by `MemorySearchScope`.
 - `cli/index.ts` now routes through `DefaultMemoryRuntimeFactory` (so `BOOSTME_MEMORY_BACKEND=tencent` is honored), exposes a `help` subcommand, and caps `readLimit` at 100.
 - Biome `useLiteralKeys` lint info in `FakeLLMRunner.run()`: use `.default` instead of `["default"]` for object access on the taskId map fallback.
