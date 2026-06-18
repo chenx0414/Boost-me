@@ -146,10 +146,6 @@ export class PokerService {
 		const server = createServer((req, res) => {
 			void this.handleOAuthCallback(req, res);
 		});
-		server.on("error", (e) => {
-			this.pushOAuthError("listen_failed", `启动 OAuth 监听器失败: ${e.message}`);
-			this.cleanupOAuthLoopback();
-		});
 
 		return new Promise<ApiResult<{ url: string; state: string }>>((resolve) => {
 			server.once("listening", () => {
@@ -168,6 +164,10 @@ export class PokerService {
 				this.oauthLoopback = { server, port, state, timeout };
 				this.push?.(IPC.PokerRealtimeState, { kind: "oauth_state", phase: "waiting" });
 				resolve({ ok: true, data: { url, state } });
+			});
+			server.on("error", (e) => {
+				server.close();
+				resolve({ ok: false, error: `启动 OAuth 监听器失败: ${e.message}` });
 			});
 			server.listen(0, "127.0.0.1");
 		});

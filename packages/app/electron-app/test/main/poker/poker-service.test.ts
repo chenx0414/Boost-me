@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PokerService } from "../../../src/main/poker-service";
@@ -432,6 +432,30 @@ describe("PokerService OAuth loopback (req-OAuth-loopback)", () => {
 		const res = await fetch(`http://127.0.0.1:${port2}/callback`);
 		expect(res.status).toBe(200);
 		svc.cancelOAuthLoopback();
+	});
+
+	it("server.on('error') inside the Promise resolves with an err envelope (no hung Promise on listen failure)", () => {
+		// Contract: if the OS rejects `server.listen(0, "127.0.0.1")`
+		// (EADDRINUSE on a taken port, IPv4 unavailable in a sandbox,
+		// etc.), the Promise returned by startOAuthLoopback MUST resolve
+		// with an err envelope — otherwise the renderer's
+		// `await window.api.poker.startOAuth()` hangs forever (the 180s
+		// timeout doesn't help because oauthLoopback was never assigned).
+		// The error handler must be inside the Promise constructor so
+		// `resolve` is in scope; the duplicate pushOAuthError("listen_failed")
+		// push was removed in the same commit because the rejected
+		// Promise payload already surfaces the error to the renderer.
+		const here = import.meta.dirname ?? __dirname;
+		const src = readFileSync(join(here, "../../../src/main/poker-service.ts"), "utf-8");
+		const promiseStart = src.indexOf("return new Promise");
+		const promiseEnd = src.indexOf("server.listen(0,", promiseStart);
+		expect(promiseStart).toBeGreaterThanOrEqual(0);
+		expect(promiseEnd).toBeGreaterThan(promiseStart);
+		const promiseBody = src.slice(promiseStart, promiseEnd);
+		expect(promiseBody).toContain("server.on(\"error\"");
+		expect(promiseBody).toContain("resolve({ ok: false");
+		// And the duplicate pushOAuthError("listen_failed", ...) line is gone.
+		expect(src).not.toContain("pushOAuthError(\"listen_failed\"");
 	});
 });
 
