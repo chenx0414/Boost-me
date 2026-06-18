@@ -24,6 +24,9 @@ import type {
 	SessionId,
 	SessionInfo,
 	UserSoulReadResult,
+	GatewayLogLine,
+	GatewayProcessName,
+	GatewayStatusResult,
 } from "../../src/shared/api";
 
 /** Partial overrides for the `llmConfig` namespace (req-9). */
@@ -60,6 +63,16 @@ export interface FakePoker {
 	onRealtimeState?: (listener: (event: PokerRealtimeEvent) => void) => () => void;
 }
 
+/** backlog-1: partial overrides for the `gateway` namespace. */
+export interface FakeGateway {
+	start?: () => Promise<ApiResult<void>>;
+	stop?: () => Promise<ApiResult<void>>;
+	restart?: (name: GatewayProcessName) => Promise<ApiResult<void>>;
+	status?: () => Promise<ApiResult<GatewayStatusResult>>;
+	onState?: (listener: (state: GatewayStatusResult) => void) => () => void;
+	onLogs?: (listener: (line: GatewayLogLine) => void) => () => void;
+}
+
 export interface FakeApiOptions {
 	sessions?: SessionInfo[];
 	history?: ChatMessage[];
@@ -72,6 +85,7 @@ export interface FakeApiOptions {
 	llmConfig?: FakeLlmConfig;
 	agent?: FakeAgent;
 	poker?: FakePoker;
+	gateway?: FakeGateway;
 }
 
 export type FakeApi = BoostApi & {
@@ -92,6 +106,9 @@ export type FakeApi = BoostApi & {
 		pokerJoin: Array<{ roomId: string; buyIn: number }>;
 		pokerLeave: number;
 		pokerPlay: Array<{ action: string; amount?: number }>;
+		gatewayStart: number;
+		gatewayStop: number;
+		gatewayRestart: GatewayProcessName[];
 	};
 	_emit(event: ChatUpdateEvent): void;
 };
@@ -146,6 +163,9 @@ export function createFakeApi(options: FakeApiOptions = {}): FakeApi {
 		pokerJoin: [] as Array<{ roomId: string; buyIn: number }>,
 		pokerLeave: 0,
 		pokerPlay: [] as Array<{ action: string; amount?: number }>,
+		gatewayStart: 0,
+		gatewayStop: 0,
+		gatewayRestart: [] as GatewayProcessName[],
 	};
 	const updateListeners = new Set<(e: ChatUpdateEvent) => void>();
 	const userSoul = options.userSoul ?? {};
@@ -327,6 +347,29 @@ export function createFakeApi(options: FakeApiOptions = {}): FakeApi {
 		llmConfig: llmConfigApi,
 		agent: agentApi,
 		poker: pokerApi,
+		gateway: {
+			start: async () => {
+				fired.gatewayStart++;
+				return options.gateway?.start?.() ?? ok(undefined);
+			},
+			stop: async () => {
+				fired.gatewayStop++;
+				return options.gateway?.stop?.() ?? ok(undefined);
+			},
+			restart: async (name) => {
+				fired.gatewayRestart.push(name);
+				return options.gateway?.restart?.(name) ?? ok(undefined);
+			},
+			status: async () =>
+				options.gateway?.status?.() ??
+				ok({
+					rpc: { status: "stopped" },
+					feishu: { status: "stopped" },
+					cron: { status: "stopped" },
+				}),
+			onState: (listener) => options.gateway?.onState?.(listener) ?? (() => {}),
+			onLogs: (listener) => options.gateway?.onLogs?.(listener) ?? (() => {}),
+		},
 	};
 }
 
@@ -345,7 +388,7 @@ export function installFakeApi(options: FakeApiOptions = {}): FakeApi {
  * keeping the rest of the fake API from `installFakeApi`. Re-assigning
  * the whole `window.api` would clobber happy-dom's container reference.
  */
-export function mutateWindowApi(overrides: Partial<Pick<BoostApi, "session" | "chat" | "userSoul" | "llmConfig" | "status" | "agent" | "poker">>): void {
+export function mutateWindowApi(overrides: Partial<Pick<BoostApi, "session" | "chat" | "userSoul" | "llmConfig" | "status" | "agent" | "poker" | "gateway">>): void {
 	const w = (globalThis as unknown as { window: Window & { api: BoostApi } }).window;
 	if (!w.api) {
 		installFakeApi();

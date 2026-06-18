@@ -5,7 +5,7 @@
  * lets the renderer code reference `window.api` with full type safety.
  */
 
-import type { AgentFilesReadResult, AgentFilesWriteResult, AgentListPayload, ApiResult, ChatMessage, ChatUpdateEvent, LlmConfigSnapshot, PiStatus, PingResultPayload, PokerAuthSummary, PokerClaimResult, PokerConnectResult, PokerGameStatePayload, PokerJoinResult, PokerOAuthStartResult, PokerPlayResult, PokerRealtimeEvent, PokerRoomsResult, PokerStatusPayload, ProviderUpsertInput, SessionId, SessionInfo, UserSoulReadResult } from "../shared/api";
+import type { AgentFilesReadResult, AgentFilesWriteResult, AgentListPayload, ApiResult, ChatMessage, ChatUpdateEvent, GatewayLogLine, GatewayProcessName, GatewayStatusResult, LlmConfigSnapshot, PiStatus, PingResultPayload, PokerAuthSummary, PokerClaimResult, PokerConnectResult, PokerGameStatePayload, PokerJoinResult, PokerOAuthStartResult, PokerPlayResult, PokerRealtimeEvent, PokerRoomsResult, PokerStatusPayload, ProviderUpsertInput, SessionId, SessionInfo, UserSoulReadResult } from "../shared/api";
 
 export interface BoostApi {
 	session: {
@@ -54,6 +54,15 @@ export interface BoostApi {
 		play(action: "fold" | "check" | "call" | "raise" | "all_in", amount?: number): Promise<ApiResult<PokerPlayResult>>;
 		setAutoPlay(enabled: boolean): Promise<ApiResult<{ autoPlay: boolean }>>;
 		onRealtimeState(listener: (event: PokerRealtimeEvent) => void): () => void;
+	};
+	/** backlog-1: gateway supervisor bridge. */
+	gateway: {
+		start(): Promise<ApiResult<void>>;
+		stop(): Promise<ApiResult<void>>;
+		restart(name: GatewayProcessName): Promise<ApiResult<void>>;
+		status(): Promise<ApiResult<GatewayStatusResult>>;
+		onState(listener: (state: GatewayStatusResult) => void): () => void;
+		onLogs(listener: (line: GatewayLogLine) => void): () => void;
 	};
 }
 

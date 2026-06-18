@@ -2578,3 +2578,157 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; }
 	background-clip: text;
 	animation: gold-shine 2.5s linear infinite;
 }
+
+/* ============================================================
+ * backlog-1: gateway supervisor view (Settings → 网关 tab)
+ * ============================================================ */
+
+.gateway-view {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
+.gateway-view-header {
+	display: flex;
+	gap: 8px;
+}
+
+.gateway-view-header button {
+	padding: 6px 14px;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	background: var(--bg-1);
+	color: var(--text-1);
+	cursor: pointer;
+	font: 500 13px/1 var(--font-sans);
+}
+
+.gateway-view-header button:hover:not(:disabled) {
+	background: var(--bg-2);
+	border-color: var(--line-bright);
+}
+
+.gateway-view-header button:disabled {
+	opacity: 0.5;
+	cursor: not-allowed;
+}
+
+.gateway-cards {
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	gap: 12px;
+}
+
+.gateway-card {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 14px 16px;
+	border: 1px solid var(--line);
+	border-radius: 12px;
+	background: var(--bg-1);
+}
+
+.gateway-card h3 {
+	margin: 0;
+	font: 600 13px/1 var(--font-mono);
+	text-transform: uppercase;
+	letter-spacing: 0.08em;
+	color: var(--text-2);
+}
+
+.gateway-status {
+	font: 500 14px/1 var(--font-sans);
+	padding: 2px 8px;
+	border-radius: 6px;
+	background: var(--bg-2);
+	color: var(--text-1);
+	align-self: flex-start;
+}
+
+.gateway-status-running {
+	background: color-mix(in oklch, var(--accent) 18%, transparent);
+	color: var(--accent);
+}
+
+.gateway-status-stopped {
+	background: var(--bg-2);
+	color: var(--text-3);
+}
+
+.gateway-status-crashed {
+	background: color-mix(in oklch, #d94444 18%, transparent);
+	color: #d94444;
+}
+
+.gateway-pid {
+	font: 400 11px/1 var(--font-mono);
+	color: var(--text-3);
+}
+
+.gateway-card button {
+	padding: 4px 10px;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	background: var(--bg-2);
+	color: var(--text-1);
+	cursor: pointer;
+	font: 500 12px/1 var(--font-sans);
+	align-self: flex-start;
+}
+
+.gateway-card button:hover:not(:disabled) {
+	border-color: var(--accent);
+	color: var(--accent);
+}
+
+.gateway-logs {
+	border: 1px solid var(--line);
+	border-radius: 12px;
+	background: var(--bg-0);
+	padding: 12px 16px;
+	max-height: 200px;
+	overflow-y: auto;
+}
+
+.gateway-logs h3 {
+	margin: 0 0 8px 0;
+	font: 600 11px/1 var(--font-mono);
+	text-transform: uppercase;
+	letter-spacing: 0.08em;
+	color: var(--text-3);
+}
+
+.gateway-logs ol {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	font: 400 11px/1.5 var(--font-mono);
+	color: var(--text-2);
+}
+
+.gateway-logs li {
+	padding: 1px 0;
+}
+
+.gateway-logs li[data-level="error"] {
+	color: #d94444;
+}
+
+.gateway-logs li[data-level="warn"] {
+	color: #d9a648;
+}
+
+.gateway-loading,
+.gateway-error {
+	padding: 24px;
+	text-align: center;
+	font: 400 13px/1.5 var(--font-sans);
+	color: var(--text-3);
+}
+
+.gateway-error {
+	color: #d94444;
+}
+

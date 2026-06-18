@@ -1,18 +1,20 @@
 import { useState, type JSX } from "react";
 import type { PiStatus, SessionInfo } from "../../shared/api";
 import { LlmConfigView } from "./LlmConfigView";
+import { GatewayView } from "./GatewayView";
 
 export interface SettingsViewProps {
 	status: PiStatus | null;
 	sessions: SessionInfo[];
 }
 
-type Tab = "status" | "llm" | "about";
+type Tab = "status" | "llm" | "gateway" | "about";
 
 /**
- * SettingsView — 3-tab layout (req-9):
+ * SettingsView — 4-tab layout (backlog-1 added gateway tab):
  *   - "状态" : existing Pi runtime status + session list (default).
  *   - "模型" : LLM config panel (list / ping / activate / add / delete).
+ *   - "网关" : gateway supervisor status (rpc + feishu + cron).
  *   - "关于" : Boost-me / Pi auth hints, including the terminal `pi /login`
  *              OAuth flow (Claude Pro/Max, ChatGPT Plus, GitHub Copilot).
  *
@@ -45,6 +47,16 @@ export function SettingsView({ status, sessions }: SettingsViewProps): JSX.Eleme
 					onClick={() => setTab("llm")}
 				>
 					模型
+				</button>
+				<button
+					type="button"
+					role="tab"
+					aria-selected={tab === "gateway"}
+					className={tab === "gateway" ? "settings-tab active" : "settings-tab"}
+					data-testid="settings-tab-gateway"
+					onClick={() => setTab("gateway")}
+				>
+					网关
 				</button>
 				<button
 					type="button"
@@ -99,6 +111,8 @@ export function SettingsView({ status, sessions }: SettingsViewProps): JSX.Eleme
 			) : null}
 
 			{tab === "llm" ? <LlmConfigView status={status} /> : null}
+
+			{tab === "gateway" ? <GatewayView /> : null}
 
 			{tab === "about" ? (
 				<div className="settings-section">
