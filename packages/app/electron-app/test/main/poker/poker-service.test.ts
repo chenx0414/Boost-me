@@ -122,7 +122,12 @@ describe("PokerService (req-11)", () => {
 		expect(playSpy).toHaveBeenCalled();
 	});
 
-	it("auto-play off: tick does not POST", async () => {
+	it("auto-play off: tick invokes the rule engine and still POSTs (req-12 §4.4)", async () => {
+		// Per req-12 §4.4: the auto-play toggle is now "LLM vs rule
+		// engine", not "play vs don't play". autoPlay=false selects
+		// `ruleAutoDecide` and the move is still POSTed — the rule
+		// engine is the fallback that keeps the user from getting
+		// stuck on a turn they can't act on.
 		const client = new PokerClient({ serverUrl: "https://x" });
 		vi.spyOn(client, "gameState").mockResolvedValue({
 			ok: true,
@@ -141,7 +146,9 @@ describe("PokerService (req-11)", () => {
 		vi.spyOn(client, "join").mockResolvedValue({ ok: true, data: { gameStarted: true, message: "ok" } });
 		await svc.join("r1", 100);
 		await svc.tickForTest();
-		expect(playSpy).not.toHaveBeenCalled();
+		expect(playSpy).toHaveBeenCalled();
+		// No LLM path was attempted, so no fallback reason.
+		expect(svc.getStatus().fallbackReason).toBeNull();
 	});
 
 	it("restore: saved auth on disk is loaded into the new instance", () => {

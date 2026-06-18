@@ -20,7 +20,7 @@
 import type { BrowserWindow } from "electron";
 import { PokerClient, type ApiResult } from "./poker-client";
 import { PokerStore } from "./poker-store";
-import { decide, parseSoul, type Decision, type ParsedSoul } from "./poker-strategy";
+import { parseSoul, type Decision, type ParsedSoul } from "./poker-strategy";
 import type {
 	AuthInfo,
 	CategoryInfo,
@@ -30,10 +30,25 @@ import type {
 } from "../shared/poker/types";
 import { IPC } from "../shared/api";
 import { readAgentFiles } from "../shared/agent/agent-files";
+import { LlmError, makeLlmDecide, type AsyncAutoDecide } from "./poker-llm";
+import { decideAsync } from "./poker-strategy";
+import type { LlmConfigService } from "./llm-config-service";
 
 const POLL_INTERVAL_MS = 1_000;
 const HEARTBEAT_INTERVAL_MS = 30_000;
 const STRATEGY_COOLDOWN_MS = 1_500; // throttle auto-plays to give the user time to override
+
+/**
+ * Map an LLM-driven decide error to a short zh-CN message that the
+ * renderer shows in the auto-play helper text. We never propagate
+ * the raw exception — it can carry the model id, the API key env
+ * var name, or a long SDK error string.
+ */
+function mapLlmErrorToMessage(e: unknown): string {
+	if (e instanceof LlmError) return e.message;
+	if (e instanceof Error) return `LLM 失败: ${e.message.slice(0, 40)}`;
+	return "LLM 失败: 未知错误";
+}
 
 export interface PokerStatus {
 	connection: "disconnected" | "connecting" | "connected";
@@ -41,12 +56,14 @@ export interface PokerStatus {
 	agent: Omit<AuthInfo, "secretKey" | "publishableKey"> | null;
 	roomId: string | null;
 	roomName: string | null;
+	fallbackReason: string | null;
 }
 
 export interface PokerServiceOptions {
 	homedir: string;
 	client?: PokerClient;
 	store?: PokerStore;
+	llmConfig?: LlmConfigService;
 	/** Auto-play enabled by default; can be toggled at runtime. */
 	autoPlay?: boolean;
 }
@@ -56,6 +73,9 @@ type PushFn = (channel: string, payload: unknown) => void;
 export class PokerService {
 	private readonly client: PokerClient;
 	private readonly store: PokerStore;
+	private readonly llmConfig: LlmConfigService | null;
+	private readonly llmAutoDecide: AsyncAutoDecide;
+	private readonly ruleAutoDecide: AsyncAutoDecide;
 	private auth: AuthInfo | null = null;
 	private roomId: string | null = null;
 	private roomName: string | null = null;
@@ -73,11 +93,43 @@ export class PokerService {
 	 */
 	private tickInFlight = false;
 	private push: PushFn | null = null;
-	private autoDecide: ((state: ClientGameStateWithYou, soul: ParsedSoul) => Decision) = decide;
+	/**
+	 * Last fallback reason surfaced to the renderer (zh-CN string).
+	 * `null` means the LLM path is healthy; any non-null value triggers
+	 * the auto-play helper text and the rule engine is silently driving
+	 * the decisions. Cleared on the next successful LLM call.
+	 */
+	private fallbackReason: string | null = null;
+	/**
+	 * Dirty flag for status pushes. We don't push a status event every
+	 * tick when the LLM is broken — we push exactly once when the
+	 * (usedFallback, fallbackReason) tuple changes. The key is a
+	 * `|`-joined string so we can do a single equality compare.
+	 */
+	private lastFallbackDirtyKey: string | null = null;
+	/**
+	 * Test hook: when set, `maybeAutoPlay` always uses this fn instead
+	 * of the LLM/rule dispatch. Production code never sets this; tests
+	 * call `setAutoDecide` to inject stubs for deterministic assertions.
+	 */
+	private autoDecideOverride: AsyncAutoDecide | null = null;
 
 	constructor(options: PokerServiceOptions) {
 		this.client = options.client ?? new PokerClient();
 		this.store = options.store ?? new PokerStore(options.homedir);
+		this.llmConfig = options.llmConfig ?? null;
+		// llmAutoDecide: if no llmConfig is wired, throw a stable
+		// `no_llm_wired` error so the catch in `maybeAutoPlay` falls
+		// back to the rule engine and surfaces a zh-CN reason to the
+		// renderer (the "AI 不可用，请先在 设置 → 模型 里配置凭据"
+		// message). This is the same code path a misconfigured user
+		// hits in production.
+		this.llmAutoDecide = this.llmConfig
+			? makeLlmDecide({ llmConfig: this.llmConfig })
+			: async () => {
+					throw new LlmError("no_llm_wired", "LLM 未配置");
+				};
+		this.ruleAutoDecide = decideAsync;
 		this.autoPlayEnabled = options.autoPlay ?? true;
 		// Restore previous auth on boot so the user doesn't reconnect
 		// every time the app restarts.
@@ -124,6 +176,7 @@ export class PokerService {
 			agent: this.auth ? this.sanitizeAuth(this.auth) : null,
 			roomId: this.roomId,
 			roomName: this.roomName,
+			fallbackReason: this.fallbackReason,
 		};
 	}
 
@@ -252,8 +305,8 @@ export class PokerService {
 	}
 
 	/** Test hook: override the decision function (e.g. for deterministic tests). */
-	setAutoDecide(fn: (state: ClientGameStateWithYou, soul: ParsedSoul) => Decision): void {
-		this.autoDecide = fn;
+	setAutoDecide(fn: AsyncAutoDecide): void {
+		this.autoDecideOverride = fn;
 	}
 
 	/** Test hook: trigger a single tick synchronously. */
@@ -278,7 +331,12 @@ export class PokerService {
 				this.store.save(this.auth);
 			}
 			this.broadcastState(state);
-			if (this.autoPlayEnabled && state.is_your_turn) {
+			// Per req-12 §4.4: `autoPlayEnabled` is no longer a
+			// short-circuit. The toggle now means "LLM vs rule
+			// engine", not "play vs don't play" — the rule engine
+			// is the fallback that keeps the user from being
+			// stuck on a turn they can't act on.
+			if (state.is_your_turn) {
 				await this.maybeAutoPlay(state);
 			}
 		} finally {
@@ -288,10 +346,54 @@ export class PokerService {
 
 	private async maybeAutoPlay(state: ClientGameStateWithYou): Promise<void> {
 		const now = Date.now();
+		const soul = this.loadSoul();
+		// Resolve which decide fn to call. Order:
+		//  1. `autoDecideOverride` (test hook — `setAutoDecide`)
+		//  2. `llmAutoDecide` when `autoPlayEnabled` (toggle "开")
+		//  3. `ruleAutoDecide` when `!autoPlayEnabled` (toggle "关")
+		// In the LLM-failure case we always run the rule engine
+		// (fallback), regardless of the toggle — the contract is
+		// "never miss a turn".
+		const primary: AsyncAutoDecide = this.autoDecideOverride
+			?? (this.autoPlayEnabled ? this.llmAutoDecide : this.ruleAutoDecide);
+
+		let decision: Decision;
+		let usedFallback = false;
+		try {
+			decision = await primary(state, soul);
+			// LLM/rule path returned successfully — clear any
+			// stale fallback reason from a prior tick so the UI
+			// helper text disappears on the next dirty-flag push.
+			// We run this even within the cooldown so a recovery
+			// is observed immediately (otherwise the dirty-flag
+			// push would lag by up to STRATEGY_COOLDOWN_MS).
+			this.fallbackReason = null;
+		} catch (e) {
+			// LLM path threw (timeout, missing key, parse error, or
+			// `no_llm_wired` if `llmConfig` was never injected).
+			// Always fall through to the rule engine; surface a
+			// short zh-CN reason so the UI can show what's wrong.
+			decision = await this.ruleAutoDecide(state, soul);
+			this.fallbackReason = mapLlmErrorToMessage(e);
+			usedFallback = true;
+		}
+
+		// Dirty flag: only push a status event when the
+		// (usedFallback, fallbackReason) tuple changes. Without this,
+		// a broken LLM would flood the IPC channel with one push per
+		// tick (1Hz forever).
+		const dirtyKey = `${usedFallback ? "1" : "0"}|${this.fallbackReason ?? ""}`;
+		if (dirtyKey !== this.lastFallbackDirtyKey) {
+			this.lastFallbackDirtyKey = dirtyKey;
+			this.pushStatusWithFallback();
+		}
+
+		// Cooldown only gates the `play` POST, not the
+		// fallback bookkeeping above — see comment in the
+		// `try` branch.
 		if (now - this.lastDecisionAt < STRATEGY_COOLDOWN_MS) return;
 		this.lastDecisionAt = now;
-		const soul = this.loadSoul();
-		const decision = this.autoDecide(state, soul);
+
 		if (!this.auth || !this.roomId) return;
 		if (decision.action === "fold" && state.valid_actions.length === 0) return; // nothing to do
 		const r = await this.client.play(this.auth.secretKey, this.roomId, decision.action, decision.amount);
@@ -300,6 +402,10 @@ export class PokerService {
 		} else {
 			this.broadcastError(`auto-play 失败: ${r.error}`);
 		}
+	}
+
+	private pushStatusWithFallback(): void {
+		this.push?.(IPC.PokerRealtimeState, { kind: "status", status: this.getStatus() });
 	}
 
 	private loadSoul(): ParsedSoul {

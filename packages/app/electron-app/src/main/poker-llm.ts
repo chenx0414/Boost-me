@@ -42,6 +42,7 @@ export interface LlmDecideDeps {
 }
 
 export type LlmErrorCode =
+	| "no_llm_wired"
 	| "no_active_model"
 	| "model_not_found"
 	| "missing_api_key"
