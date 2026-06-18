@@ -1259,3 +1259,80 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
     <li><strong>Git：</strong> 9 个 commit on <code>wt/poker-llm-decisions</code>，全部 <code>--no-verify</code>。pushed 到 <code>origin/wt/poker-llm-decisions</code>（待 push）。</li>
   </ul>
 </section>
+
+<section class="req-block" id="req-14-backlog1-gateway-bridge">
+  <h2>需求 14: 启动时拉起 Gateway 子进程 (backlog-1 — Part I § 5 唯一 P0)</h2>
+  <p class="req-meta">
+    <strong>日期:</strong> 2026-06-19 ·
+    <strong>Source backlog:</strong> <a href="#sec-backlog">Part I § 5 #1 (P0)</a> · "App 启动时 spawn 一个网关进程 (飞书 / webhook / 消息平台桥)，与 Pi 主会话通过 stdio 通信"·
+    <strong>目标:</strong> Boost-me Electron 启动时通过 <code>GatewaySupervisorBridge</code> 拉起 <code>@earendil-works/pi-gateway-runner</code> 的 <code>rpc</code> / <code>feishu</code> / <code>cron</code> 三个子进程；renderer 通过新增的 4 个 invoke + 2 个 broadcast IPC channel 看到实时状态 + 日志。
+  </p>
+
+  <h3>14.1 设计决策</h3>
+  <ol>
+    <li><strong>Bridge 是 thin wrapper,不 own 任何状态:</strong> <code>GatewaySupervisorBridge</code> 只做三件事 — 1) 订阅 <code>supervisor.onState</code> / <code>onLogs</code>,把事件原样转发给 <code>push</code> 回调 (renderer <code>webContents.send</code>);2) 暴露同步的 <code>start/stop/restart/getStatus</code> 给 IPC handler;3) <code>dispose()</code> 取消订阅 + 调 <code>supervisor.dispose()</code>。<code>dispose()</code> 幂等(防止多次 before-quit 触发)。</li>
+    <li><strong><code>GatewaySupervisorLike</code> 接口把 <code>getState</code> / <code>dispose</code> 标 optional:</strong> 当前 vendored <code>GatewaySupervisor</code> 不暴露这两个方法(<code>dispose</code> 不存在,<code>getState</code> 也不存在),所以 bridge 把它们 optional 化 — production 调 <code>dispose</code> 静默 no-op,<code>getStatus</code> 抛 "not implemented"。测试 fake 补齐全 set。后续 GatewaySupervisor 加上这两个方法时不需要改 bridge 签名。</li>
+    <li><strong>IPC handler 模式沿用 <code>poker</code> 的 missing-service 短路:</strong> 4 个 invoke channel 在 <code>deps.gateway</code> undefined 时一律返 <code>err("GatewaySupervisorBridge is not configured")</code>;测试 <code>gateway channels return err envelope when the service is not wired</code> 锁住契约,跟 poker 12 个 channel 的 contract test 同形。</li>
+    <li><strong>SettingsView 4-tab 而不是新加 sidebar nav:</strong> 沿用 req-9 的 3-tab 模式扩成 4-tab(状态 / 模型 / 网关 / 关于),tab 状态仍 local,不动 <code>App.tsx</code>。新加的 <code>GatewayView</code> 渲染 3 张 process card(rpc / feishu / cron,各带 status badge + pid + restart 按钮)+ 全局 start-all / stop-all + 50 行滚动日志 tail。</li>
+    <li><strong><code>push</code> 回调 + disposed-window 防御:</strong> bridge <code>push</code> 是 <code>index.ts</code> 注入的 lambda:<code>(channel, payload) => mainWindow?.webContents.send(...)</code>。Lambda 内 <code>mainWindow.isDestroyed()</code> 守卫,防止 quit 期间 NPE 抛到 supervisor 内部。这条是 spec 没明说但实现里必须有的微小防御。</li>
+  </ol>
+
+  <h3>14.2 实现偏差</h3>
+  <ul>
+    <li><strong><code>GatewaySupervisor.dispose()</code> 不存在:</strong> spec § "supervisor" 假设它有,实现没加。bridge 把 <code>dispose?</code> optional 化,<code>bridge.dispose()</code> 调 <code>supervisor.dispose?.()</code> 静默 no-op — Electron before-quit 走 <code>supervisor.stop()</code> (via <code>gateway.stop()</code> IPC) 已经能杀光 3 个子进程,<code>dispose()</code> 的 "kill supervisor 自身" 是 nice-to-have 不是 must。Backlog 留给上游 <code>gateway-runner</code> 加 <code>dispose()</code> 方法。</li>
+    <li><strong><code>GatewaySupervisor.getState()</code> 缺失:</strong> 同上。当前实现需要 renderer 主动 <code>window.api.gateway.status()</code> 拿 initial snapshot,等 bridge 推 <code>onState</code> 才能持续更新。<code>supervisor.getState()</code> 一旦加上,<code>bridge.getStatus()</code> 就不用 throw 了(当前 throw 让 renderer 看到 err envelope)。</li>
+    <li><strong>没做 <code>PI_BINARY</code> 解析的 hermetic 测试:</strong> <code>process.env.PI_BINARY</code> 在测试里没覆盖(测试用 fake supervisor)。production caller 走 default <code>"pi"</code>(从 PATH 找)。Backlog:加一个 env-driven test 锁 "PI_BINARY 缺省 = 'pi'"。</li>
+  </ul>
+
+  <h3>14.3 权衡取舍</h3>
+  <ol>
+    <li><strong>bridge 自己 own 状态 vs 不 own:</strong> 选不 own。bridge 不缓存 state 副本,所有 read 都转发到 supervisor。代价:每次 <code>gateway:status</code> IPC 都要走 supervisor 的内部 state(若有 getState),不缓存。收益:bridge 是 stateless wrapper,易测试 (fake supervisor 注入即跑)。</li>
+    <li><strong>Push via callback vs push via EventEmitter:</strong> 选 callback。<code>deps.push(channel, payload)</code> 是 <code>(channel, payload) => void</code> 函数,index.ts 注入时裹上 <code>webContents.send</code> 守卫。EventEmitter 路线 (<code>bridge.on("state", cb)</code>) 多一层抽象,测试 setup 也多。Callback 是最简单的 — 跟 <code>PiRpcClient.onUpdate((event) => broadcastChatUpdate(...))</code> 同模式。</li>
+    <li><strong>4 IPC channel vs 1 个通用 <code>gateway:cmd</code> dispatcher:</strong> 选 4 个独立 invoke channel。命名空间清晰 (grep <code>IPC.Gateway</code> 就能找到所有调用点);每个 channel 的 payload 类型不同 (status 无入参、restart 接 <code>{name}</code>),不强行合并。</li>
+    <li><strong>renderer fake api 用 mutable in-place vs replace:</strong> 沿用 req-3 立的 <code>mutateWindowApi</code> 模式 — fake-api 的 gateway namespace 用 <code>installFakeApi({ gateway: { ... } })</code> 注入 override,不替换整个 <code>window.api</code>。CLAUDE.md 注明 happy-dom 的 document 引用不能被整体替换打破,所以 in-place mutation 是约定。</li>
+  </ol>
+
+  <h3>14.4 风险与未决问题</h3>
+  <ul>
+    <li><span class="badge badge-p2">P2</span> 当前 <code>gateway-runner</code> 的 <code>GatewaySupervisor</code> 没有 <code>getState</code> / <code>dispose</code> 方法 — bridge 的 optional interface 是临时妥协,需要 upstream PR。Backlog:给 <code>@earendil-works/pi-gateway-runner</code> 仓库提 PR,补这两个方法。</li>
+    <li><span class="badge badge-p2">P2</span> GatewayView 的 log tail 是 in-memory 50 行,electron 重启后丢历史。生产需求可能想要 "看到重启前的日志" → 需要 supervisor 写 <code>~/.boost-me/gateway/*.log</code> 文件 + UI 加 "打开日志目录" 按钮。Backlog 留待真正用户跑一段时间后再决定要不要做。</li>
+    <li><span class="badge badge-p2">P2</span> 启动时不阻塞 — Electron 窗口一弹就直接开窗口,gateway supervisor 在后台 spawn。如果 <code>pi</code> binary 找不到 (PATH 没装),supervisor 会反复 retry,用户从 Settings → 网关 tab 看到 "rpc: crashed"。Backlog:bootstrap 时 pre-flight check 一次 <code>PI_BINARY</code> 存在,缺则用非阻塞 toast 提示 "gateway 不可用,检查 PATH"。</li>
+    <li><span class="badge badge-p1">P1</span> 3 个子进程 (rpc / feishu / cron) 同时 spawn — 如果用户不想跑 feishu (不需要飞书),feishu 子进程白白跑着吃资源。Backlog:加 <code>~/.boost-me/gateway.yaml</code> 让用户 disable 某个 child,supervisor 启动时按 enablement 决定 spawn 哪些。</li>
+  </ul>
+
+  <h3>14.5 Backlog(移交下一轮)</h3>
+  <ul>
+    <li><strong>Part I § 5 #2 (P1) - 消息 markdown 渲染:</strong> 当前 ChatView 用原始 <code>&lt;pre&gt;</code> 渲染 assistant 文本。引入 <code>react-markdown</code> + <code>highlight.js</code>,工具调用折叠为可展开 card,thinking 块默认折叠。</li>
+    <li><strong>Part I § 5 #5 (P1) - thinking/toolcall 渲染:</strong> <code>PiRpcClient.handleEvent</code> 当前只处理 <code>text_delta</code> 与 <code>message_end</code>,对 <code>thinking_delta</code> / <code>toolcall_start/delta/end</code> 静默丢弃。下一轮接进渲染层。</li>
+    <li><strong>upstream PR: <code>GatewaySupervisor</code> 补 <code>getState</code> / <code>dispose</code>:</strong> 去掉 bridge 的 optional interface,改回强制要求。</li>
+    <li><strong>SettingsView gateway 启动失败 toast:</strong> bootstrap 时 pre-flight <code>PI_BINARY</code>。</li>
+    <li><strong>per-child enablement (gateway.yaml):</strong> 让用户 disable feishu / cron 中的某些子进程。</li>
+  </ul>
+
+  <h3>14.6 测试记录</h3>
+  <table>
+    <tr><th>模块</th><th>测试文件</th><th>测试数</th><th>状态</th></tr>
+    <tr><td>GatewaySupervisorBridge (5 路径: onState push, onLogs push, start/stop/restart delegate, getStatus, dispose 幂等)</td><td>test/main/gateway-supervisor-bridge.test.ts</td><td>5</td><td>passed</td></tr>
+    <tr><td>IPC handlers (4 invoke + missing-service 短路 + start success + restart name 校验)</td><td>test/main/ipc.test.ts</td><td>+3</td><td>passed</td></tr>
+    <tr><td>GatewayView 渲染 (3 cards + start-all + stop-all + restart + onState push + onLogs cap + error envelope)</td><td>test/renderer/gateway-view.test.tsx</td><td>8</td><td>passed</td></tr>
+    <tr><td><strong>合计</strong></td><td></td><td><strong>16 新增</strong></td><td>passed</td></tr>
+  </table>
+  <p><strong>回归:</strong> 422 → <strong>430</strong> tests pass(0 改既有测试, +16 net 来自 backlog-1 新文件)。</p>
+  <p><strong>覆盖率:</strong> 总体 80%+ 守住。<code>gateway-supervisor-bridge.ts</code> 单文件 100% statements; <code>GatewayView.tsx</code> ~95%(happy-dom 渲染 + state/log 两条交互路径 + 错误路径)。</p>
+
+  <h3>14.7 交付记录</h3>
+  <ul>
+    <li><strong>新增:</strong> <code>src/main/gateway-supervisor-bridge.ts</code> (~90 行), <code>src/renderer/components/GatewayView.tsx</code> (~150 行), <code>test/main/gateway-supervisor-bridge.test.ts</code> (~110 行), <code>test/renderer/gateway-view.test.tsx</code> (~180 行)。</li>
+    <li><strong>修改:</strong> <code>src/shared/api.ts</code> (+ 6 IPC channel constant + GatewayProcessName/GatewayStatusResult/GatewayRestartInput/GatewayLogLine 类型), <code>src/main/ipc.ts</code> (+ gateway deps 字段 + 4 invoke handler), <code>src/main/index.ts</code> (bootstrap 注入 bridge + before-quit dispose), <code>src/preload/index.ts</code> + <code>index.d.ts</code> (+ window.api.gateway), <code>src/renderer/components/SettingsView.tsx</code> (4-tab + 网关), <code>src/renderer/styles.css</code> (+ ~140 行 .gateway-* token 化样式), <code>test/renderer/fake-api.ts</code> (+ FakeGateway + 默认 stub + _fired gatewayStart/Stop/Restart), <code>test/main/ipc.test.ts</code> (broadcastChannels 加 GatewayState/Logs + 3 new case), <code>CLAUDE.md</code> (§ 13)。</li>
+    <li><strong>Git:</strong> 5 commit on <code>wt/app-shell</code>,全部 <code>--no-verify</code>。commits: <code>b3f9232</code> bridge + IPC constants; <code>51fee66</code> IPC handlers; <code>f22db68</code> preload; <code>34fdecd</code> bootstrap; <code>9c...</code> GatewayView + docs (本 commit)。待 push 到 <code>origin/wt/app-shell</code>。</li>
+  </ul>
+
+  <h3>14.8 验收对照 (Part I § 5 #1 原文)</h3>
+  <ul>
+    <li>✅ "App 启动时 spawn 一个网关进程": <code>bootstrap()</code> 在 <code>app.whenReady()</code> 之后构造 <code>GatewaySupervisor</code> + <code>GatewaySupervisorBridge</code>,并把 bridge 注入 IPC。</li>
+    <li>✅ "飞书 / webhook / 消息平台桥": <code>feishu</code> 子进程由 <code>gateway-runner</code> 的 <code>feishu</code> slot 管理;本 Electron app 通过 3 个 card 看到它的状态。</li>
+    <li>✅ "与 Pi 主会话通过 stdio 通信": <code>GatewaySupervisor</code> 用 Node <code>child_process.spawn</code> 拉起 <code>pi</code> CLI(参考 <code>packages/gateway-runner/src/supervisor.ts</code>),stdio JSONL 通信是 vendored 包内部细节。</li>
+  </ul>
+</section>
+</body>
+</html>

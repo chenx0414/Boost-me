@@ -577,3 +577,13 @@ Key contracts:
   浏览器 → 登录 → 复制 code → 粘贴回 Boost-me → `connectCode`
   完成 exchange。OAuth loopback（main 进程开本地 HTTP
   监听器接 callback）是 P1 backlog。
+
+
+## 13. Gateway supervisor bridge (backlog-1)
+
+- `GatewaySupervisorBridge` (`src/main/gateway-supervisor-bridge.ts`) wraps `@earendil-works/pi-gateway-runner`'s `GatewaySupervisor` into an IPC-ready class. `bootstrap()` injects one into `handleIpc({ gateway: bridge })`; `before-quit` calls `bridge.dispose()`.
+- Renderer drives the supervisor via `window.api.gateway.{start, stop, restart, status}` and subscribes to live updates via `onState` / `onLogs`.
+- IPC channels (4 invoke + 2 broadcast): `gateway:start / stop / restart / status` + `gateway:state / logs`. Missing-service short-circuits all 4 invoke to `err("GatewaySupervisorBridge is not configured")`, mirroring the poker pattern.
+- `SettingsView` is now a 4-tab view: `状态` / `模型` / `网关` / `关于`. The new `网关` tab (`<GatewayView>`) shows three process cards (rpc / feishu / cron) with individual restart buttons, a global start-all / stop-all pair, and a 50-line rolling log tail. Tab state stays local to `SettingsView`; no `App.tsx` change.
+- The bridge's `GatewaySupervisorLike` interface keeps `getState` / `dispose` as **optional** because the current vendored `GatewaySupervisor` doesn't expose them. Calling `getStatus()` without `getState()` throws; `dispose()` without `dispose()` is a no-op. Tests provide a fake that implements the full shape (see `test/main/gateway-supervisor-bridge.test.ts`).
+- Pattern: same approach as `PokerService` (req-11) — service lives in main, push events are forwarded to renderer via `webContents.send`, dispose on `before-quit`. Reuse this shape for any future supervisor-style background process (cron daemon, etc.).
