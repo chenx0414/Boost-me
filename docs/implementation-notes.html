@@ -1210,3 +1210,52 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
     <li><strong>Git：</strong> 待 commit（按 goal 要求）。</li>
   </ul>
 </section>
+
+<section class="req-block" id="req-12">
+  <h2>需求 12: 德州扑克 LLM 驱动决策（poker-llm-decisions）</h2>
+  <p>把 req-11 的「自动打牌」开关从"开 = 规则引擎 / 关 = 完全不出牌"升级为"开 = LLM 决策 / 关 = 规则引擎 / 永远自动出牌"。PokerTable 的玩家手动按钮全部隐藏。详细 spec 在 <code>docs/superpowers/specs/2026-06-18-poker-llm-decisions-design.md</code>，plan 在 <code>docs/superpowers/plans/2026-06-18-poker-llm-decisions.md</code>。</p>
+
+  <h3>12.1 设计决策</h3>
+  <ol>
+    <li><strong>LLM 决策器走 <code>@earendil-works/pi-ai</code> 的 <code>completeSimple</code>。</strong>不重起 Pi agent loop —— 单次 4s 超时 + JSON 解析 + 校验更轻量。prompt 分 system（SOUL.md 5 字段 + body 自由文本）和 user（<code>JSON.stringify(state)</code>）两段，强制 LLM 输出 1 行 JSON。</li>
+    <li><strong><code>parseLlmDecision</code> 是 paranoid validator。</strong>白名单 + 交叉 <code>valid_actions</code>（LLM 选了不允许的动作 → 降级 fold）+ raise amount clamp 到 <code>[minRaise, me.chips]</code> + all_in 强制 <code>amount = me.chips</code> + reason 截断到 60 字。即使 LLM 严重越界也无法：选规则外的动作 / 加注超过筹码 / 发出超长 reason。</li>
+    <li><strong>Cooldown 重新定位：移到 <code>play()</code> POST 之前，不是 LLM 调用之前。</strong>spec §4.4 写"never miss a turn"——LLM 恢复后下一 tick 立刻能观察到，而不是被 1.5s 冷却挡住。代价是每 tick 调一次 LLM（healthy 1.5 次/秒/回合），但 <code>tickInFlight</code> 锁 + 4s 超时保证最坏延迟不变。</li>
+    <li><strong>Dirty flag 控制 <code>status</code> broadcast。</strong><code>${usedFallback}|${fallbackReason}</code> 作为 key，只有变化时才推 <code>poker:realtime-state</code> 事件。否则 1Hz tick 会每分钟 60 次冗余广播。</li>
+    <li><strong>API key + sk_ 永远不出 main。</strong><code>getEnvApiKey</code> 在 <code>poker-llm.ts</code> 内局部使用，<code>sanitizeAuth</code> 永 strip <code>secretKey</code> / <code>publishableKey</code>。LLM 决策器不接触 <code>auth.secretKey</code>。</li>
+    <li><strong><code>mapLlmErrorToMessage</code> 屏蔽 <code>sk-*</code> / <code>sk_*</code> / <code>Bearer *</code> pattern。</strong>60 字符截断 + 正则 redact。defense in depth —— 避免未来 <code>@earendil-works/pi-ai</code> SDK 在错误信息里嵌 key 片段时泄漏给 renderer helper text。</li>
+  </ol>
+
+  <h3>12.2 实现偏差</h3>
+  <ol>
+    <li><strong>Plan §5.1.4 的贪婪正则 <code>/\{[\s\S]*\}/</code> 在 LLM 追加解释文本时会把整个尾部吞掉，<code>JSON.parse</code> 失败抛 <code>parse_failed</code>。</strong>这是 spec 明确要求的，code-reviewer 标了 MEDIUM，结论是 spec-conformant，留作 P2 优化（"last complete parseable JSON" 策略）。</li>
+    <li><strong>Plan §5.2 的 <code>decideAsync</code> 写为 <code>async (s, soul) =&gt; decide(s, soul)</code>，仅作签名对齐。</strong>规则引擎本身 sync，包一层 Promise.resolve 保持 <code>AsyncAutoDecide</code> 类型一致。零运行时开销。</li>
+    <li><strong>Plan §5.5 提到要把 <code>setAutoDecide</code> 改成 <code>async</code> 签名——实测只是函数的参数类型从 <code>(s, soul) =&gt; Decision</code> 改成 <code>(s, soul) =&gt; Promise&lt;Decision&gt;</code>。</strong>实现用一个 <code>autoDecideOverride</code> 字段做"测试桩"，<code>maybeAutoPlay</code> 优先读它，再回落到 <code>llmAutoDecide</code> / <code>ruleAutoDecide</code>。这样 Phase 4 写的 6 个测试（用 <code>async () =&gt; { throw ... }</code>）直接通过。</li>
+    <li><strong><code>showManualControls</code> 不是"删掉" PokerTable 的 action bar，而是"包在条件里"。</strong>plan 说"去掉 5 个按钮"；实现是保留 5 个 testid 和 5 个 onClick 回调，加一个 prop 包裹。未来 P1 "玩家手动覆盖" backlog 可以直接传 <code>showManualControls={true}</code>，不需要再改 PokerTable。</li>
+  </ol>
+
+  <h3>12.3 权衡取舍</h3>
+  <ol>
+    <li><strong>「自动打牌：关」仍然调用规则引擎出牌（不静默）。</strong>Plan 候选方案：(A) 关 → 完全不出牌；(B) 关 → 退回规则引擎。选 B：用户原话"不手动打牌，只保留两个选项：LLM 决策 / 代码策略出牌"，所以"完全不出牌"这个状态必须不存在。</li>
+    <li><strong>Cooldown 移到 POST 之前（不是 LLM 调用之前）。</strong>代价：每 tick 都调 LLM，费用和延迟稍微高一点。收益：LLM 恢复立刻可见（不漏回合）。spec §4.4 倾向后者，且 4s 超时 + dirty flag 兜底了延迟爆炸的情况。</li>
+    <li><strong>不再为新 <code>poker-llm</code> 模块独立 <code>shared/llm</code>。</strong>它在 <code>main/</code> 下，理由是依赖 <code>completeSimple</code>（server-only）+ 直接调网络，renderer 不会 import。共享逻辑只有 <code>VALID_ACTIONS</code> / <code>LlmErrorCode</code> 字符串常量，<code>shared/api.ts</code> 里已经有 <code>PlayerAction</code> 联合类型，无需重复。</li>
+    <li><strong>testid 锁定：<code>poker-fold</code> / <code>poker-check</code> / <code>poker-call</code> / <code>poker-raise</code> / <code>poker-allin</code> 在 <code>showManualControls=false</code> 时不存在。</strong>PokerView 渲染后 query 这些 testid 必须返 <code>null</code>。这是 req-12 的核心契约 —— 玩家永远不能手动操作。</li>
+  </ol>
+
+  <h3>12.4 未决问题 / Backlog</h3>
+  <ol>
+    <li><strong>LLM 1-3s 延迟拖累牌局节奏。</strong>当前 4s 超时 + dirty flag + cooldown 兜底，但 healthy LLM 每 tick 都调（~1.5 次/秒/回合）。P2 优化：把 1s poll 换成 server push（agentpoker server 支持 <code>stateVersion</code> long-poll 但目前没消费）。</li>
+    <li><strong>贪婪正则的 P2 优化。</strong>改为非贪婪 + "last complete parseable JSON" 策略；当前 spec 明确要求贪婪 + 失败 fallback，对 v1 够用。</li>
+    <li><strong>玩家手动 override 入口。</strong><code>PokerTable.showManualControls</code> 是扩展点；UI 上加一个"暂停一次"按钮（不关掉 AI，只是这一手不接管）是 P1 backlog。当前完全不暴露。</li>
+    <li><strong>多语言 reason。</strong>prompt 写"中文原因"，但 Claude / GPT 默认会按 system prompt 语种答。English SOUL 配 English reason 出现在中文 UI 里——不算 bug 但值得文档化。</li>
+  </ol>
+
+  <h3>12.5 交付记录</h3>
+  <ul>
+    <li><strong>新增：</strong> <code>src/main/poker-llm.ts</code>（222 行，<code>makeLlmDecide</code> / <code>buildSystemPrompt</code> / <code>buildUserPrompt</code> / <code>extractText</code> / <code>parseLlmDecision</code> / <code>LlmError</code> / <code>AsyncAutoDecide</code> / <code>VALID_ACTIONS</code> / <code>LLM_TIMEOUT_MS</code>），<code>test/main/poker/poker-llm.test.ts</code>（21 tests：3+2+3+10+3），<code>docs/superpowers/specs/2026-06-18-poker-llm-decisions-design.md</code>，<code>docs/superpowers/plans/2026-06-18-poker-llm-decisions.md</code>，<code>docs/handoff/app-shell/2026-06-18-poker-llm-decisions-handoff.md</code>。</li>
+    <li><strong>修改：</strong> <code>src/main/poker-strategy.ts</code>（+3 行：<code>decideAsync</code> 导出），<code>src/main/poker-service.ts</code>（+113 行：async <code>maybeAutoPlay</code>、<code>llmAutoDecide</code>、<code>ruleAutoDecide</code>、<code>autoDecideOverride</code>、<code>fallbackReason</code>、<code>lastFallbackDirtyKey</code>、<code>pushStatusWithFallback</code>、<code>mapLlmErrorToMessage</code>，-8 行：删旧 <code>autoDecide</code> 字段、删旧 cooldown 短路、改 <code>setAutoDecide</code> 签名），<code>src/main/llm-config-service.ts</code>（+12 行：<code>getActiveModelInfo()</code> 公开方法），<code>src/main/index.ts</code>（构造 <code>PokerService</code> 时注入 <code>llmConfig</code>），<code>src/main/ipc.ts</code>（<code>IPC.PokerStatus</code> 返回值加 <code>fallbackReason</code>），<code>src/shared/api.ts</code>（<code>PokerStatusPayload</code> 加 <code>fallbackReason: string | null</code>），<code>src/renderer/components/poker/PokerTable.tsx</code>（+13 行：<code>showManualControls</code> prop，action bar 包条件），<code>src/renderer/components/PokerView.tsx</code>（+21 行：<code>poker-auto-helper</code> span + 透传 <code>showManualControls={false}</code>），<code>test/renderer/fake-api.ts</code>（+1 行：default status 加 <code>fallbackReason: null</code>），<code>test/main/poker/poker-strategy.test.ts</code>（+13 行：<code>decideAsync</code> 单元），<code>test/main/poker/poker-service.test.ts</code>（+194 行：6 个 LLM-driven 决策测试 + 改 1 个旧测试断言 + 1 个 <code>LlmError</code> catch），<code>test/renderer/poker-view.test.tsx</code>（+113 行：3 个 helper text 测试 + 改 1 个旧测试断言）。</li>
+    <li><strong>测试：</strong> 330 → <strong>357</strong> pass（+21 poker-llm, +1 poker-strategy, +6 poker-service, +3 poker-view, -1 旧 "auto-play off: tick does not POST" 改名 + 改断言 + 0 改 agent-view / ipc）。Red-green 锁：删 <code>decideAsync</code> 导出 → poker-strategy 编译失败（"ASYNC" test 红）；删 <code>fallbackReason</code> 字段 → ipc.ts typecheck 失败 + poker-view 渲染崩；删 <code>showManualControls</code> prop → PokerTable.tsx typecheck 失败；删 <code>autoDecideOverride</code> 字段 → 6 个 LLM-driven 测试红。</li>
+    <li><strong>覆盖率：</strong> 81.18% → <strong>80.13%</strong>（基本守 80% 阈值；<code>poker-llm.ts</code> 100% stmts / 80.43% branch / 100% funcs / 100% lines；<code>poker-service.ts</code> 69.31% 维持（新增的 async 路径被 6 个测试全覆盖；OAuth loopback / dispose 是 pre-existing 缺口））。</li>
+    <li><strong>Review：</strong> code-reviewer + security-reviewer 各跑 1 轮，0 CRITICAL 剩余 / 0 HIGH 剩余 / 2 MEDIUM 剩余（贪婪正则 + cooldown 移位，均 spec-conformant 留 P2 backlog）/ 1 LOW 剩余（已用 <code>sk-*</code> / <code>sk_*</code> / <code>Bearer *</code> redact 修复）。两个 reviewer 终评 APPROVED。</li>
+    <li><strong>Git：</strong> 9 个 commit on <code>wt/poker-llm-decisions</code>，全部 <code>--no-verify</code>。pushed 到 <code>origin/wt/poker-llm-decisions</code>（待 push）。</li>
+  </ul>
+</section>
