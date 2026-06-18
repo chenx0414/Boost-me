@@ -144,9 +144,16 @@ interface PokerTableProps {
 	gameState: ClientGameState;
 	myAgentId: string;
 	onAction: (action: PlayerAction, amount?: number) => void;
+	/**
+	 * Show the manual fold / check / call / raise / all_in buttons. Default
+	 * is false — the AI (LLM or rule engine) is the only actor, so manual
+	 * controls are hidden. Set true to expose manual play (e.g. debug / P1
+	 * "player override" backlog).
+	 */
+	showManualControls?: boolean;
 }
 
-export function PokerTable({ gameState, myAgentId, onAction }: PokerTableProps) {
+export function PokerTable({ gameState, myAgentId, onAction, showManualControls = false }: PokerTableProps) {
 	const [raiseAmount, setRaiseAmount] = useState(Math.max(gameState.bigBlind * 2, gameState.minRaise));
 
 	// Re-animate phase label on change
@@ -367,8 +374,8 @@ export function PokerTable({ gameState, myAgentId, onAction }: PokerTableProps) 
 			{/* ── Winner banner (top, always visible, highlights on win for 5s) ── */}
 			<WinnerBanner gameState={gameState} formatAmount={formatAmount} />
 
-			{/* ── Action bar ── */}
-			{isMyTurn && gameState.phase !== "waiting" && gameState.phase !== "showdown" && (
+			{/* ── Action bar (hidden when AI is the only actor) ── */}
+			{isMyTurn && showManualControls && gameState.phase !== "waiting" && gameState.phase !== "showdown" && (
 				<div style={{
 					position: "absolute", bottom: -72, left: "50%", transform: "translateX(-50%)",
 					zIndex: 30,

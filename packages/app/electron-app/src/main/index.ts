@@ -82,7 +82,7 @@ async function bootstrap(): Promise<void> {
 	// that spawned agentpoker's Vite dev server is gone — see
 	// docs/superpowers/specs/2026-06-17-req-11-poker-agent-design.md
 	// for the new architecture.)
-	const pokerService = new PokerService({ homedir: homedir() });
+	const pokerService = new PokerService({ homedir: homedir(), llmConfig });
 
 	mainWindow = createMainWindow({
 		preloadPath: join(__dirname, "../preload/index.js"),
