@@ -23,14 +23,20 @@ import type { GatewayProcessName, GatewayStatusResult } from "../shared/api";
 
 export type GatewayPush = (channel: string, payload: unknown) => void;
 
+/** Minimal interface the bridge requires. The real `GatewaySupervisor`
+ *  from `@earendil-works/pi-gateway-runner` does NOT currently implement
+ *  `getState` or `dispose` — those are optional in this bridge (calls to
+ *  them throw / no-op respectively). Tests that want to assert on
+ *  `getStatus` / `dispose` should provide a fake that implements the
+ *  full shape. */
 export interface GatewaySupervisorLike {
 	onState(listener: (state: GatewayState) => void): Unsubscribe;
 	onLogs(listener: (line: LogLine) => void): Unsubscribe;
 	start(): Promise<void>;
 	stop(): Promise<void>;
 	restart(name: GatewayProcessName): Promise<void>;
-	getState(): GatewayState;
-	dispose(): void;
+	getState?(): GatewayState;
+	dispose?(): void;
 }
 
 export interface GatewaySupervisorBridgeDeps {
@@ -67,6 +73,9 @@ export class GatewaySupervisorBridge {
 	}
 
 	getStatus(): GatewayStatusResult {
+		if (!this.deps.supervisor.getState) {
+			throw new Error("GatewaySupervisor.getState() is not implemented");
+		}
 		return this.deps.supervisor.getState() as unknown as GatewayStatusResult;
 	}
 
@@ -77,6 +86,6 @@ export class GatewaySupervisorBridge {
 		this.unsubscribeLogs?.();
 		this.unsubscribeState = null;
 		this.unsubscribeLogs = null;
-		this.deps.supervisor.dispose();
+		this.deps.supervisor.dispose?.();
 	}
 }

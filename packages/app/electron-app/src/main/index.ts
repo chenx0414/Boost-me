@@ -11,6 +11,7 @@ import { app, BrowserWindow, ipcMain } from "electron";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { GatewaySupervisor } from "@earendil-works/pi-gateway-runner";
 import { PiRpcClient } from "./pi-client";
 import { SessionStore } from "./session-store";
 import { broadcastChatUpdate, handleIpc } from "./ipc";
@@ -20,6 +21,7 @@ import { resolveAgentDir } from "../shared/user-soul";
 import { UserSoulService } from "./user-soul-service";
 import { LlmConfigService } from "./llm-config-service";
 import { PokerService } from "./poker-service";
+import { GatewaySupervisorBridge } from "./gateway-supervisor-bridge";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 
@@ -84,6 +86,24 @@ async function bootstrap(): Promise<void> {
 	// for the new architecture.)
 	const pokerService = new PokerService({ homedir: homedir(), llmConfig });
 
+	// backlog-1: spawn the gateway supervisor (rpc + feishu + cron)
+	// at boot. The bridge pushes state + logs to the renderer via
+	// `webContents.send`; the bridge also exposes start/stop/restart/
+	// getStatus to IPC handlers. Disposed on `before-quit` so the
+	// child processes don't outlive the desktop window.
+	const gatewaySupervisor = new GatewaySupervisor({
+		cwd,
+		piBinary: process.env.PI_BINARY ?? "pi",
+	});
+	const gatewayBridge = new GatewaySupervisorBridge({
+		supervisor: gatewaySupervisor,
+		push: (channel, payload) => {
+			if (mainWindow && !mainWindow.isDestroyed()) {
+				mainWindow.webContents.send(channel, payload);
+			}
+		},
+	});
+
 	mainWindow = createMainWindow({
 		preloadPath: join(__dirname, "../preload/index.js"),
 		rendererDistPath: join(__dirname, "../renderer"),
@@ -99,6 +119,7 @@ async function bootstrap(): Promise<void> {
 		userSoul,
 		llmConfig,
 		poker: pokerService,
+		gateway: gatewayBridge,
 		homedir: homedir(),
 	});
 
@@ -133,6 +154,10 @@ async function bootstrap(): Promise<void> {
 				// req-11: stop the poker polling + heartbeat loops so
 				// the timers don't keep the process alive past exit.
 				pokerService.dispose();
+				// backlog-1: kill the gateway supervisor's child
+				// processes (rpc + feishu + cron) so they don't keep
+				// the Electron process alive past exit.
+				gatewayBridge.dispose();
 				await pi.dispose();
 			} finally {
 				app.exit(0);
