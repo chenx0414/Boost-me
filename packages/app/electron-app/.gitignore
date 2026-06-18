@@ -5,10 +5,16 @@ out/
 # Coverage from vitest
 coverage/
 
+# Playwright test artifacts (screenshots, traces, video, last-run.json)
+test-results/
+playwright-report/
+# Generated JSON reporter output inside the e2e folder
+test/e2e/results.json
+
 # Local Electron user data (sometimes created on first run)
 userData/
 
 # Renderer-only deps installed with --no-save (lucide-react,
-# @testing-library/dom, etc.) intentionally don't get a lockfile.
+# @testing-library/dom, @playwright/test) intentionally don't get a lockfile.
 # See CLAUDE.md "Renderer-only deps installed with --no-save".
 package-lock.json
