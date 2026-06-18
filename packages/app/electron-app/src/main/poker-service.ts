@@ -30,7 +30,7 @@ import type {
 	PlayerAction,
 	RoomInfo,
 } from "../shared/poker/types";
-import { IPC } from "../shared/api";
+import { IPC, type OAuthErrorReason } from "../shared/api";
 import { readAgentFiles } from "../shared/agent/agent-files";
 
 const POLL_INTERVAL_MS = 1_000;
@@ -160,7 +160,7 @@ export class PokerService {
 					return;
 				}
 				const port = addr.port;
-				const url = `${this.client.getServerUrl()}/cli/connect?port=${port}&state=${encodeURIComponent(state)}`;
+				const url = this.client.buildOAuthUrl(state, port);
 				const timeout = setTimeout(() => {
 					this.pushOAuthError("timeout", "OAuth 登录超时（180s）");
 					this.cleanupOAuthLoopback();
@@ -188,7 +188,7 @@ export class PokerService {
 		this.oauthLoopback = null;
 	}
 
-	private pushOAuthError(reason: import("../shared/api").OAuthErrorReason, message: string): void {
+	private pushOAuthError(reason: OAuthErrorReason, message: string): void {
 		this.push?.(IPC.PokerRealtimeState, { kind: "oauth_error", reason, message });
 	}
 
