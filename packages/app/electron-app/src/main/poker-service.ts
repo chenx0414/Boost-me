@@ -192,8 +192,44 @@ export class PokerService {
 		this.push?.(IPC.PokerRealtimeState, { kind: "oauth_error", reason, message });
 	}
 
-	private async handleOAuthCallback(_req: IncomingMessage, _res: ServerResponse): Promise<void> {
-		// Implemented in later tasks; placeholder for now.
+	private async handleOAuthCallback(req: IncomingMessage, res: ServerResponse): Promise<void> {
+		const url = new URL(req.url ?? "/", "http://127.0.0.1");
+		if (url.pathname !== "/callback") {
+			res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+			res.end("not found");
+			return;
+		}
+		const code = url.searchParams.get("code") ?? "";
+		const state = url.searchParams.get("state") ?? "";
+
+		if (!this.oauthLoopback) {
+			res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+			res.end("<h2>OAuth 流程已结束，可以关闭此页面。</h2>");
+			return;
+		}
+		if (state !== this.oauthLoopback.state) {
+			this.pushOAuthError("state_mismatch", "state 不匹配，可能被跨站请求伪造");
+			res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+			res.end("<h2>登录失败：state 不匹配，请回到 Boost-me 重试。</h2>");
+			this.cleanupOAuthLoopback();
+			return;
+		}
+		if (code.length === 0) {
+			this.pushOAuthError("code_missing", "回调缺少 code 参数");
+			res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+			res.end("<h2>登录失败：缺少 code，请回到 Boost-me 重试。</h2>");
+			this.cleanupOAuthLoopback();
+			return;
+		}
+		res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+		res.end("<h2>登录成功，可以关闭此页面并回到 Boost-me。</h2>");
+		const r = await this.connectViaCode(code);
+		if (r.ok) {
+			this.push?.(IPC.PokerRealtimeState, { kind: "status", status: this.getStatus() });
+		} else {
+			this.pushOAuthError("exchange_failed", r.error);
+		}
+		this.cleanupOAuthLoopback();
 	}
 
 	// ========================================================================

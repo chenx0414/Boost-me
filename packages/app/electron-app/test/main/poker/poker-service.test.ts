@@ -7,6 +7,13 @@ import { PokerService } from "../../../src/main/poker-service";
 import { PokerClient } from "../../../src/main/poker-client";
 import type { ClientGameStateWithYou } from "../../../src/shared/poker/types";
 
+type OAuthLoopback = {
+	server: import("node:http").Server;
+	port: number;
+	state: string;
+	timeout: NodeJS.Timeout;
+};
+
 function makeState(overrides: Partial<ClientGameStateWithYou> = {}): ClientGameStateWithYou {
 	return {
 		id: "r1",
@@ -286,6 +293,16 @@ describe("PokerService OAuth loopback (req-OAuth-loopback)", () => {
 		rmSync(homedir, { recursive: true, force: true });
 	});
 
+	// Helper: open the loopback port, return its port + state. Tests use
+	// this to craft a callback request directly without needing a real browser.
+	async function startAndGetPort(svc: PokerService): Promise<{ port: number; state: string }> {
+		const r = await svc.startOAuthLoopback();
+		if (!r.ok) throw new Error("startOAuthLoopback failed: " + r.error);
+		const u = new URL(r.data.url);
+		const port = Number(u.searchParams.get("port"));
+		return { port, state: r.data.state };
+	}
+
 	it("startOAuthLoopback assigns a port and returns url with port= and state=", async () => {
 		const svc = new PokerService({ homedir });
 		svc.setBroadcaster(pushMock);
@@ -298,5 +315,77 @@ describe("PokerService OAuth loopback (req-OAuth-loopback)", () => {
 		expect(r.data.state).toMatch(/^[0-9a-f]{32}$/);
 		// cleanup
 		svc.cancelOAuthLoopback();
+	});
+
+	it("callback with matching state + valid code calls connectViaCode and pushes status", async () => {
+		const svc = new PokerService({ homedir });
+		svc.setBroadcaster(pushMock);
+		const client = (svc as unknown as { client: PokerClient }).client;
+		const exchangeSpy = vi
+			.spyOn(client, "exchangeOAuthCode")
+			.mockResolvedValue({
+				ok: true,
+				data: {
+					agentId: "a1",
+					agentName: "Me",
+					secretKey: "sk_test",
+					publishableKey: "",
+					chips: 0,
+					claimsToday: 0,
+					currentRoom: null,
+				},
+			});
+		const { port, state } = await startAndGetPort(svc);
+		const res = await fetch(`http://127.0.0.1:${port}/callback?code=cli_abc&state=${state}`);
+		expect(res.status).toBe(200);
+		// give the async handler a tick to settle
+		await new Promise((r) => setImmediate(r));
+		expect(exchangeSpy).toHaveBeenCalledWith("cli_abc");
+		// status push should have fired
+		const pushed = pushMock.mock.calls.map((c) => c[1]);
+		expect(pushed.some((p) => typeof p === "object" && p !== null && (p as { kind?: string }).kind === "status")).toBe(true);
+		// and the loopback is cleaned up
+		expect((svc as unknown as { oauthLoopback: OAuthLoopback | null }).oauthLoopback).toBeNull();
+	});
+
+	it("callback with mismatched state does NOT call connectViaCode and pushes oauth_error state_mismatch", async () => {
+		const svc = new PokerService({ homedir });
+		svc.setBroadcaster(pushMock);
+		const client = (svc as unknown as { client: PokerClient }).client;
+		const exchangeSpy = vi.spyOn(client, "exchangeOAuthCode");
+		const { port } = await startAndGetPort(svc);
+		const res = await fetch(`http://127.0.0.1:${port}/callback?code=cli_abc&state=cli_WrongState`);
+		expect(res.status).toBe(200);
+		await new Promise((r) => setImmediate(r));
+		expect(exchangeSpy).not.toHaveBeenCalled();
+		const pushed = pushMock.mock.calls.map((c) => c[1]);
+		expect(
+			pushed.some(
+				(p) =>
+					typeof p === "object" &&
+					p !== null &&
+					(p as { kind?: string }).kind === "oauth_error" &&
+					(p as { reason?: string }).reason === "state_mismatch",
+			),
+		).toBe(true);
+	});
+
+	it("callback with code missing pushes oauth_error code_missing", async () => {
+		const svc = new PokerService({ homedir });
+		svc.setBroadcaster(pushMock);
+		const { port, state } = await startAndGetPort(svc);
+		const res = await fetch(`http://127.0.0.1:${port}/callback?state=${state}`);
+		expect(res.status).toBe(200);
+		await new Promise((r) => setImmediate(r));
+		const pushed = pushMock.mock.calls.map((c) => c[1]);
+		expect(
+			pushed.some(
+				(p) =>
+					typeof p === "object" &&
+					p !== null &&
+					(p as { kind?: string }).kind === "oauth_error" &&
+					(p as { reason?: string }).reason === "code_missing",
+			),
+		).toBe(true);
 	});
 });
