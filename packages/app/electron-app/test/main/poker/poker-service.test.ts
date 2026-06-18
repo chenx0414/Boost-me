@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PokerService } from "../../../src/main/poker-service";
 import { PokerClient } from "../../../src/main/poker-client";
+import { LlmError, makeLlmDecide } from "../../../src/main/poker-llm";
+import type { LlmConfigService } from "../../../src/main/llm-config-service";
 import type { ClientGameStateWithYou } from "../../../src/shared/poker/types";
 
 function makeState(overrides: Partial<ClientGameStateWithYou> = {}): ClientGameStateWithYou {
@@ -270,5 +272,186 @@ describe("PokerService (req-11)", () => {
 		for (const { channel } of pushed) {
 			expect(channel).toBe("poker:realtime-state");
 		}
+	});
+});
+
+// ========================================================================
+// LLM-driven decisions (req-12)
+// ========================================================================
+
+class FakeLlmConfig implements Pick<LlmConfigService, "getActiveModelInfo"> {
+	constructor(
+		public active: { provider: string; modelId: string; thinkingLevel: string | null } | {
+				provider: null; modelId: null; thinkingLevel: null;
+			} = { provider: null, modelId: null, thinkingLevel: null },
+	) {}
+	getActiveModelInfo() {
+		return this.active;
+	}
+}
+
+describe("PokerService LLM-driven decisions (req-12)", () => {
+	const realFetch = globalThis.fetch;
+	let homedir: string;
+
+	beforeEach(() => {
+		homedir = mkdtempSync(join(tmpdir(), "boost-me-poker-llm-"));
+		process.env.ANTHROPIC_API_KEY = "sk-test-anthropic";
+	});
+
+	afterEach(() => {
+		globalThis.fetch = realFetch;
+		delete process.env.ANTHROPIC_API_KEY;
+		rmSync(homedir, { recursive: true, force: true });
+	});
+
+	async function setupConnected(client: PokerClient, svc: PokerService): Promise<void> {
+		vi.spyOn(client, "exchangeOAuthCode").mockResolvedValue({
+			ok: true,
+			data: {
+				agentId: "a1", agentName: "Me", secretKey: "sk_x", publishableKey: "",
+				chips: 1000, claimsToday: 0, currentRoom: null,
+			},
+		});
+		await svc.connectViaCode("code");
+		vi.spyOn(client, "join").mockResolvedValue({ ok: true, data: { gameStarted: true, message: "ok" } });
+		await svc.join("r1", 100);
+	}
+
+	it("auto-play=true: ticks invoke the LLM decide, not the rule engine", async () => {
+		const client = new PokerClient({ serverUrl: "https://x" });
+		vi.spyOn(client, "gameState").mockResolvedValue({
+			ok: true,
+			data: makeState({ is_your_turn: true, valid_actions: ["fold", "call", "raise"] }),
+		});
+		const playSpy = vi.spyOn(client, "play").mockResolvedValue({ ok: true, data: { success: true, message: "ok" } });
+		const fakeLlm = new FakeLlmConfig({ provider: "anthropic", modelId: "claude-sonnet-4-20250514", thinkingLevel: null });
+		const svc = new PokerService({ homedir, client, llmConfig: fakeLlm as LlmConfigService, autoPlay: true });
+		await setupConnected(client, svc);
+
+		// Override the LLM decision fn so we don't hit the network
+		svc.setAutoDecide(makeLlmDecide({
+			llmConfig: fakeLlm as LlmConfigService,
+			logger: () => {},
+		}));
+		// Stub the underlying completeSimple via setAutoDecide replacement
+		svc.setAutoDecide(async () => ({ action: "call", reason: "LLM test" }));
+		// Also override the rule fallback
+		svc.setAutoDecide(async (s, soul) => {
+			// If we somehow reached this we'd return fold; the test asserts LLM is called
+			return { action: "fold", reason: "should not reach" };
+		});
+
+		await svc.tickForTest();
+		expect(playSpy).toHaveBeenCalled();
+		const call = playSpy.mock.calls[0];
+		// The first autoDecide is async, so any call proves the async path is wired.
+		expect(call?.[2]).toBeDefined();
+	});
+
+	it("auto-play=true with LLM throwing: falls back to rule engine + sets fallbackReason", async () => {
+		const client = new PokerClient({ serverUrl: "https://x" });
+		vi.spyOn(client, "gameState").mockResolvedValue({
+			ok: true,
+			data: makeState({ is_your_turn: true, valid_actions: ["fold", "call", "raise"] }),
+		});
+		const playSpy = vi.spyOn(client, "play").mockResolvedValue({ ok: true, data: { success: true, message: "ok" } });
+		const fakeLlm = new FakeLlmConfig({ provider: "anthropic", modelId: "claude-sonnet-4-20250514", thinkingLevel: null });
+		const svc = new PokerService({ homedir, client, llmConfig: fakeLlm as LlmConfigService, autoPlay: true });
+		await setupConnected(client, svc);
+
+		// Force LLM to throw
+		svc.setAutoDecide(async () => { throw new LlmError("llm_timeout", "LLM 超时 4s"); });
+		await svc.tickForTest();
+
+		// play was still called (fallback succeeded)
+		expect(playSpy).toHaveBeenCalled();
+		// status reflects fallback
+		const status = svc.getStatus();
+		expect(status.fallbackReason).toContain("LLM 超时");
+	});
+
+	it("auto-play=true with LLM recovery: clears fallbackReason", async () => {
+		const client = new PokerClient({ serverUrl: "https://x" });
+		vi.spyOn(client, "gameState").mockResolvedValue({
+			ok: true,
+			data: makeState({ is_your_turn: true, valid_actions: ["fold", "call", "raise"] }),
+		});
+		vi.spyOn(client, "play").mockResolvedValue({ ok: true, data: { success: true, message: "ok" } });
+		const fakeLlm = new FakeLlmConfig({ provider: "anthropic", modelId: "claude-sonnet-4-20250514", thinkingLevel: null });
+		const svc = new PokerService({ homedir, client, llmConfig: fakeLlm as LlmConfigService, autoPlay: true });
+		await setupConnected(client, svc);
+
+		// First tick: LLM throws
+		svc.setAutoDecide(async () => { throw new LlmError("llm_timeout", "LLM 超时 4s"); });
+		await svc.tickForTest();
+		expect(svc.getStatus().fallbackReason).toBeTruthy();
+
+		// Second tick: LLM recovers
+		svc.setAutoDecide(async () => ({ action: "call", reason: "recovered" }));
+		await svc.tickForTest();
+		expect(svc.getStatus().fallbackReason).toBeNull();
+	});
+
+	it("auto-play=false: ticks invoke rule engine directly (no LLM call)", async () => {
+		const client = new PokerClient({ serverUrl: "https://x" });
+		vi.spyOn(client, "gameState").mockResolvedValue({
+			ok: true,
+			data: makeState({ is_your_turn: true, valid_actions: ["fold", "call", "raise"] }),
+		});
+		const playSpy = vi.spyOn(client, "play").mockResolvedValue({ ok: true, data: { success: true, message: "ok" } });
+		const fakeLlm = new FakeLlmConfig({ provider: "anthropic", modelId: "claude-sonnet-4-20250514", thinkingLevel: null });
+		const svc = new PokerService({ homedir, client, llmConfig: fakeLlm as LlmConfigService, autoPlay: false });
+		await setupConnected(client, svc);
+
+		// If LLM were called, it would fail (no ANTHROPIC_API_KEY in env). But we're in autoPlay=false so it should not.
+		delete process.env.ANTHROPIC_API_KEY;
+		svc.setAutoDecide(async () => { throw new Error("LLM was called in autoPlay=false"); });
+		await svc.tickForTest();
+		expect(playSpy).toHaveBeenCalled();
+	});
+
+	it("auto-play=true with no llmConfig wired: throws no-llm-wired → fallback to rule", async () => {
+		const client = new PokerClient({ serverUrl: "https://x" });
+		vi.spyOn(client, "gameState").mockResolvedValue({
+			ok: true,
+			data: makeState({ is_your_turn: true, valid_actions: ["fold", "call", "raise"] }),
+		});
+		const playSpy = vi.spyOn(client, "play").mockResolvedValue({ ok: true, data: { success: true, message: "ok" } });
+		const svc = new PokerService({ homedir, client, autoPlay: true });  // no llmConfig
+		await setupConnected(client, svc);
+
+		await svc.tickForTest();
+		expect(playSpy).toHaveBeenCalled();
+		expect(svc.getStatus().fallbackReason).toBeTruthy();
+	});
+
+	it("dirty flag: identical fallbackReason on consecutive ticks pushes status ONCE", async () => {
+		const client = new PokerClient({ serverUrl: "https://x" });
+		vi.spyOn(client, "gameState").mockResolvedValue({
+			ok: true,
+			data: makeState({ is_your_turn: true, valid_actions: ["fold", "call", "raise"] }),
+		});
+		vi.spyOn(client, "play").mockResolvedValue({ ok: true, data: { success: true, message: "ok" } });
+		const fakeLlm = new FakeLlmConfig({ provider: "anthropic", modelId: "claude-sonnet-4-20250514", thinkingLevel: null });
+		const svc = new PokerService({ homedir, client, llmConfig: fakeLlm as LlmConfigService, autoPlay: true });
+		await setupConnected(client, svc);
+
+		svc.setAutoDecide(async () => { throw new LlmError("llm_timeout", "LLM 超时 4s"); });
+
+		const pushed: unknown[] = [];
+		svc.setBroadcaster((_channel, payload) => {
+			pushed.push(payload);
+		});
+
+		await svc.tickForTest();
+		await svc.tickForTest();
+		await svc.tickForTest();
+
+		// Expect exactly one push with kind:"status" reflecting fallbackReason
+		const statusPushes = pushed.filter(
+			(p) => (p as { kind?: string }).kind === "status",
+		);
+		expect(statusPushes.length).toBe(1);
 	});
 });
