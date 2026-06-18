@@ -46,7 +46,14 @@ const STRATEGY_COOLDOWN_MS = 1_500; // throttle auto-plays to give the user time
  */
 function mapLlmErrorToMessage(e: unknown): string {
 	if (e instanceof LlmError) return e.message;
-	if (e instanceof Error) return `LLM 失败: ${e.message.slice(0, 40)}`;
+	if (e instanceof Error) {
+		const redacted = e.message
+			.replace(/sk-[A-Za-z0-9_-]+/g, "sk-***")
+			.replace(/sk_[A-Za-z0-9_-]+/g, "sk_***")
+			.replace(/Bearer\s+[A-Za-z0-9._-]+/g, "Bearer ***")
+			.slice(0, 60);
+		return `LLM 失败: ${redacted}`;
+	}
 	return "LLM 失败: 未知错误";
 }
 
