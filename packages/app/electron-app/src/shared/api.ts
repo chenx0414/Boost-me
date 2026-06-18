@@ -128,6 +128,8 @@ export const IPC = {
 	PokerGameState: "poker:game-state",
 	PokerPlay: "poker:play",
 	PokerSetAutoPlay: "poker:set-auto-play",
+	PokerStartOAuth: "poker:start-oauth",
+	PokerOAuthCancel: "poker:oauth-cancel",
 	PokerRealtimeState: "poker:realtime-state",
 } as const;
 
@@ -313,10 +315,25 @@ export interface PokerPlayResult {
 	message: string;
 }
 
+export type OAuthErrorReason =
+	| "state_mismatch"
+	| "code_missing"
+	| "exchange_failed"
+	| "timeout"
+	| "listen_failed";
+
+/** Returned by `IPC.PokerStartOAuth`. */
+export interface PokerOAuthStartResult {
+	url: string;
+	state: string;
+}
+
 /** Pushed from main → renderer via `IPC.PokerRealtimeState`. */
 export type PokerRealtimeEvent =
 	| { kind: "state"; state: ClientGameStateWithYou }
 	| { kind: "decision"; decision: { action: PlayerAction; amount?: number; reason: string } }
 	| { kind: "error"; message: string }
-	| { kind: "status"; status: PokerStatusPayload };
+	| { kind: "status"; status: PokerStatusPayload }
+	| { kind: "oauth_state"; phase: "waiting" | "cancelled" }
+	| { kind: "oauth_error"; reason: OAuthErrorReason; message: string };
 
