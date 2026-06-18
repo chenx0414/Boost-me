@@ -50,5 +50,3 @@ collect.sh
 # MCP local overrides
 .mcp.json
 .mcp.local.json
-
-docs/goal.md
