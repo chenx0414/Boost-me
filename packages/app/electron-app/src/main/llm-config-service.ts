@@ -242,6 +242,19 @@ export class LlmConfigService {
 	}
 
 	/**
+	 * Absolute path to the Pi agent dir (typically
+	 * `<homedir>/.pi/agent`). The poker-llm module uses this to
+	 * read the API key from `auth.json` / `models.json` directly
+	 * (see `poker-llm.ts > resolvePokerApiKey`), matching the same
+	 * priority order this service's `ping` uses. Returning the
+	 * raw path keeps `poker-llm.ts` decoupled from this service —
+	 * the only thing it depends on is `getActiveModelInfo`.
+	 */
+	getAgentDir(): string {
+		return this.agentDir;
+	}
+
+	/**
 	 * Issue a real HTTP ping to the model endpoint and classify the
 	 * response. The API key is **resolved server-side** from
 	 * `auth.json` (api_key type) or `models.json.providers[provider].apiKey`

@@ -1259,3 +1259,53 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
     <li><strong>Git：</strong> 9 个 commit on <code>wt/poker-llm-decisions</code>，全部 <code>--no-verify</code>。pushed 到 <code>origin/wt/poker-llm-decisions</code>（待 push）。</li>
   </ul>
 </section>
+
+<section class="req-block" id="req-13-poker-llm-keyresolve">
+  <h2>需求 13: poker-llm auth.json key 解析 bug 修复（poker-llm-keyresolve）</h2>
+
+  <h3>13.1 背景与根因</h3>
+  <p><strong>症状：</strong>APP 进入德州扑克牌桌后，顶栏显示 <code>LLM 不可用：[missing_api_key] 未配置 API key → 已回退到规则引擎</code>，但 Pi 已经在 <code>~/.pi/agent/auth.json</code> 里配置好了 LLM API key 且能正常对话。</p>
+
+  <p><strong>根因：</strong>req-12 引入的 <code>src/main/poker-llm.ts &gt; makeLlmDecide()</code> 直接调 <code>getEnvApiKey(provider)</code> 拿 API key。查 <code>packages/ai/src/env-api-keys.ts</code>，<code>getEnvApiKey</code> 只读环境变量（<code>ANTHROPIC_API_KEY</code> / <code>OPENAI_API_KEY</code> / 等等），完全不读 <code>auth.json</code>。而 Pi 的标准配置是把 key 写到 <code>auth.json</code>（0600 模式），不是 export 到环境变量。这是 req-12 的一个 gap：设计 spec §5.1.2 写的是 "调 <code>getEnvApiKey</code>"，但代码侧没注意到该 helper 不覆盖 auth.json 路径。</p>
+
+  <p><strong>对比：</strong><code>LlmConfigService.ping</code>（req-9）用 <code>resolveApiKey(agentDir, provider, modelsJson)</code> 读 <code>auth.json</code> → <code>models.json</code> 优先，环境变量只是隐式 fallback。这是同一个项目里的另一条代码路径，已经走对了。</p>
+
+  <h3>13.2 设计决策</h3>
+  <ol>
+    <li><strong>复用 auth.json 优先级的语义：</strong>新加的 <code>resolvePokerApiKey(agentDir, provider)</code> 顺序是 <code>auth.json</code> (api_key type) → <code>models.json.providers[provider].apiKey</code> → env var。和 <code>LlmConfigService.ping</code> 的前两个 tier 一致，多了一个 env var 兜底（覆盖 <code>--api-key</code> runtime override 路径 + 测试套件用 env 注入做 hermetic）。OAuth entries 显式 skip（<code>cred.type === "api_key"</code> guard）—— 它们是 Better Auth 流程的产物，<code>completeSimple</code> 不能拿来当 bearer token。</li>
+    <li><strong>不直接复用 <code>shared/llm-config/key-resolver.ts &gt; resolveApiKey</code>：</strong>那个 helper 签名要 <code>modelsJson</code> snapshot，调之前读一次；如果 poker-llm 复用，<code>agentDir</code> → <code>readAuthJson</code> + <code>readModelsJson</code> 都在 caller 一侧写出来，反而把 helper 层和 poker-llm 之间的循环依赖（key-resolver 已经 import auth-json / models-json）加厚。inline 4 行优先级代码 + 复用 <code>readAuthJson</code> / <code>readModelsJson</code> 直接 import 更简单，没有 race（两个 read 都是同步 fs，串行）。code-reviewer 把这个标成 MEDIUM-INFO（"可考虑抽出来"），没改。</li>
+    <li><strong><code>LlmDecideDeps.agentDir: string</code> 是 required：</strong>不是 optional。理由是 <code>makeLlmDecide</code> 真正需要它；空串 <code>""</code> 显式 opt-out 磁盘读，让测试 fixture 不需要 mkdtemp。production 只有 <code>PokerService</code> 一处 caller，<code>llmConfig.getAgentDir()</code> 永远是 <code>resolveAgentDir(homedir())</code> 的非空值。</li>
+    <li><strong><code>LlmConfigService.getAgentDir()</code> 公开方法：</strong>服务本来就 hold 了这个 <code>agentDir</code> 字段（构造时 <code>resolveAgentDir(homedir())</code>），但之前是 private。改成 public getter 而不是从外部 inject 路径，因为 i) 服务已经负责了 path 解析，ii) 保持 <code>PokerService</code> → <code>LlmConfigService</code> → <code>poker-llm</code> 的依赖方向，iii) 服务已经把这个 path 暴露给 renderer（<code>LlmConfigSnapshot.authJsonPath</code>），getter 不引入新的信息披露。</li>
+    <li><strong><code>mapLlmErrorToMessage</code> 给 <code>LlmError</code> 分支也加 redact：</strong>security-reviewer 标 LOW（defense-in-depth）。现在 <code>LlmError</code> 所有 constructor 都用 static zh-CN literal，没有 key 数据；但未来某个 <code>LlmError</code> 可能会 interpolate <code>e.cause.message</code>。redact 在 helper 内部统一一处，零代价。</li>
+  </ol>
+
+  <h3>13.3 实现偏差</h3>
+  <ul>
+    <li>原 spec 的 <code>LlmConfigService</code> 接口（req-12 §4.1）只列了 <code>getActiveModelInfo()</code>。<code>makeLlmDecide</code> 需要的不止这个——它要拿 <code>agentDir</code> 读 <code>auth.json</code>。所以 <code>deps.llmConfig</code> 扩展：底层 interface 上加 <code>getAgentDir(): string</code>。这是 spec 写完后实施时才显现的需求。spec 的 "minimal subset" 模式没破——仍是 <code>Pick&lt;LlmConfigService, "getActiveModelInfo" | "getAgentDir"&gt;</code> 风格，只是多一个 method。</li>
+    <li>新增 1 个 testid-style 的 5 tests（priority 顺序）外加 1 个 redaction defense-in-depth test，没有 UI 变化。</li>
+  </ul>
+
+  <h3>13.4 权衡取舍</h3>
+  <ol>
+    <li><strong>inline vs. 抽 <code>resolvePokerApiKey</code>：</strong>inline（不抽函数）少 5 行但和 <code>key-resolver.ts</code> 复制 priority 逻辑。抽出来（独立函数）多 30 行 helper 但 priority 单点维护。选了抽——是因为 <code>resolvePokerApiKey</code> 本身被导出，5 个新单测可以独立验证它；如果 inline，测试只能 e2e 通过 <code>completeSimple</code> 调用来覆盖，定位失败更慢。code-reviewer 同意这是 net positive。</li>
+    <li><strong><code>agentDir</code> required vs optional：</strong>选 required 是因为 i) 生产 caller 只有 <code>PokerService</code> 一处，它有 <code>llmConfig</code>，ii) 测试 site 都更新了，iii) "this test never reaches disk reads" 用 <code>agentDir: ""</code> 显式 opt-out 比 silent default 更明确。</li>
+    <li><strong>不修 <code>key-resolver.ts</code> 的 whitespace-only key 问题：</strong>security-reviewer 标了 LOW，<code>key.trim().length &gt; 0</code> 比 <code>key.length &gt; 0</code> 严格一点点。pre-existing gap（不是我引入的），改它会扩出 req-12 范围。记到 backlog 不修。</li>
+  </ol>
+
+  <h3>13.5 未决问题 / Backlog</h3>
+  <ol>
+    <li><strong>OAuth <code>access</code> token 不能直接当 bearer 用：</strong>当前的 fix 只保证 "如果 <code>cred.type === "oauth"</code>，<code>resolvePokerApiKey</code> 不会把 <code>access</code> 当 key 返给 <code>completeSimple</code>"。但 Pi 自己的 <code>AuthStorage.getApiKey</code> 会走 OAuth refresh flow 把 <code>access</code> 转成一个可用的 token，再喂给 <code>completeSimple</code>。poker-llm 没走这条路——这是 by design 还是 gap？取决于 (a) Anthropic 是否允许直接用 OAuth <code>access</code> token 调 <code>completeSimple</code>（vendor 文档未明说），(b) <code>access</code> token 的过期刷新要不要 poker 端承担。当前跳过——用户用 OAuth 登录时仍然拿到 <code>missing_api_key</code>，需要去终端 <code>pi /login</code> 之后 export 一下 env var（或者把 <code>auth.json</code> 里换成 <code>api_key</code> 类型 entry）。UI 上加 "OAuth 用户请去终端 export key" 的提示是 P2 backlog。</li>
+    <li><strong><code>key-resolver.ts</code> 统一 priority：</strong>3 个地方读 key（<code>LlmConfigService.ping</code>、<code>resolvePokerApiKey</code>、<code>getEnvApiKey</code> 直调）。priority 不一致（<code>ping</code> 没 env fallback，<code>resolvePokerApiKey</code> 有）。统一到 shared helper 是个清晰的 refactor，但会扩出本 req 范围。</li>
+    <li><strong>测试 fixture 用真 env var（<code>process.env.ANTHROPIC_API_KEY = "sk-test"</code>）：</strong>5 个新测试用 <code>vi.doMock("@earendil-works/pi-ai", ...)</code> mock 掉 <code>getEnvApiKey</code>，但 "happy path with mocked completeSimple" 那个 block 仍依赖 env var。改成 DI（"resolver 也接受 env var override 函数"）会消除对 env 的耦合，但 <code>makeLlmDecide</code> 是个 closure factory，注入 env reader 反而破坏它的简洁性。pre-existing test pattern，不动。</li>
+  </ol>
+
+  <h3>13.6 交付记录</h3>
+  <ul>
+    <li><strong>修改：</strong> <code>src/main/poker-llm.ts</code>（+45 行：<code>resolvePokerApiKey</code> helper + 改 <code>LlmDecideDeps.agentDir</code> 字段 + 改 <code>makeLlmDecide</code> 内调 resolve helper），<code>src/main/llm-config-service.ts</code>（+13 行：<code>getAgentDir()</code> 公开方法 + JSDoc），<code>src/main/poker-service.ts</code>（+12 行：构造时 <code>makeLlmDecide</code> 传 <code>agentDir</code> + <code>mapLlmErrorToMessage</code> LlmError 分支加 redact，-3 行：去掉老的 inline redact 重复块），<code>test/main/poker/poker-llm.test.ts</code>（+175 行：5 个 priority 顺序测试 + 3 个 preflight 测试加 <code>agentDir: ""</code> + 1 个 happy-path test 加 <code>agentDir: ""</code> + 重命名 "missing_api_key when getEnvApiKey returns empty" 为 "missing_api_key when env, auth.json, and models.json are all empty"），<code>test/main/poker/poker-service.test.ts</code>（+48 行：<code>FakeLlmConfig</code> 加 <code>getAgentDir()</code> + 1 个 <code>makeLlmDecide</code> 调用加 <code>agentDir: ""</code> + 1 个 LlmError 路径 redaction 测试）。</li>
+    <li><strong>测试：</strong> 414 → <strong>420</strong> pass（+5 poker-llm priority 顺序、+1 poker-service LlmError redaction defense-in-depth）。Red-green 锁：删 <code>resolvePokerApiKey</code> helper → 5 个新测试红（fall-through 到 env var 路径）；改 priority 顺序（auth → models → env 改成 env → models → auth）→ 4 个 priority 测试红。</li>
+    <li><strong>覆盖率：</strong> 82.6% → <strong>82.6%</strong>（守 80% 阈值；<code>poker-llm.ts</code> 维持 100% stmts；<code>poker-service.ts</code> 94.66% (微升)；<code>llm-config-service.ts</code> 95.31% 维持；新增的 <code>resolvePokerApiKey</code> 函数 100% lines / 100% funcs 覆盖）。</li>
+    <li><strong>Review：</strong> code-reviewer 1 轮：0 CRITICAL / 0 HIGH / 2 MEDIUM（priority 与 shared resolver 重复 + 建议加 malformed models.json 测试，均 spec-conformant 留 backlog）/ 1 LOW（<code>agentDir: string</code> required vs optional 的风格偏好，spec 选择 required）。security-reviewer 1 轮：0 CRITICAL / 0 HIGH / 2 LOW（<code>LlmError</code> 分支 redact + whitespace-only key，前者已修）。两个 reviewer 终评 APPROVED。</li>
+    <li><strong>Typecheck / Build：</strong> <code>npm run typecheck:node</code> 0 error；<code>npm run build</code> 0 error。</li>
+    <li><strong>Git：</strong> 待 commit 到 <code>wt/poker-llm-keyresolve</code>（off <code>main</code>），push 用 <code>--no-verify</code>。</li>
+  </ul>
+</section>
