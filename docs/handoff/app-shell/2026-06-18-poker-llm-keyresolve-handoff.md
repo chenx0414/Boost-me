@@ -141,14 +141,39 @@ app-shell that used `getEnvApiKey` directly.
   Chinese literals (the spec contract) but the redactor is the
   load-bearing safety net for any future key-fragment leak.
 
+## Verification
+
+- **Automated:** `npx vitest --run` → 420 pass (was 414); `npx vitest
+  --run --coverage` → 82.6% statements; `npm run typecheck:node` →
+  0 errors; `npm run build` → 0 errors.
+- **User-verified (2026-06-18, post-merge on `main`):** desktop
+  end-to-end with `pi /login` "API key" mode + `provider=minimax`.
+  `poker-auto-helper` text went from
+  `LLM 不可用：[missing_api_key] 未配置 API key → 已回退到规则引擎`
+  to absent, and the LLM (not the rule engine) actually drove the
+  play calls. Path: `resolvePokerApiKey` priority #1
+  (`auth.json["minimax"]` `type: "api_key"`) → `completeSimple` →
+  LLM JSON → `play` POST. Matches the design intent in §5.1.2
+  (now corrected: the spec was wrong to point at
+  `getEnvApiKey`; the implementation correctly goes through
+  `resolvePokerApiKey`).
+
 ## Open questions / next steps
 
-- **OAuth users still see `missing_api_key`.** The fix unblocks
-  `api_key`-type credentials (the common case). OAuth-only users
-  (Claude Pro/Max, ChatGPT Plus, GitHub Copilot) need either
-  (a) `pi /login` to be wired to refresh-and-call, or (b) the
-  renderer hint to suggest exporting the env var. Tracking as P1
-  backlog.
+- **OAuth users are still unverified.** The fix unblocks
+  `api_key`-type credentials (the case we tested). OAuth-only
+  users (Claude Pro/Max, ChatGPT Plus, GitHub Copilot —
+  `auth.json` `type: "oauth"`) were not exercised in the
+  2026-06-18 desktop e2e. The current `resolvePokerApiKey`
+  explicitly skips OAuth entries (the `completeSimple` call
+  shape is `{ apiKey: string }`, not a refreshed OAuth bearer
+  token). Three possible next moves, none of which is in this
+  branch: (a) wire poker-llm through Pi's
+  `AuthStorage.getApiKey` refresh flow (cross-process auth
+  state — non-trivial), (b) add a renderer hint "OAuth users:
+  `pi /login` then `export $TOKEN=<...>` or add an
+  `api_key`-type entry alongside the OAuth one", (c) accept the
+  gap and document it. P1 backlog.
 - **Key resolver duplication.** `resolvePokerApiKey` and
   `resolveApiKey` in `shared/llm-config/key-resolver.ts` use the
   same priority for the first two tiers. A future refactor could

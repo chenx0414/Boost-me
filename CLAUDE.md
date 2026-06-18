@@ -528,7 +528,7 @@ Key contracts:
   full-house > flush > straight > set > two-pair > pair >
   high-card，含 straight-flush / royal-flush）+ bluffing
   randomization。
-- **LLM 决策器 v2（req-12, 已实现）。** 「自动打牌：开」= 调
+- **LLM 决策器 v2（req-12, 已实现 + 用户实测验证）。** 「自动打牌：开」= 调
   LLM（`@earendil-works/pi-ai` `completeSimple`），用 SOUL.md
   frontmatter 5 字段 + body 作为 system prompt，game state JSON
   作为 user prompt。LLM 输出走 `parseLlmDecision` 安全校验
@@ -540,19 +540,26 @@ Key contracts:
   实现见 `src/main/poker-llm.ts` + `src/main/poker-service.ts`
   的 `maybeAutoPlay`（async + dirty flag）。LLM 不可用时永远
   fallback 到规则引擎，绝不"完全不出牌"。
-- **Poker-llm API key 解析（req-13 修复，已实现）。**
+  **2026-06-18 桌面 e2e 实测通过**：`pi /login` 选 "API key" 模式
+  + `provider=minimax` 牌桌，顶栏 helper text 消失，LLM 实际驱动
+  出牌。**OAuth 登录场景未实测**（盲区：见 req-13 P1 backlog）。
+- **Poker-llm API key 解析（req-13 修复，已实现 + 用户实测）。**
   `poker-llm.ts` 的 `resolvePokerApiKey(agentDir, provider)` 按
   优先级 `auth.json[provider].key` (api_key type) →
   `models.json.providers[provider].apiKey` → env var 解析 key，
   跟 `LlmConfigService.ping`（`shared/llm-config/key-resolver.ts`）
-  的前两个 tier 一致。OAuth entries 显式 skip（`completeSimple`
-  拿 OAuth access token 调不工作，必须走 `pi /login` 后 export
-  env 或改 `auth.json` 为 `api_key`）。**不要再用
-  `getEnvApiKey(provider)` 直接读 key**——该 helper 只读
-  environment variables，不读 `auth.json`，req-12 的 bug 正是
-  由此而来（"LLM 不可用：[missing_api_key]" 在 Pi 已配好 key
-  时也照样出现）。`LlmDecideDeps.agentDir: string` 是 required
-  字段；production 由 `PokerService` 注入
+  的前两个 tier 一致。OAuth entries 显式 skip（poker-llm 不走
+  Pi 的 `AuthStorage.getApiKey` refresh flow，目前是 **P1
+  backlog**：OAuth-only 用户仍会拿到 `missing_api_key`，UI
+  提示「去终端 `pi /login` 后 export key 或在 auth.json 补一个
+  api_key entry」）。**不要再用 `getEnvApiKey(provider)` 直接
+  读 key**——该 helper 只读 environment variables，不读
+  `auth.json`，req-12 的 bug 正是由此而来（"LLM 不可用：
+  [missing_api_key]" 在 Pi 已配好 key 时也照样出现）。未来如果
+  写新的 LLM-backed 决策模块（不只 poker），复用本模式：显式
+  调 `resolvePokerApiKey` 或 `shared/llm-config/key-resolver.ts >
+  resolveApiKey`，不要默认 `getEnvApiKey`。`LlmDecideDeps.agentDir:
+  string` 是 required 字段；production 由 `PokerService` 注入
   `llmConfig.getAgentDir()`，测试 fixture 用 `agentDir: ""`
   显式 opt-out 磁盘读。
 - **PokerTable/PlayerSeat/PlayingCard 复制而非重写。** 三个

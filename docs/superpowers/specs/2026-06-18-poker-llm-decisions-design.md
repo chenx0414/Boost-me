@@ -1,9 +1,10 @@
 # 德州扑克 LLM 决策（Poker LLM-driven Decisions）
 
-> Status: design — pending user review
+> Status: shipped + user-verified (2026-06-18, `api_key` path)
 > Date: 2026-06-18
-> Branch target: `wt/poker-llm-decisions` (new worktree off `wt/app-shell`)
+> Branch target: `wt/poker-llm-decisions` (new worktree off `wt/app-shell`) → merged into `main` via `90a8498`
 > Owner: app-shell
+> Post-merge verification: 2026-06-18 桌面 e2e with `provider=minimax`, `auth.json` `type=api_key`. 顶栏 helper text 消失，LLM 实际驱动出牌。**OAuth 登录场景未实测**（盲区：见 req-13 §13.5 P1 backlog）。
 
 ## 1. 背景
 
@@ -36,7 +37,7 @@ Req-11 把 Boost-me 改成了德州扑克客户端：连上 agentpoker 服务器
 
 | 模块 | 职责 | 依赖 |
 |---|---|---|
-| `src/main/poker-llm.ts` (新) | 包装 `completeSimple`，构造 prompt，解析 LLM 输出，安全校验 | `packages/ai` (completeSimple / getModel / getEnvApiKey), `LlmConfigService`, `parseSoul`, `poker/types` |
+| `src/main/poker-llm.ts` (新) | 包装 `completeSimple`，构造 prompt，解析 LLM 输出，安全校验 | `packages/ai` (completeSimple / getModel / getEnvApiKey — env var fallback only), `shared/llm-config/auth-json` (readAuthJson), `shared/llm-config/models-json` (readModelsJson), `LlmConfigService`, `parseSoul`, `poker/types` |
 | `src/main/poker-strategy.ts` (改) | `decide` 不变；新增 `decideAsync` (sync → Promise.resolve) | — |
 | `src/main/poker-service.ts` (改) | `autoDecide` 改 async；构造时根据 `llmConfig` 注入 `makeLlmDecide`；`maybeAutoPlay` 包装 try/catch fallback；新增 `fallbackReason: string \| null` | `LlmConfigService` (新依赖) |
 | `src/main/index.ts` (改) | `new PokerService({ homedir, llmConfig })` | — |
@@ -77,7 +78,9 @@ setInterval(1000ms) ──► PokerService.tick()
                   │            │     │
                   │            │     ├── llmConfig.getActiveModelInfo()
                   │            │     ├── getModel(provider, modelId)
-                  │            │     ├── getEnvApiKey(provider) → apiKey
+                  │            │     ├── resolvePokerApiKey(agentDir, provider) → apiKey
+                  │            │     │       (auth.json api_key → models.json apiKey → env var;
+                  │            │     │        OAuth entries skipped — see req-13 §13.5 P1)
                   │            │     ├── completeSimple(model, ctx, { apiKey })
                   │            │     │     │
                   │            │     │     ▼ 4s 超时 race
@@ -189,7 +192,7 @@ export function makeLlmDecide(deps: LlmDecideDeps): AsyncAutoDecide {
     }
     const model = getModel(info.provider as never, info.modelId as never);
     if (!model) throw new LlmError("model_not_found", `模型 ${info.provider}/${info.modelId} 不存在`);
-    const apiKey = getEnvApiKey(info.provider) ?? "";
+    const apiKey = resolvePokerApiKey(deps.agentDir, info.provider);
     if (!apiKey) throw new LlmError("missing_api_key", "未配置 API key");
 
     const callPromise = completeSimple(
@@ -422,7 +425,7 @@ interface PokerTableProps {
 |---|---|---|
 | `no_active_model` | LlmConfigService.getActiveModelInfo 返回 null | LlmError → PokerService fallback → helper text "未配置 active model" |
 | `model_not_found` | getModel 返回 undefined | LlmError → fallback → helper text "模型 X/Y 不存在" |
-| `missing_api_key` | getEnvApiKey 返回空 | LlmError → fallback → helper text "未配置 API key" |
+| `missing_api_key` | `resolvePokerApiKey` 在 auth.json / models.json / env var 三处都未找到非空 key | LlmError → fallback → helper text "未配置 API key" |
 | `llm_timeout` | 4s 内 completeSimple 没 resolve | LlmError → fallback → helper text "LLM 超时 4s" |
 | `parse_failed` | LLM 输出无 JSON / 非法 JSON | LlmError → fallback → helper text "LLM 输出无法解析" |
 | `invalid_action` | LLM 输出 action 不在白名单 | LlmError → fallback → helper text "LLM 输出非法动作" |

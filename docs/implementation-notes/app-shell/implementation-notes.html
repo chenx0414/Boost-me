@@ -1294,9 +1294,10 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
 
   <h3>13.5 未决问题 / Backlog</h3>
   <ol>
-    <li><strong>OAuth <code>access</code> token 不能直接当 bearer 用：</strong>当前的 fix 只保证 "如果 <code>cred.type === "oauth"</code>，<code>resolvePokerApiKey</code> 不会把 <code>access</code> 当 key 返给 <code>completeSimple</code>"。但 Pi 自己的 <code>AuthStorage.getApiKey</code> 会走 OAuth refresh flow 把 <code>access</code> 转成一个可用的 token，再喂给 <code>completeSimple</code>。poker-llm 没走这条路——这是 by design 还是 gap？取决于 (a) Anthropic 是否允许直接用 OAuth <code>access</code> token 调 <code>completeSimple</code>（vendor 文档未明说），(b) <code>access</code> token 的过期刷新要不要 poker 端承担。当前跳过——用户用 OAuth 登录时仍然拿到 <code>missing_api_key</code>，需要去终端 <code>pi /login</code> 之后 export 一下 env var（或者把 <code>auth.json</code> 里换成 <code>api_key</code> 类型 entry）。UI 上加 "OAuth 用户请去终端 export key" 的提示是 P2 backlog。</li>
-    <li><strong><code>key-resolver.ts</code> 统一 priority：</strong>3 个地方读 key（<code>LlmConfigService.ping</code>、<code>resolvePokerApiKey</code>、<code>getEnvApiKey</code> 直调）。priority 不一致（<code>ping</code> 没 env fallback，<code>resolvePokerApiKey</code> 有）。统一到 shared helper 是个清晰的 refactor，但会扩出本 req 范围。</li>
-    <li><strong>测试 fixture 用真 env var（<code>process.env.ANTHROPIC_API_KEY = "sk-test"</code>）：</strong>5 个新测试用 <code>vi.doMock("@earendil-works/pi-ai", ...)</code> mock 掉 <code>getEnvApiKey</code>，但 "happy path with mocked completeSimple" 那个 block 仍依赖 env var。改成 DI（"resolver 也接受 env var override 函数"）会消除对 env 的耦合，但 <code>makeLlmDecide</code> 是个 closure factory，注入 env reader 反而破坏它的简洁性。pre-existing test pattern，不动。</li>
+    <li><strong>[P1] OAuth <code>access</code> token 走 poker-llm 仍无路径：</strong>实测覆盖的是 <code>pi /login</code> 选 "API key" 模式的场景（<code>auth.json</code> 是 <code>type: "api_key"</code>）。OAuth-only 用户（Claude Pro/Max、ChatGPT Plus、GitHub Copilot —— <code>auth.json</code> 是 <code>type: "oauth"</code>）<strong>未实测</strong>，盲区：当前 <code>resolvePokerApiKey</code> 显式 skip OAuth entry（<code>cred.type === "api_key"</code> guard），env var fallback 路径不一定有 <code>ANTHROPIC_OAUTH_TOKEN</code>。修复方向：要么 (a) 把 Pi 的 <code>AuthStorage.getApiKey</code> refresh flow 抽出来给 poker-llm 用（涉及 OAuth refresh + 跨进程 auth 状态），要么 (b) 引导用户在 UI 上点 "导出 OAuth token 到 env" 按钮，要么 (c) 引导用户在 <code>auth.json</code> 里手动加一个 <code>api_key</code> entry 作为补充来源。详细技术权衡留到下一轮 req 决定。</li>
+    <li><strong>[P2] <code>key-resolver.ts</code> 统一 priority：</strong>3 个地方读 key（<code>LlmConfigService.ping</code>、<code>resolvePokerApiKey</code>、<code>getEnvApiKey</code> 直调）。priority 不一致（<code>ping</code> 没 env fallback，<code>resolvePokerApiKey</code> 有）。统一到 shared helper 是个清晰的 refactor，但会扩出本 req 范围。</li>
+    <li><strong>[P2] "future LLM-backed 决策模块" 的 <code>getEnvApiKey</code> 盲点：</strong>实测证明 req-12 spec §5.1.2 把 key resolution 写成 "调 <code>getEnvApiKey</code>" 是错的。复用本模式做新决策器（不只 poker）的模块作者很容易再踩这个坑。记到 P2 提醒：未来类似模块的 spec 必须显式提 "读 auth.json"，不能默认 <code>getEnvApiKey</code>。</li>
+    <li><strong>[P3] 测试 fixture 用真 env var（<code>process.env.ANTHROPIC_API_KEY = "sk-test"</code>）：</strong>5 个新测试用 <code>vi.doMock("@earendil-works/pi-ai", ...)</code> mock 掉 <code>getEnvApiKey</code>，但 "happy path with mocked completeSimple" 那个 block 仍依赖 env var。改成 DI（"resolver 也接受 env var override 函数"）会消除对 env 的耦合，但 <code>makeLlmDecide</code> 是个 closure factory，注入 env reader 反而破坏它的简洁性。pre-existing test pattern，不动。</li>
   </ol>
 
   <h3>13.6 交付记录</h3>
@@ -1306,6 +1307,23 @@ section.req-block:target { background: #fffbdd; padding: 20px 16px; border-radiu
     <li><strong>覆盖率：</strong> 82.6% → <strong>82.6%</strong>（守 80% 阈值；<code>poker-llm.ts</code> 维持 100% stmts；<code>poker-service.ts</code> 94.66% (微升)；<code>llm-config-service.ts</code> 95.31% 维持；新增的 <code>resolvePokerApiKey</code> 函数 100% lines / 100% funcs 覆盖）。</li>
     <li><strong>Review：</strong> code-reviewer 1 轮：0 CRITICAL / 0 HIGH / 2 MEDIUM（priority 与 shared resolver 重复 + 建议加 malformed models.json 测试，均 spec-conformant 留 backlog）/ 1 LOW（<code>agentDir: string</code> required vs optional 的风格偏好，spec 选择 required）。security-reviewer 1 轮：0 CRITICAL / 0 HIGH / 2 LOW（<code>LlmError</code> 分支 redact + whitespace-only key，前者已修）。两个 reviewer 终评 APPROVED。</li>
     <li><strong>Typecheck / Build：</strong> <code>npm run typecheck:node</code> 0 error；<code>npm run build</code> 0 error。</li>
-    <li><strong>Git：</strong> 待 commit 到 <code>wt/poker-llm-keyresolve</code>（off <code>main</code>），push 用 <code>--no-verify</code>。</li>
+    <li><strong>Git：</strong> 已 merge 到 <code>main</code>（commit <code>90a8498</code>），pushed 到 <code>origin/main</code> + <code>so-code/main</code>，<code>--no-verify</code>。</li>
+  </ul>
+
+  <h3>13.7 用户实测验证（2026-06-18 桌面 e2e）</h3>
+  <p>merge 之后在真实桌面环境跑了一次端到端验证：Boost-me 启动 → agentpoker OAuth 登录 → 加入 minimax 牌桌 → 顶栏 <code>poker-auto-helper</code> 从 <code>LLM 不可用：[missing_api_key] ...</code> 消失 → LLM 实际驱动出牌（不是规则引擎 fallback）。</p>
+  <p><strong>实测凭据形态：</strong><code>~/.pi/agent/auth.json</code> 里是 <code>api_key</code> 类型 entry（用户在 <code>pi /login</code> 时选了 "API key" 模式，不是 OAuth 流程）。provider = <code>minimax</code>（映射 env var <code>MINIMAX_API_KEY</code>，实测时未 export 该 env）。</p>
+  <p><strong>走通的代码路径：</strong><code>resolvePokerApiKey(agentDir, "minimax")</code> 第 1 阶命中 <code>auth.json["minimax"]</code> 的 <code>api_key</code> entry → <code>completeSimple({apiKey})</code> → poker 收到 JSON 决策 → <code>play</code> 落盘。这正是 req-13 §13.2 设计的优先级 #1（auth.json api_key），符合 spec 意图。</p>
+  <p><strong>实测推翻 / 修正了什么：</strong></p>
+  <ul>
+    <li>req-13 §13.5 backlog 第一条原话："OAuth <code>access</code> token 不能直接当 bearer 用...用户用 OAuth 登录时仍然拿到 <code>missing_api_key</code>" —— 措辞过度悲观。实测证明对 <strong>api_key</strong> 登录的用户来说问题已解决；OAuth-only 用户（Claude Pro/Max、ChatGPT Plus、GitHub Copilot）的情况仍然是未验证的盲区，<strong>backlog 第一条仍 open</strong>，但需要收紧措辞：实测未覆盖 OAuth 凭据 → 不能声称"OAuth 仍然 missing_api_key"，只能说"OAuth 路径未实测"。</li>
+    <li>req-12 spec §5.1.2 把 key resolution 写成 "调 <code>getEnvApiKey</code>" 是错误的（req-13 已修正）。实测同时验证了 <code>resolvePokerApiKey</code> 是 spec 缺失的那一层：之前没有人注意到 <code>getEnvApiKey</code> 不读 <code>auth.json</code>，所以 poker 路径在所有非 env 凭据场景下都会静默 fallback 到规则引擎。这是 req-12 review 没抓到的盲点，记到 P2 backlog：future LLM-backed 决策模块（不只是 poker）复用 <code>getEnvApiKey</code> 时也要走 auth.json 优先。</li>
+  </ul>
+  <p><strong>未实测覆盖的场景（仍 open）：</strong></p>
+  <ul>
+    <li>OAuth 登录（Claude Pro/Max / ChatGPT Plus / GitHub Copilot）—— <code>auth.json</code> 是 <code>type: "oauth"</code>，<code>resolvePokerApiKey</code> 当前显式 skip，P1 backlog 未动。</li>
+    <li><code>models.json.providers[provider].apiKey</code> 走通但 <code>auth.json</code> 无 entry 的场景——单测覆盖，未实测。</li>
+    <li>env var fallback（用户在终端 <code>export MINIMAX_API_KEY=...</code> 后进桌）—— 单测覆盖，未实测。</li>
+    <li>provider 是 anthropic + Anthropic OAuth 登录 —— 同 OAuth 盲区。</li>
   </ul>
 </section>
