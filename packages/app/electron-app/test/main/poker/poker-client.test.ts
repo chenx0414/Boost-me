@@ -148,4 +148,19 @@ describe("PokerClient (req-11)", () => {
 		const url = c.buildOAuthUrl("abc/123");
 		expect(url).toBe(`${BASE}/cli/connect?state=abc%2F123`);
 	});
+
+	it("buildOAuthUrl includes port= when port is supplied (req-OAuth-loopback)", () => {
+		const c = new PokerClient({ serverUrl: BASE });
+		const url = c.buildOAuthUrl("cli_abc", 54321);
+		expect(url).toContain("/cli/connect?");
+		expect(url).toContain("port=54321");
+		expect(url).toContain("state=cli_abc");
+	});
+
+	it("buildOAuthUrl still works without port (backward compat)", () => {
+		const c = new PokerClient({ serverUrl: BASE });
+		const url = c.buildOAuthUrl("cli_abc");
+		expect(url).toContain("state=cli_abc");
+		expect(url).not.toContain("port=");
+	});
 });

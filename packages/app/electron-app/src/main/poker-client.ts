@@ -67,8 +67,13 @@ export class PokerClient {
 	 * in via Better Auth and pick / create an agent; the server then
 	 * shows a one-time code which the user pastes back into Boost-me.
 	 */
-	buildOAuthUrl(state: string): string {
-		return `${this.serverUrl}/cli/connect?state=${encodeURIComponent(state)}`;
+	buildOAuthUrl(state: string, port?: number): string {
+		const params = new URLSearchParams();
+		params.set("state", state);
+		if (typeof port === "number" && Number.isFinite(port) && port > 0) {
+			params.set("port", String(port));
+		}
+		return `${this.serverUrl}/cli/connect?${params.toString()}`;
 	}
 
 	/**
