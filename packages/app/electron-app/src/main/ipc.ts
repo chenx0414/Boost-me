@@ -323,6 +323,7 @@ export function handleIpc(deps: HandleIpcDeps): void {
 			roomId: s.roomId,
 			roomName: s.roomName,
 			autoPlay: poker.getAutoPlay(),
+			fallbackReason: s.fallbackReason,
 		});
 	});
 

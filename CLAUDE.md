@@ -527,8 +527,19 @@ Key contracts:
   + range 阈值。postflop: 5 张牌 hand evaluator（4-of-kind >
   full-house > flush > straight > set > two-pair > pair >
   high-card，含 straight-flush / royal-flush）+ bluffing
-  randomization。LLM-driven 决策留作 P1（用 Pi 的 prompt 调
-  LLM，模板参考 agentpoker 项目的 `skill.md`）。
+  randomization。
+- **LLM 决策器 v2（req-12, 已实现）。** 「自动打牌：开」= 调
+  LLM（`@earendil-works/pi-ai` `completeSimple`），用 SOUL.md
+  frontmatter 5 字段 + body 作为 system prompt，game state JSON
+  作为 user prompt。LLM 输出走 `parseLlmDecision` 安全校验
+  （白名单 / 交叉 `valid_actions` / amount clamp / reason 截断）。
+  「自动打牌：关」= 退回规则引擎。永远不暴露玩家手动按钮：
+  `PokerTable` 的 fold/check/call/raise/all_in UI 在
+  `showManualControls=false`（默认）时全部不渲染。LLM 失败时
+  visible fallback：顶栏 `poker-auto-helper` 显示 zh-CN 原因。
+  实现见 `src/main/poker-llm.ts` + `src/main/poker-service.ts`
+  的 `maybeAutoPlay`（async + dirty flag）。LLM 不可用时永远
+  fallback 到规则引擎，绝不"完全不出牌"。
 - **PokerTable/PlayerSeat/PlayingCard 复制而非重写。** 三个
   组件从 `agentpoker-main/src/components/` 原样复制（agentpoker
   是 source of truth），只改了 import path（`@/lib/types` →

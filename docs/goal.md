@@ -13,12 +13,14 @@
 
 ## 一、需求：
 
-先阅读：
-- @docs/goal存档/ 下的过往 goal
+先阅读下面路径的相关文档：
+- @docs/d-reports/ 
+- @docs/goal存档/ 
 - @docs/implementation-notes/
-- @docs/handoff/ 的交接文档
-- @docs/spec/ 下的设计文档
+- @docs/handoff/ 
+- @docs/spec/ 
 - @docs/log/ 
+- @docs/superpowers/ 
 来获取充足的相关上下文，再完成以下需求：
 
 

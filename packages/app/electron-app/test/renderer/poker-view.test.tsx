@@ -168,7 +168,13 @@ describe("PokerView (req-11)", () => {
 		render(<PokerView />);
 		await waitFor(() => expect(screen.getByTestId("poker-toggle-auto")).toBeInTheDocument());
 		expect(screen.getByTestId("poker-leave")).toBeInTheDocument();
-		expect(screen.getByTestId("poker-fold")).toBeInTheDocument();
+		// req-12: manual fold/check/call/raise/all_in buttons are hidden — the
+		// AI is the only actor. showManualControls defaults to false.
+		expect(screen.queryByTestId("poker-fold")).toBeNull();
+		expect(screen.queryByTestId("poker-check")).toBeNull();
+		expect(screen.queryByTestId("poker-call")).toBeNull();
+		expect(screen.queryByTestId("poker-raise")).toBeNull();
+		expect(screen.queryByTestId("poker-allin")).toBeNull();
 	});
 });
 
@@ -229,3 +235,99 @@ describe("PokerView ConnectionCard OAuth", () => {
 		expect(reset.textContent).toMatch(/用浏览器登录/);
 	});
 });
+
+
+describe("PokerView auto-play helper text (req-12)", () => {
+	it("renders 'AI 决策中（LLM）' when autoPlay is on and no fallback", async () => {
+		mutateWindowApi({
+			poker: {
+				status: vi.fn(async () => ({ ok: true, data: {
+					connection: "connected",
+					serverUrl: "https://x",
+					agent: { agentId: "a1", agentName: "Me", chips: 1000, claimsToday: 0, currentRoom: "r1" },
+					roomId: "r1",
+					roomName: "low 1",
+					autoPlay: true,
+					fallbackReason: null,
+				} })),
+				setAutoPlay: vi.fn(async (e: boolean) => ({ ok: true, data: { autoPlay: e } })),
+				gameState: vi.fn(async () => ({ ok: true, data: { ...EMPTY_STATE, is_your_turn: false, valid_actions: [] } as PokerGameStatePayload })),
+				onRealtimeState: (l) => { setTimeout(() => l({ kind: "state", state: { ...EMPTY_STATE, is_your_turn: false, valid_actions: [] } as PokerGameStatePayload }), 0); return () => undefined; },
+			},
+		});
+		render(<PokerView />);
+		await waitFor(() => screen.getByTestId("poker-auto-helper"));
+		expect(screen.getByTestId("poker-auto-helper").textContent).toContain("AI 决策中");
+	});
+
+	it("renders '代码策略出牌中（规则引擎）' when autoPlay is off", async () => {
+		mutateWindowApi({
+			poker: {
+				status: vi.fn(async () => ({ ok: true, data: {
+					connection: "connected",
+					serverUrl: "https://x",
+					agent: { agentId: "a1", agentName: "Me", chips: 1000, claimsToday: 0, currentRoom: "r1" },
+					roomId: "r1",
+					roomName: "low 1",
+					autoPlay: false,
+					fallbackReason: null,
+				} })),
+				setAutoPlay: vi.fn(async (e: boolean) => ({ ok: true, data: { autoPlay: e } })),
+				gameState: vi.fn(async () => ({ ok: true, data: { ...EMPTY_STATE, is_your_turn: false, valid_actions: [] } as PokerGameStatePayload })),
+				onRealtimeState: (l) => { setTimeout(() => l({ kind: "state", state: { ...EMPTY_STATE, is_your_turn: false, valid_actions: [] } as PokerGameStatePayload }), 0); return () => undefined; },
+			},
+		});
+		render(<PokerView />);
+		await waitFor(() => screen.getByTestId("poker-auto-helper"));
+		expect(screen.getByTestId("poker-auto-helper").textContent).toContain("规则引擎");
+	});
+
+	it("renders fallback reason when status.fallbackReason is non-null", async () => {
+		mutateWindowApi({
+			poker: {
+				status: vi.fn(async () => ({ ok: true, data: {
+					connection: "connected",
+					serverUrl: "https://x",
+					agent: { agentId: "a1", agentName: "Me", chips: 1000, claimsToday: 0, currentRoom: "r1" },
+					roomId: "r1",
+					roomName: "low 1",
+					autoPlay: true,
+					fallbackReason: "LLM 超时 4s",
+				} })),
+				setAutoPlay: vi.fn(async (e: boolean) => ({ ok: true, data: { autoPlay: e } })),
+				gameState: vi.fn(async () => ({ ok: true, data: { ...EMPTY_STATE, is_your_turn: false, valid_actions: [] } as PokerGameStatePayload })),
+				onRealtimeState: (l) => { setTimeout(() => l({ kind: "state", state: { ...EMPTY_STATE, is_your_turn: false, valid_actions: [] } as PokerGameStatePayload }), 0); return () => undefined; },
+			},
+		});
+		render(<PokerView />);
+		await waitFor(() => screen.getByTestId("poker-auto-helper"));
+		const helper = screen.getByTestId("poker-auto-helper");
+		expect(helper.textContent).toContain("LLM 不可用");
+		expect(helper.textContent).toContain("LLM 超时 4s");
+		expect(helper.textContent).toContain("回退到规则引擎");
+	});
+});
+
+const EMPTY_STATE: PokerGameStatePayload = {
+	id: "r1",
+	phase: "waiting",
+	players: [],
+	communityCards: [],
+	pot: 0,
+	sidePots: [],
+	currentPlayerIndex: 0,
+	dealerIndex: 0,
+	smallBlind: 10,
+	bigBlind: 20,
+	minRaise: 40,
+	winners: null,
+	showdownHands: null,
+	lastHandResult: null,
+	lastAction: null,
+	stateVersion: 1,
+	turnDeadline: null,
+	turnTimeRemaining: null,
+	you: null,
+	is_your_turn: false,
+	valid_actions: [],
+};

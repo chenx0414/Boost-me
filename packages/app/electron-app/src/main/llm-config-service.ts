@@ -230,6 +230,18 @@ export class LlmConfigService {
 	}
 
 	/**
+	 * Expose the live active-model triple from the underlying
+	 * `piClient` so callers outside this service (e.g.
+	 * `PokerService`'s LLM-driven decide path) can read the
+	 * currently-selected provider + modelId without touching the Pi
+	 * RPC client directly. Returns `provider: null` when no model
+	 * has been activated yet.
+	 */
+	getActiveModelInfo(): { provider: string | null; modelId: string | null; thinkingLevel: string | null } {
+		return this.piClient.getActiveModelInfo();
+	}
+
+	/**
 	 * Issue a real HTTP ping to the model endpoint and classify the
 	 * response. The API key is **resolved server-side** from
 	 * `auth.json` (api_key type) or `models.json.providers[provider].apiKey`
