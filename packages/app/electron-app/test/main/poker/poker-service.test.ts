@@ -461,4 +461,29 @@ describe("PokerService LLM-driven decisions (req-12)", () => {
 		);
 		expect(statusPushes.length).toBe(1);
 	});
+
+	it("fallback reason redacts sk-/Bearer patterns from non-LlmError errors (req-12 security)", async () => {
+		const client = new PokerClient({ serverUrl: "https://x" });
+		vi.spyOn(client, "gameState").mockResolvedValue({
+			ok: true,
+			data: makeState({ is_your_turn: true, valid_actions: ["fold", "call", "raise"] }),
+		});
+		vi.spyOn(client, "play").mockResolvedValue({ ok: true, data: { success: true, message: "ok" } });
+		const fakeLlm = new FakeLlmConfig({ provider: "anthropic", modelId: "claude-sonnet-4-20250514", thinkingLevel: null });
+		const svc = new PokerService({ homedir, client, llmConfig: fakeLlm as LlmConfigService, autoPlay: true });
+		await setupConnected(client, svc);
+
+		// Throw a non-LlmError with a key fragment embedded in the message
+		svc.setAutoDecide(async () => {
+			throw new Error("auth failed for sk-proj-AbCdEf1234567890 with Bearer eyJhbGc.payload.sig");
+		});
+		await svc.tickForTest();
+
+		const status = svc.getStatus();
+		expect(status.fallbackReason).toBeDefined();
+		expect(status.fallbackReason).not.toContain("sk-proj-AbCdEf1234567890");
+		expect(status.fallbackReason).not.toContain("eyJhbGc");
+		expect(status.fallbackReason).toContain("sk-***");
+		expect(status.fallbackReason).toContain("Bearer ***");
+	});
 });
