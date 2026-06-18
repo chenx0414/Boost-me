@@ -14,7 +14,8 @@ import type { SessionStore } from "./session-store";
 import type { UserSoulService } from "./user-soul-service";
 import type { LlmConfigService } from "./llm-config-service";
 import type { PokerService } from "./poker-service";
-import { IPC, type AgentFilesReadResult, type AgentFilesWriteResult, type AgentListPayload, type ApiResult, type ChatMessage, type ChatUpdateEvent, type LlmConfigSnapshot, type PiStatus, type PingResultPayload, type PokerClaimResult, type PokerConnectResult, type PokerGameStatePayload, type PokerJoinResult, type PokerOAuthStartResult, type PokerPlayResult, type PokerRoomsResult, type PokerStatusPayload, type ProviderUpsertInput, type UserSoulReadResult, err, ok, type SessionId, type SessionInfo } from "../shared/api";
+import type { GatewaySupervisorBridge } from "./gateway-supervisor-bridge";
+import { IPC, type AgentFilesReadResult, type AgentFilesWriteResult, type AgentListPayload, type ApiResult, type ChatMessage, type ChatUpdateEvent, type GatewayProcessName, type GatewayRestartInput, type GatewayStatusResult, type LlmConfigSnapshot, type PiStatus, type PingResultPayload, type PokerClaimResult, type PokerConnectResult, type PokerGameStatePayload, type PokerJoinResult, type PokerOAuthStartResult, type PokerPlayResult, type PokerRoomsResult, type PokerStatusPayload, type ProviderUpsertInput, type UserSoulReadResult, err, ok, type SessionId, type SessionInfo } from "../shared/api";
 import { PRESET_AGENTS } from "../shared/agent/registry";
 import { readAgentFiles, writeAgentFiles } from "../shared/agent/agent-files";
 import { homedir as defaultHomedir } from "node:os";
@@ -55,6 +56,14 @@ export interface HandleIpcDeps {
 	 */
 	poker?: PokerService;
 	/**
+	 * Gateway supervisor bridge (backlog-1). Spawns the
+	 * `pi-gateway-runner` triple (rpc / feishu / cron) at boot and
+	 * exposes its state + logs to the renderer. Optional so legacy
+	 * tests pre-backlog-1 keep working; production wiring always
+	 * provides it.
+	 */
+	gateway?: GatewaySupervisorBridge;
+	/**
 	 * Resolved home dir for per-AGENT file paths (default
 	 * `os.homedir()`). Tests pass a tmp dir. The agent files live at
 	 * `<homedir>/.boost-me/agents/<agentId>/{USER.md, SOUL.md}` and
@@ -64,7 +73,7 @@ export interface HandleIpcDeps {
 }
 
 export function handleIpc(deps: HandleIpcDeps): void {
-	const { store, client, ipc, userSoul, llmConfig, poker } = deps;
+	const { store, client, ipc, userSoul, llmConfig, poker, gateway } = deps;
 	const homedir = deps.homedir ?? defaultHomedir();
 
 	ipc.handle(IPC.SessionList, async (): Promise<ApiResult<SessionInfo[]>> => {
@@ -398,6 +407,48 @@ export function handleIpc(deps: HandleIpcDeps): void {
 		if (!poker) return err("PokerService is not configured");
 		poker.setAutoPlay(enabled);
 		return ok({ autoPlay: poker.getAutoPlay() });
+	});
+
+	// backlog-1: gateway supervisor bridge. The Electron main spawns
+	// `pi-gateway-runner` (rpc + feishu + cron) at boot; the renderer
+	// drives the supervisor via these 4 channels. The bridge pushes
+	// `gateway:state` + `gateway:logs` proactively (no renderer
+	// request). Missing-service short-circuit mirrors the poker pattern.
+	const gatewayNotConfigured = (): ApiResult<never> => err("GatewaySupervisorBridge is not configured");
+	ipc.handle(IPC.GatewayStart, async (): Promise<ApiResult<void>> => {
+		if (!gateway) return gatewayNotConfigured();
+		try {
+			await gateway.start();
+			return ok(undefined);
+		} catch (e) {
+			return err(messageOf(e));
+		}
+	});
+	ipc.handle(IPC.GatewayStop, async (): Promise<ApiResult<void>> => {
+		if (!gateway) return gatewayNotConfigured();
+		try {
+			await gateway.stop();
+			return ok(undefined);
+		} catch (e) {
+			return err(messageOf(e));
+		}
+	});
+	ipc.handle(IPC.GatewayRestart, async (_e, input: GatewayRestartInput): Promise<ApiResult<void>> => {
+		if (!gateway) return gatewayNotConfigured();
+		const name: GatewayProcessName | undefined = input?.name;
+		if (name !== "rpc" && name !== "feishu" && name !== "cron") {
+			return err(`Invalid gateway name: ${String(name)}`);
+		}
+		try {
+			await gateway.restart(name);
+			return ok(undefined);
+		} catch (e) {
+			return err(messageOf(e));
+		}
+	});
+	ipc.handle(IPC.GatewayStatus, async (): Promise<ApiResult<GatewayStatusResult>> => {
+		if (!gateway) return gatewayNotConfigured();
+		return ok(gateway.getStatus());
 	});
 }
 

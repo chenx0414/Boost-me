@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { broadcastChatUpdate, handleIpc, type IpcMainLike, type WindowBroadcaster } from "../../src/main/ipc";
+import type { GatewaySupervisorBridge } from "../../src/main/gateway-supervisor-bridge";
 import { IPC } from "../../src/shared/api";
 import type { PiClient } from "../../src/main/pi-client";
 import type { SessionStore } from "../../src/main/session-store";
@@ -87,7 +88,7 @@ describe("IPC handlers", () => {
 		handleIpc({ store, client: makeFakeClient(), ipc, getWindow: () => null });
 		// `chat:on-update` is a broadcast (main -> renderer) channel and is
 		// intentionally not registered as an invoke handler.
-		const broadcastChannels = new Set<string>([IPC.ChatOnUpdate, IPC.PokerRealtimeState]);
+		const broadcastChannels = new Set<string>([IPC.ChatOnUpdate, IPC.PokerRealtimeState, IPC.GatewayState, IPC.GatewayLogs]);
 		const missing: string[] = [];
 		for (const channel of Object.values(IPC)) {
 			if (broadcastChannels.has(channel)) continue;
@@ -354,5 +355,74 @@ describe("USER.md / SOUL.md IPC (req-8)", () => {
 		const handler = ipc.handlers.get(IPC.UserSoulRead);
 		const result = await handler?.({}, undefined);
 		expect(result).toEqual({ ok: false, error: "disk full" });
+	});
+
+	it("gateway channels return err envelope when the service is not wired (backlog-1)", async () => {
+		const ipc = makeFakeIpc();
+		const store = makeFakeStore();
+		// No `gateway` service — every invoke channel should still be
+		// registered and resolve to an err envelope.
+		handleIpc({ store, client: makeFakeClient(), ipc });
+		const channels: Array<[string, unknown[], RegExp]> = [
+			[IPC.GatewayStart, [], /not configured/],
+			[IPC.GatewayStop, [], /not configured/],
+			[IPC.GatewayRestart, [{ name: "rpc" }], /not configured/],
+			[IPC.GatewayStatus, [], /not configured/],
+		];
+		for (const [ch, args, expected] of channels) {
+			const h = ipc.handlers.get(ch);
+			const r = (await h?.({}, ...args)) as { ok: boolean; error?: string };
+			expect(r?.ok, `channel ${ch}`).toBe(false);
+			expect(r?.error, `channel ${ch}`).toMatch(expected);
+		}
+	});
+
+	it("gateway:start delegates to bridge.start and returns ok on success", async () => {
+		const ipc = makeFakeIpc();
+		const store = makeFakeStore();
+		const start = vi.fn(async () => {});
+		const stop = vi.fn(async () => {});
+		const restart = vi.fn(async () => {});
+		const getStatus = vi.fn(() => ({
+			rpc: { status: "stopped" },
+			feishu: { status: "stopped" },
+			cron: { status: "stopped" },
+		}));
+		handleIpc({
+			store,
+			client: makeFakeClient(),
+			ipc,
+			gateway: { start, stop, restart, getStatus } as unknown as GatewaySupervisorBridge,
+		});
+		const startHandler = ipc.handlers.get(IPC.GatewayStart);
+		const statusHandler = ipc.handlers.get(IPC.GatewayStatus);
+		const r1 = (await startHandler?.({}, undefined)) as { ok: boolean };
+		const r2 = (await statusHandler?.({}, undefined)) as { ok: boolean; data: unknown };
+		expect(r1.ok).toBe(true);
+		expect(r2.ok).toBe(true);
+		expect(start).toHaveBeenCalledTimes(1);
+		expect(getStatus).toHaveBeenCalledTimes(1);
+	});
+
+	it("gateway:restart rejects invalid name with err envelope", async () => {
+		const ipc = makeFakeIpc();
+		const store = makeFakeStore();
+		const restart = vi.fn(async () => {});
+		handleIpc({
+			store,
+			client: makeFakeClient(),
+			ipc,
+			gateway: {
+				start: vi.fn(),
+				stop: vi.fn(),
+				restart,
+				getStatus: vi.fn(),
+			} as unknown as GatewaySupervisorBridge,
+		});
+		const handler = ipc.handlers.get(IPC.GatewayRestart);
+		const r = (await handler?.({}, { name: "bogus" })) as { ok: boolean; error: string };
+		expect(r.ok).toBe(false);
+		expect(r.error).toMatch(/Invalid gateway name/);
+		expect(restart).not.toHaveBeenCalled();
 	});
 });
