@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { decide, parseSoul, type ParsedSoul, __test__ } from "../../../src/main/poker-strategy";
+import { decide, decideAsync, parseSoul, type ParsedSoul, __test__ } from "../../../src/main/poker-strategy";
 import type { Card, ClientGameStateWithYou } from "../../../src/shared/poker/types";
 
 function card(suit: Card["suit"], rank: Card["rank"]): Card {
@@ -105,6 +105,17 @@ describe("poker-strategy (req-11)", () => {
 			});
 			const d = decide(state, FALLBACK);
 			expect(d.action).toBe("raise");
+		});
+
+		it("decideAsync returns the same shape as decide (Promise<Decision>)", async () => {
+			const state = buildState({
+				phase: "preflop",
+				hole: [card("hearts", "A"), card("spades", "A")],
+				valid: ["fold", "call", "raise"],
+			});
+			const d = await decideAsync(state, FALLBACK);
+			expect(d.action).toBe("raise");
+			expect(d.reason).toBeDefined();
 		});
 
 		it("72o (preflop, tight range) → fold", () => {

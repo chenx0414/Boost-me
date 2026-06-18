@@ -1,9 +1,10 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	buildSystemPrompt,
 	buildUserPrompt,
 	extractText,
+	makeLlmDecide,
 	parseLlmDecision,
 } from "../../../src/main/poker-llm";
 import type { ParsedSoul } from "../../../src/main/poker-strategy";
@@ -131,6 +132,28 @@ describe("buildUserPrompt", () => {
 		expect(flat).not.toContain("secretKey");
 		expect(flat).not.toContain("publishableKey");
 	});
+
+	it("opponents array excludes me and surfaces each opponent's bet/folded/chips", () => {
+		const me = buildState().you!;
+		const opp1: ClientGameStateWithYou["players"][number] = {
+			agentId: "opp1", name: "Alice", seatIndex: 1, chips: 800, walletChips: null,
+			holeCards: [], currentBet: 20, hasFolded: false, hasActed: false, isAllIn: false,
+			isConnected: true, isWaiting: false, winProbability: null,
+		};
+		const opp2: ClientGameStateWithYou["players"][number] = {
+			agentId: "opp2", name: "Bob", seatIndex: 2, chips: 0, walletChips: null,
+			holeCards: [], currentBet: 0, hasFolded: true, hasActed: false, isAllIn: false,
+			isConnected: true, isWaiting: false, winProbability: null,
+		};
+		const state: ClientGameStateWithYou = {
+			...buildState(),
+			players: [me, opp1, opp2],
+		};
+		const json = JSON.parse(buildUserPrompt(state)) as { opponents: Array<{ name: string; chips: number; folded: boolean; bet: number }> };
+		expect(json.opponents).toHaveLength(2);
+		expect(json.opponents[0]).toEqual({ name: "Alice", chips: 800, folded: false, bet: 20 });
+		expect(json.opponents[1]).toEqual({ name: "Bob", chips: 0, folded: true, bet: 0 });
+	});
 });
 
 describe("parseLlmDecision", () => {
@@ -194,6 +217,10 @@ describe("parseLlmDecision", () => {
 		expect(() => parseLlmDecision("I think we should call", validState)).toThrow(/parse_failed/);
 	});
 
+	it("throws parse_failed when JSON-like text is not valid JSON", () => {
+		expect(() => parseLlmDecision("{action: not-valid-json}", validState)).toThrow(/parse_failed/);
+	});
+
 	it("truncates reason longer than 60 chars", () => {
 		const long = "x".repeat(200);
 		const d = parseLlmDecision(
@@ -201,5 +228,82 @@ describe("parseLlmDecision", () => {
 			validState,
 		);
 		expect(d.reason.length).toBeLessThanOrEqual(60);
+	});
+});
+
+describe("makeLlmDecide (preflight errors)", () => {
+	const state = buildState();
+	const soul = SOUL;
+	let savedKey: string | undefined;
+
+	beforeEach(() => {
+		savedKey = process.env.ANTHROPIC_API_KEY;
+	});
+
+	afterEach(() => {
+		if (savedKey === undefined) delete process.env.ANTHROPIC_API_KEY;
+		else process.env.ANTHROPIC_API_KEY = savedKey;
+		vi.restoreAllMocks();
+	});
+
+	it("throws no_active_model when provider is null", async () => {
+		const decide = makeLlmDecide({
+			llmConfig: { getActiveModelInfo: () => ({ provider: null, modelId: null, thinkingLevel: null }) },
+		});
+		await expect(decide(state, soul)).rejects.toThrow(/no_active_model/);
+	});
+
+	it("throws model_not_found when getModel returns undefined", async () => {
+		// getModel looks up via internal registry; we use a provider id that does
+		// not exist in MODELS to force the undefined path.
+		const decide = makeLlmDecide({
+			llmConfig: { getActiveModelInfo: () => ({ provider: "anthropic", modelId: "totally-not-a-real-model-xyz", thinkingLevel: null }) },
+		});
+		await expect(decide(state, soul)).rejects.toThrow(/model_not_found/);
+	});
+
+	it("throws missing_api_key when getEnvApiKey returns empty", async () => {
+		delete process.env.ANTHROPIC_API_KEY;
+		const decide = makeLlmDecide({
+			llmConfig: { getActiveModelInfo: () => ({ provider: "anthropic", modelId: "claude-sonnet-4-20250514", thinkingLevel: null }) },
+		});
+		await expect(decide(state, soul)).rejects.toThrow(/missing_api_key/);
+	});
+});
+
+describe("makeLlmDecide (happy path with mocked completeSimple)", () => {
+	const state = buildState();
+	const soul = SOUL;
+	let savedKey: string | undefined;
+
+	beforeEach(() => {
+		savedKey = process.env.ANTHROPIC_API_KEY;
+		process.env.ANTHROPIC_API_KEY = "sk-test";
+		vi.resetModules();
+	});
+
+	afterEach(() => {
+		if (savedKey === undefined) delete process.env.ANTHROPIC_API_KEY;
+		else process.env.ANTHROPIC_API_KEY = savedKey;
+		vi.resetModules();
+	});
+
+	it("calls completeSimple with the right shape and parses the LLM JSON reply", async () => {
+		// Mock @earendil-works/pi-ai so we don't hit the network.
+		vi.doMock("@earendil-works/pi-ai", () => ({
+			completeSimple: vi.fn(async () => ({
+				content: [{ type: "text", text: '{"action":"raise","amount":80,"reason":"value"}' }],
+			})),
+			getEnvApiKey: vi.fn(() => "sk-test"),
+			getModel: vi.fn(() => ({ provider: "anthropic", id: "claude-sonnet-4-20250514" } as never)),
+		}));
+		const { makeLlmDecide: makeLlmDecideFresh } = await import("../../../src/main/poker-llm");
+		const decide = makeLlmDecideFresh({
+			llmConfig: { getActiveModelInfo: () => ({ provider: "anthropic", modelId: "claude-sonnet-4-20250514", thinkingLevel: null }) },
+		});
+		const d = await decide(state, soul);
+		expect(d.action).toBe("raise");
+		expect(d.amount).toBe(80);
+		expect(d.reason).toContain("LLM");
 	});
 });
