@@ -26,10 +26,15 @@ pushes a `status` realtime event with
 auto-advance to the lobby. The user never has to copy/paste
 a `sk_` again, and `sk_` still never leaves the main process.
 
-**Headline numbers:**
+**Headline numbers (state at the original 9-commit merge; the
+review-fix commits that landed on top of it keep all numbers at
+or above these):**
 
 - 382 tests pass / 0 regressions (was 340 before this work)
-- 9 commits on `wt/poker-oauth-loopback` (8 code + 1 spec)
+- 9 commits on `wt/poker-oauth-loopback` for the original work
+  (8 code + 1 spec); 3 additional review-fix commits on top
+  (HIGH: server.on('error') resolves Promise; MEDIUM: remove
+  dead PokerBuildOAuthUrl; MEDIUM: this handoff sync)
 - v8 coverage on the 3 measurable core files:
   - `src/main/poker-client.ts` — 100% stmt / 100% fn / 71.25% branch
   - `src/main/poker-service.ts` — 94.58% stmt / 100% fn / 85.57% branch
@@ -103,9 +108,9 @@ keep working).
   path remains as a fallback).
 - `src/shared/api.ts` — adds the two new IPC channel
   constants, `OAuthErrorReason` (string literal union:
-  `"state_mismatch" | "timeout" | "exchange_failed" |
-  "missing_code" | "no_listener" | "cancelled"`), and
-  two new `PokerRealtimeEvent` members:
+  `"state_mismatch" | "code_missing" |
+  "exchange_failed" | "timeout" | "listen_failed"`),
+  and two new `PokerRealtimeEvent` members:
   `{ kind: "oauth_state"; phase: "waiting" | "cancelled" }`
   and `{ kind: "oauth_error"; reason: OAuthErrorReason;
   message: string }`.
@@ -113,11 +118,10 @@ keep working).
   `ConnectionCard` is rebuilt around a single OAuth button
   + waiting UI + cancel button + clipboard fallback. The
   "已选择/未选择" radio group is gone (the new flow is
-  single-button). New testids: `connection-card-oauth`,
-  `connection-card-oauth-cancel`, `connection-card-waiting`,
-  `connection-card-clipboard-fallback`. The realtime
-  subscription handles the two new event kinds and treats
-  the existing `status` event with
+  single-button). New testids: `poker-start-oauth`,
+  `poker-oauth-waiting`, `poker-oauth-cancel`. The
+  realtime subscription handles the two new event kinds
+  and treats the existing `status` event with
   `connection === "connected"` as the lobby-advance
   trigger (replacing req-11's manual click-on-avatar
   pattern for the OAuth path).
@@ -168,31 +172,15 @@ keep working).
   renderer never sees `secretKey` / `publishableKey` —
   the test `connectViaCode sanitizes the secretKey from
   the returned AuthInfo` still passes unchanged.
-- DRY note (P2 backlog): `poker-service.ts:163` builds
-  the OAuth URL inline
-  (`${getServerUrl}/cli/connect?port=${port}&state=${encodeURIComponent(state)}`)
-  instead of calling the existing
-  `PokerClient.buildOAuthUrl(state, port)`. This is
-  functional duplication — the inline version and the
-  client method are guaranteed to drift if one is
-  updated and the other isn't. A follow-up refactor
-  should DRY this so the client method is the single
-  source of truth for the URL shape.
-- Style nit (P2 backlog):
-  `poker-service.ts:191` uses an inline
-  `import("../shared/api").OAuthErrorReason` type-only
-  import for the private `pushOAuthError` helper. The
-  rest of the file imports from `../shared/api` at the
-  top. Folding the inline import into the existing
-  top-level `import { IPC } from "../shared/api";` (or a
-  sibling import) is a one-line cleanup.
 - The `oauthLoopback` field on `PokerService` is the
-  single in-flight guard. Two concurrent
-  `startOAuthLoopback` calls would race the second
-  listener over the first — a `if (this.oauthLoopback)
-  return err("OAuth 流程已在进行中")` guard is in the
-  production path but not yet exercised by a test. P1
-  backlog: add a "concurrent start returns err" test.
+  single in-flight guard. A second
+  `startOAuthLoopback` call hits the defensive
+  `cleanupOAuthLoopback` at the top of the function
+  before opening a new listener, so the previous
+  listener is closed (and its port is no longer
+  accepting connections) before the new one binds. The
+  test `startOAuthLoopback called twice in flight
+  cleans up the first listener` pins this contract.
 - The 180s timeout is the wall clock from
   `startOAuthLoopback` returning. If the user pauses
   on the agentpoker login page for 3 minutes, Boost-me
@@ -201,6 +189,53 @@ keep working).
   `<h2>登录超时，请回到 Boost-me 重试。</h2>` and the
   user can click the OAuth button again. The
   `state_mismatch` page is similar.
+- **Post-merge corrections (review-fix commits on top of
+  the original merge).** The handoff above describes
+  the state at the original 9-commit merge; the
+  review-fix commits that landed on top of it
+  tightened three things:
+  - The `PokerBuildOAuthUrl` IPC channel, its
+    `PokerBuildOAuthUrl` handler in `main/ipc.ts`, the
+    `PokerOAuthUrl` type, the `buildOAuthUrl` bridge
+    method in `preload/index.ts` and `index.d.ts`, the
+    `FakePoker.buildOAuthUrl` override in
+    `test/renderer/fake-api.ts`, and
+    `PokerService.buildOAuthUrl` (the thin pass-through
+    to the client) are all gone — the new
+    `ConnectionCard` only uses `poker.startOAuth()`, so
+    the helper chain was dead code. `PokerClient.buildOAuthUrl(state, port)`
+    is the only remaining `buildOAuthUrl` and is still
+    used by `PokerService.startOAuthLoopback`.
+  - The 180s timeout does **not** help if the OAuth
+    listener itself fails to start (Node emits an
+    `error` event on the server before `listening`
+    fires — file-descriptor exhaustion, IPv4 unavailable
+    in a sandbox, etc.). The `server.on("error", ...)`
+    handler now lives **inside** the
+    `startOAuthLoopback` Promise constructor so the
+    rejected `Promise<ApiResult<...>>` resolves with
+    `{ ok: false, error: "启动 OAuth 监听器失败: ..." }`
+    instead of hanging forever. The duplicate
+    `pushOAuthError("listen_failed", ...)` push was
+    removed in the same commit because the renderer
+    already surfaces the error via the rejected
+    `startOAuth` Promise (it sets the `poker-error`
+    banner through the `setError` path in
+    `startOAuth`). The test
+    `server.on('error') inside the Promise resolves
+    with an err envelope (no hung Promise on listen
+    failure)` pins this contract.
+  - The `OAuthErrorReason` string union (used by
+    `oauth_error` realtime events) is exactly five
+    values, each with one trigger:
+    `state_mismatch` (callback's `state` query
+    parameter doesn't match the CSRF token we minted),
+    `code_missing` (callback's `code` query parameter
+    is empty), `exchange_failed` (the
+    `client.exchangeOAuthCode(code)` call returned an
+    `err` envelope), `timeout` (the 180s window
+    elapsed with no callback), `listen_failed` (the
+    `server.on("error")` branch above).
 
 ## How to launch the app (local smoke test)
 
