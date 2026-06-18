@@ -130,9 +130,51 @@ export const IPC = {
 	PokerStartOAuth: "poker:start-oauth",
 	PokerOAuthCancel: "poker:oauth-cancel",
 	PokerRealtimeState: "poker:realtime-state",
+	// backlog-1: gateway supervisor bridge (Electron main spawns
+	// `@earendil-works/pi-gateway-runner` at boot, exposes status/logs).
+	GatewayStart: "gateway:start",
+	GatewayStop: "gateway:stop",
+	GatewayRestart: "gateway:restart",
+	GatewayStatus: "gateway:status",
+	GatewayState: "gateway:state",
+	GatewayLogs: "gateway:logs",
 } as const;
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC];
+
+// ============================================================================
+// backlog-1: gateway supervisor bridge types
+// ============================================================================
+
+/** One of the three supervisor-managed child processes. */
+export type GatewayProcessName = "rpc" | "feishu" | "cron";
+
+/** Per-process state snapshot returned by the supervisor's `getState()`. */
+export interface GatewayProcessStatus {
+	status: string;
+	pid?: number;
+	startedAt?: number;
+}
+
+/** Full gateway state payload (matches the supervisor's `GatewayState` shape). */
+export interface GatewayStatusResult {
+	rpc: GatewayProcessStatus;
+	feishu: GatewayProcessStatus;
+	cron: GatewayProcessStatus;
+}
+
+/** Renderer → main `gateway:restart` payload. */
+export interface GatewayRestartInput {
+	name: GatewayProcessName;
+}
+
+/** Main → renderer `gateway:logs` push payload. */
+export interface GatewayLogLine {
+	ts: number;
+	level: "info" | "warn" | "error";
+	source: GatewayProcessName | "supervisor";
+	message: string;
+}
 
 /** Payload pushed from main to renderer when assistant text streams. */
 export interface ChatUpdateEvent {
