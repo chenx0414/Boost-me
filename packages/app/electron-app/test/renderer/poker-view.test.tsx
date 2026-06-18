@@ -150,6 +150,12 @@ describe("PokerView (req-11)", () => {
 		render(<PokerView />);
 		await waitFor(() => expect(screen.getByTestId("poker-toggle-auto")).toBeInTheDocument());
 		expect(screen.getByTestId("poker-leave")).toBeInTheDocument();
-		expect(screen.getByTestId("poker-fold")).toBeInTheDocument();
+		// req-12: manual fold/check/call/raise/all_in buttons are hidden — the
+		// AI is the only actor. showManualControls defaults to false.
+		expect(screen.queryByTestId("poker-fold")).toBeNull();
+		expect(screen.queryByTestId("poker-check")).toBeNull();
+		expect(screen.queryByTestId("poker-call")).toBeNull();
+		expect(screen.queryByTestId("poker-raise")).toBeNull();
+		expect(screen.queryByTestId("poker-allin")).toBeNull();
 	});
 });
