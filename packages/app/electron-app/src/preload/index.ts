@@ -9,7 +9,7 @@
  */
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import { IPC, type AgentFilesReadResult, type AgentFilesWriteResult, type AgentListPayload, type ApiResult, type ChatMessage, type ChatUpdateEvent, type LlmConfigSnapshot, type PiStatus, type PingResultPayload, type PokerClaimResult, type PokerConnectResult, type PokerGameStatePayload, type PokerJoinResult, type PokerOAuthStartResult, type PokerPlayResult, type PokerRoomsResult, type PokerStatusPayload, type ProviderUpsertInput, type SessionId, type SessionInfo, type UserSoulReadResult, type PokerRealtimeEvent } from "../shared/api";
+import { IPC, type AgentFilesReadResult, type AgentFilesWriteResult, type AgentListPayload, type ApiResult, type ChatMessage, type ChatUpdateEvent, type GatewayLogLine, type GatewayProcessName, type GatewayStatusResult, type LlmConfigSnapshot, type PiStatus, type PingResultPayload, type PokerClaimResult, type PokerConnectResult, type PokerGameStatePayload, type PokerJoinResult, type PokerOAuthStartResult, type PokerPlayResult, type PokerRoomsResult, type PokerStatusPayload, type ProviderUpsertInput, type SessionId, type SessionInfo, type UserSoulReadResult, type PokerRealtimeEvent } from "../shared/api";
 
 export interface BoostApi {
 	session: {
@@ -59,6 +59,18 @@ export interface BoostApi {
 		setAutoPlay(enabled: boolean): Promise<ApiResult<{ autoPlay: boolean }>>;
 		/** Subscribe to realtime events pushed from main (state / decision / error / status). */
 		onRealtimeState(listener: (event: PokerRealtimeEvent) => void): () => void;
+	};
+	/** backlog-1: gateway supervisor bridge — drives the
+	 *  `pi-gateway-runner` triple (rpc / feishu / cron). */
+	gateway: {
+		start(): Promise<ApiResult<void>>;
+		stop(): Promise<ApiResult<void>>;
+		restart(name: GatewayProcessName): Promise<ApiResult<void>>;
+		status(): Promise<ApiResult<GatewayStatusResult>>;
+		/** Subscribe to supervisor state snapshots (push). */
+		onState(listener: (state: GatewayStatusResult) => void): () => void;
+		/** Subscribe to supervisor log lines (push). */
+		onLogs(listener: (line: GatewayLogLine) => void): () => void;
 	};
 }
 
@@ -116,6 +128,22 @@ const api: BoostApi = {
 			const handler = (_e: IpcRendererEvent, event: PokerRealtimeEvent) => listener(event);
 			ipcRenderer.on(IPC.PokerRealtimeState, handler);
 			return () => ipcRenderer.removeListener(IPC.PokerRealtimeState, handler);
+		},
+	},
+	gateway: {
+		start: () => ipcRenderer.invoke(IPC.GatewayStart),
+		stop: () => ipcRenderer.invoke(IPC.GatewayStop),
+		restart: (name) => ipcRenderer.invoke(IPC.GatewayRestart, { name }),
+		status: () => ipcRenderer.invoke(IPC.GatewayStatus),
+		onState: (listener) => {
+			const handler = (_e: IpcRendererEvent, payload: GatewayStatusResult) => listener(payload);
+			ipcRenderer.on(IPC.GatewayState, handler);
+			return () => ipcRenderer.removeListener(IPC.GatewayState, handler);
+		},
+		onLogs: (listener) => {
+			const handler = (_e: IpcRendererEvent, payload: GatewayLogLine) => listener(payload);
+			ipcRenderer.on(IPC.GatewayLogs, handler);
+			return () => ipcRenderer.removeListener(IPC.GatewayLogs, handler);
 		},
 	},
 };
