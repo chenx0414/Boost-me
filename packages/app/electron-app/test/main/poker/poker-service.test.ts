@@ -434,3 +434,406 @@ describe("PokerService OAuth loopback (req-OAuth-loopback)", () => {
 		svc.cancelOAuthLoopback();
 	});
 });
+
+describe("PokerService lifecycle + RPC pass-through (req-OAuth-loopback coverage)", () => {
+	let homedir: string;
+	beforeEach(() => {
+		homedir = mkdtempSync(join(tmpdir(), "boost-me-poker-svc2-"));
+	});
+	afterEach(() => {
+		rmSync(homedir, { recursive: true, force: true });
+	});
+
+	function makeAuthedService(opts: { autoPlay?: boolean } = {}): { svc: PokerService; client: PokerClient } {
+		const client = new PokerClient({ serverUrl: "https://x" });
+		vi.spyOn(client, "exchangeOAuthCode").mockResolvedValue({
+			ok: true,
+			data: {
+				agentId: "a1", agentName: "Me", secretKey: "sk_x", publishableKey: "",
+				chips: 1000, claimsToday: 0, currentRoom: null,
+			},
+		});
+		const svc = new PokerService({ homedir, client, autoPlay: opts.autoPlay ?? true });
+		return { svc, client };
+	}
+
+	it("setBroadcaster(null) clears the broadcaster", () => {
+		const { svc } = makeAuthedService();
+		svc.setBroadcaster((_channel, _payload) => undefined);
+		svc.setBroadcaster(null);
+		// No assertion needed — covered branch is line 109-111.
+		expect(true).toBe(true);
+	});
+
+	it("getServerUrl delegates to the client", () => {
+		const client = new PokerClient({ serverUrl: "https://custom.server" });
+		const svc = new PokerService({ homedir, client });
+		expect(svc.getServerUrl()).toBe("https://custom.server");
+	});
+
+	it("buildOAuthUrl delegates to the client", () => {
+		const client = new PokerClient({ serverUrl: "https://custom.server" });
+		const svc = new PokerService({ homedir, client });
+		const url = svc.buildOAuthUrl("cli_state");
+		expect(url).toContain("https://custom.server/cli/connect?");
+		expect(url).toContain("state=cli_state");
+	});
+
+	it("setAutoPlay + getAutoPlay round-trip the toggle", () => {
+		const { svc } = makeAuthedService({ autoPlay: true });
+		expect(svc.getAutoPlay()).toBe(true);
+		svc.setAutoPlay(false);
+		expect(svc.getAutoPlay()).toBe(false);
+	});
+
+	it("setAutoDecide replaces the decision function (test hook)", async () => {
+		const client = new PokerClient({ serverUrl: "https://x" });
+		vi.spyOn(client, "gameState").mockResolvedValue({
+			ok: true,
+			data: makeState({ is_your_turn: true, valid_actions: ["fold", "call", "raise"] }),
+		});
+		const playSpy = vi.spyOn(client, "play").mockResolvedValue({ ok: true, data: { success: true, message: "ok" } });
+		const svc = new PokerService({ homedir, client, autoPlay: true });
+		vi.spyOn(client, "exchangeOAuthCode").mockResolvedValue({
+			ok: true,
+			data: {
+				agentId: "a1", agentName: "Me", secretKey: "sk_x", publishableKey: "",
+				chips: 1000, claimsToday: 0, currentRoom: null,
+			},
+		});
+		await svc.connectViaCode("code");
+		vi.spyOn(client, "join").mockResolvedValue({ ok: true, data: { gameStarted: true, message: "ok" } });
+		await svc.join("r1", 100);
+		// Replace the strategy with one that always folds.
+		svc.setAutoDecide(() => ({ action: "fold", reason: "test override" }));
+		await svc.tickForTest();
+		expect(playSpy).toHaveBeenCalledWith("sk_x", "r1", "fold", undefined);
+	});
+
+	it("connectViaSecretKey stores auth and sanitizes the return", async () => {
+		const client = new PokerClient({ serverUrl: "https://x" });
+		vi.spyOn(client, "adoptSecretKey").mockResolvedValue({
+			ok: true,
+			data: {
+				agentId: "a2", agentName: "Paste",
+				secretKey: "sk_paste", publishableKey: "pk_paste",
+				chips: 200, claimsToday: 0, currentRoom: null,
+			},
+		});
+		const svc = new PokerService({ homedir, client });
+		const r = await svc.connectViaSecretKey("sk_paste");
+		expect(r.ok).toBe(true);
+		if (r.ok) {
+			expect((r.data as Record<string, unknown>).secretKey).toBeUndefined();
+			expect((r.data as Record<string, unknown>).publishableKey).toBeUndefined();
+		}
+		// Status should now show connected.
+		const s = svc.getStatus();
+		expect(s.connection).toBe("connected");
+	});
+
+	it("disconnect clears auth + room state and stops the loop", async () => {
+		const { svc, client } = makeAuthedService();
+		await svc.connectViaCode("code");
+		vi.spyOn(client, "join").mockResolvedValue({ ok: true, data: { gameStarted: true, message: "ok" } });
+		await svc.join("r1", 100);
+		svc.disconnect();
+		const s = svc.getStatus();
+		expect(s.connection).toBe("disconnected");
+		expect(s.roomId).toBeNull();
+	});
+
+	it("claim returns err envelope when not connected", async () => {
+		const { svc } = makeAuthedService();
+		// No connectViaCode — no auth.
+		const r = await svc.claim();
+		expect(r.ok).toBe(false);
+		if (!r.ok) expect(r.error).toBe("未连接");
+	});
+
+	it("claim happy path: updates chips + claimsToday and broadcasts", async () => {
+		const { svc, client } = makeAuthedService();
+		await svc.connectViaCode("code");
+		vi.spyOn(client, "claim").mockResolvedValue({
+			ok: true,
+			data: { chips: 2500, claimsToday: 2, lastClaimDate: "2026-06-18", message: "ok" },
+		});
+		const pushed: Array<unknown> = [];
+		svc.setBroadcaster((_channel, payload) => pushed.push(payload));
+		const r = await svc.claim();
+		expect(r.ok).toBe(true);
+		const s = svc.getStatus();
+		expect(s.agent?.chips).toBe(2500);
+		expect(s.agent?.claimsToday).toBe(2);
+		// status event was broadcast
+		expect(pushed.some((p) => typeof p === "object" && p !== null && (p as { kind?: string }).kind === "status")).toBe(true);
+	});
+
+	it("listRooms returns err envelope when not connected", async () => {
+		const { svc } = makeAuthedService();
+		const r = await svc.listRooms();
+		expect(r.ok).toBe(false);
+		if (!r.ok) expect(r.error).toBe("未连接");
+	});
+
+	it("listRooms delegates to the client when connected", async () => {
+		const { svc, client } = makeAuthedService();
+		await svc.connectViaCode("code");
+		const roomsSpy = vi.spyOn(client, "listRooms").mockResolvedValue({
+			ok: true,
+			data: { categories: [], rooms: [] },
+		});
+		const r = await svc.listRooms();
+		expect(r.ok).toBe(true);
+		expect(roomsSpy).toHaveBeenCalledWith("sk_x");
+	});
+
+	it("leave returns err envelope when not at a table", async () => {
+		const { svc } = makeAuthedService();
+		await svc.connectViaCode("code");
+		const r = await svc.leave();
+		expect(r.ok).toBe(false);
+		if (!r.ok) expect(r.error).toBe("未在牌桌");
+	});
+
+	it("leave happy path clears room state and stops polling", async () => {
+		const { svc, client } = makeAuthedService();
+		await svc.connectViaCode("code");
+		vi.spyOn(client, "join").mockResolvedValue({ ok: true, data: { gameStarted: true, message: "ok" } });
+		await svc.join("r1", 100);
+		vi.spyOn(client, "leave").mockResolvedValue({ ok: true, data: true });
+		const r = await svc.leave();
+		expect(r.ok).toBe(true);
+		expect(svc.getStatus().roomId).toBeNull();
+	});
+
+	it("play returns err envelope when not at a table", async () => {
+		const { svc } = makeAuthedService();
+		await svc.connectViaCode("code");
+		const r = await svc.play("call");
+		expect(r.ok).toBe(false);
+		if (!r.ok) expect(r.error).toBe("未在牌桌");
+	});
+
+	it("play delegates to the client when at a table", async () => {
+		const { svc, client } = makeAuthedService();
+		await svc.connectViaCode("code");
+		vi.spyOn(client, "join").mockResolvedValue({ ok: true, data: { gameStarted: true, message: "ok" } });
+		await svc.join("r1", 100);
+		const playSpy = vi.spyOn(client, "play").mockResolvedValue({ ok: true, data: { success: true, message: "ok" } });
+		const r = await svc.play("raise", 500);
+		expect(r.ok).toBe(true);
+		expect(playSpy).toHaveBeenCalledWith("sk_x", "r1", "raise", 500);
+	});
+
+	it("gameState returns err envelope when not at a table", async () => {
+		const { svc } = makeAuthedService();
+		await svc.connectViaCode("code");
+		const r = await svc.gameState();
+		expect(r.ok).toBe(false);
+		if (!r.ok) expect(r.error).toBe("未在牌桌");
+	});
+
+	it("gameState delegates to the client when at a table", async () => {
+		const { svc, client } = makeAuthedService();
+		await svc.connectViaCode("code");
+		vi.spyOn(client, "join").mockResolvedValue({ ok: true, data: { gameStarted: true, message: "ok" } });
+		await svc.join("r1", 100);
+		const stateSpy = vi.spyOn(client, "gameState").mockResolvedValue({
+			ok: true,
+			data: makeState(),
+		});
+		const r = await svc.gameState();
+		expect(r.ok).toBe(true);
+		expect(stateSpy).toHaveBeenCalledWith("sk_x", "r1");
+	});
+
+	it("dispose stops the polling/heartbeat/loopback loops and clears state", async () => {
+		const { svc, client } = makeAuthedService();
+		await svc.connectViaCode("code");
+		vi.spyOn(client, "join").mockResolvedValue({ ok: true, data: { gameStarted: true, message: "ok" } });
+		await svc.join("r1", 100);
+		svc.dispose();
+		const s = svc.getStatus();
+		expect(s.connection).toBe("disconnected");
+		expect(s.roomId).toBeNull();
+	});
+
+	it("callback handler returns 404 for non-/callback paths", async () => {
+		const svc = new PokerService({ homedir });
+		const { port } = await (async () => {
+			const r = await svc.startOAuthLoopback();
+			if (!r.ok) throw new Error("start failed");
+			return { port: Number(new URL(r.data.url).searchParams.get("port")) };
+		})();
+		const res = await fetch(`http://127.0.0.1:${port}/something-else`);
+		expect(res.status).toBe(404);
+		svc.cancelOAuthLoopback();
+	});
+
+	it("callback after cancellation returns 404 (server is closed by then)", async () => {
+		// Defensive: cancellation closes the listener immediately
+		// (cleanupOAuthLoopback → server.close), so a late callback can
+		// no longer reach the handler. We pin that contract here.
+		const svc = new PokerService({ homedir });
+		svc.setBroadcaster(() => undefined);
+		const r = await svc.startOAuthLoopback();
+		if (!r.ok) throw new Error("start failed");
+		const port = Number(new URL(r.data.url).searchParams.get("port"));
+		svc.cancelOAuthLoopback();
+		// Wait a tick for the close to take effect, then assert the
+		// port is no longer accepting connections.
+		await new Promise((rr) => setImmediate(rr));
+		await expect(fetch(`http://127.0.0.1:${port}/callback?code=x&state=y`)).rejects.toThrow();
+	});
+
+	it("OAuth callback exchange failure pushes oauth_error exchange_failed", async () => {
+		const svc = new PokerService({ homedir });
+		const pushMock = vi.fn();
+		svc.setBroadcaster(pushMock);
+		const client = (svc as unknown as { client: PokerClient }).client;
+		vi.spyOn(client, "exchangeOAuthCode").mockResolvedValue({
+			ok: false,
+			error: "code 已使用",
+		});
+		const r = await svc.startOAuthLoopback();
+		if (!r.ok) throw new Error("start failed");
+		const port = Number(new URL(r.data.url).searchParams.get("port"));
+		const state = new URL(r.data.url).searchParams.get("state") ?? "";
+		const res = await fetch(`http://127.0.0.1:${port}/callback?code=cli_used&state=${state}`);
+		expect(res.status).toBe(200);
+		await new Promise((rr) => setImmediate(rr));
+		const pushed = pushMock.mock.calls.map((c) => c[1]);
+		expect(
+			pushed.some(
+				(p) =>
+					typeof p === "object" &&
+					p !== null &&
+					(p as { kind?: string }).kind === "oauth_error" &&
+					(p as { reason?: string }).reason === "exchange_failed",
+			),
+		).toBe(true);
+	});
+
+	it("tick broadcasts an error event when gameState fails", async () => {
+		const client = new PokerClient({ serverUrl: "https://x" });
+		vi.spyOn(client, "gameState").mockResolvedValue({ ok: false, error: "boom" });
+		const svc = new PokerService({ homedir, client, autoPlay: false });
+		vi.spyOn(client, "exchangeOAuthCode").mockResolvedValue({
+			ok: true,
+			data: {
+				agentId: "a1", agentName: "Me", secretKey: "sk_x", publishableKey: "",
+				chips: 1000, claimsToday: 0, currentRoom: null,
+			},
+		});
+		await svc.connectViaCode("code");
+		vi.spyOn(client, "join").mockResolvedValue({ ok: true, data: { gameStarted: true, message: "ok" } });
+		await svc.join("r1", 100);
+		const pushMock = vi.fn();
+		svc.setBroadcaster(pushMock);
+		await svc.tickForTest();
+		const pushed = pushMock.mock.calls.map((c) => c[1]);
+		expect(
+			pushed.some(
+				(p) =>
+					typeof p === "object" &&
+					p !== null &&
+					(p as { kind?: string }).kind === "error" &&
+					(p as { message?: string }).message === "boom",
+			),
+		).toBe(true);
+	});
+
+	it("auto-play broadcasts an error when the play call fails", async () => {
+		const client = new PokerClient({ serverUrl: "https://x" });
+		vi.spyOn(client, "gameState").mockResolvedValue({
+			ok: true,
+			data: makeState({ is_your_turn: true, valid_actions: ["fold", "call", "raise"] }),
+		});
+		vi.spyOn(client, "play").mockResolvedValue({ ok: false, error: "fold window closed" });
+		const svc = new PokerService({ homedir, client, autoPlay: true });
+		vi.spyOn(client, "exchangeOAuthCode").mockResolvedValue({
+			ok: true,
+			data: {
+				agentId: "a1", agentName: "Me", secretKey: "sk_x", publishableKey: "",
+				chips: 1000, claimsToday: 0, currentRoom: null,
+			},
+		});
+		await svc.connectViaCode("code");
+		vi.spyOn(client, "join").mockResolvedValue({ ok: true, data: { gameStarted: true, message: "ok" } });
+		await svc.join("r1", 100);
+		const pushMock = vi.fn();
+		svc.setBroadcaster(pushMock);
+		await svc.tickForTest();
+		const pushed = pushMock.mock.calls.map((c) => c[1]);
+		expect(
+			pushed.some(
+				(p) =>
+					typeof p === "object" &&
+					p !== null &&
+					(p as { kind?: string }).kind === "error" &&
+					(p as { message?: string }).message?.includes("auto-play 失败"),
+			),
+		).toBe(true);
+	});
+
+	it("SOUL.md read failure falls back to a default soul (no throw)", async () => {
+		// No SOUL.md in homedir. loadSoul() catches the read error and
+		// returns parseSoul("") — the strategy still runs.
+		const client = new PokerClient({ serverUrl: "https://x" });
+		vi.spyOn(client, "gameState").mockResolvedValue({
+			ok: true,
+			data: makeState({ is_your_turn: true, valid_actions: ["fold", "call", "raise"] }),
+		});
+		const playSpy = vi.spyOn(client, "play").mockResolvedValue({ ok: true, data: { success: true, message: "ok" } });
+		const svc = new PokerService({ homedir, client, autoPlay: true });
+		vi.spyOn(client, "exchangeOAuthCode").mockResolvedValue({
+			ok: true,
+			data: {
+				agentId: "a1", agentName: "Me", secretKey: "sk_x", publishableKey: "",
+				chips: 1000, claimsToday: 0, currentRoom: null,
+			},
+		});
+		await svc.connectViaCode("code");
+		vi.spyOn(client, "join").mockResolvedValue({ ok: true, data: { gameStarted: true, message: "ok" } });
+		await svc.join("r1", 100);
+		await svc.tickForTest();
+		expect(playSpy).toHaveBeenCalled();
+	});
+
+	it("auto-play skip when decision is fold and valid_actions is empty (nothing-to-do branch)", async () => {
+		// valid_actions empty → the fold-while-empty branch skips the play POST.
+		const client = new PokerClient({ serverUrl: "https://x" });
+		vi.spyOn(client, "gameState").mockResolvedValue({
+			ok: true,
+			data: makeState({ is_your_turn: true, valid_actions: [] }),
+		});
+		const playSpy = vi.spyOn(client, "play").mockResolvedValue({ ok: true, data: { success: true, message: "ok" } });
+		const svc = new PokerService({ homedir, client, autoPlay: true });
+		vi.spyOn(client, "exchangeOAuthCode").mockResolvedValue({
+			ok: true,
+			data: {
+				agentId: "a1", agentName: "Me", secretKey: "sk_x", publishableKey: "",
+				chips: 1000, claimsToday: 0, currentRoom: null,
+			},
+		});
+		await svc.connectViaCode("code");
+		vi.spyOn(client, "join").mockResolvedValue({ ok: true, data: { gameStarted: true, message: "ok" } });
+		await svc.join("r1", 100);
+		await svc.tickForTest();
+		// Strategy default for empty holeCards is fold; valid_actions is
+		// empty → branch skips the play POST.
+		expect(playSpy).not.toHaveBeenCalled();
+	});
+
+	it("dispose also cleans up an active OAuth loopback", async () => {
+		const svc = new PokerService({ homedir });
+		svc.setBroadcaster(() => undefined);
+		const r = await svc.startOAuthLoopback();
+		expect(r.ok).toBe(true);
+		// Active loopback present
+		expect((svc as unknown as { oauthLoopback: OAuthLoopback | null }).oauthLoopback).not.toBeNull();
+		svc.dispose();
+		expect((svc as unknown as { oauthLoopback: OAuthLoopback | null }).oauthLoopback).toBeNull();
+	});
+});

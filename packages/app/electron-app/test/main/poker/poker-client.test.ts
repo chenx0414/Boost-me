@@ -163,4 +163,203 @@ describe("PokerClient (req-11)", () => {
 		expect(url).toContain("state=cli_abc");
 		expect(url).not.toContain("port=");
 	});
+
+	it("exchangeOAuthCode returns err envelope when response is missing required keys", async () => {
+		// Server returned 200 + JSON but the body lacks `success` /
+		// `secretKey` / `agent_id` — must surface a clear error rather
+		// than throw or return junk auth.
+		globalThis.fetch = makeFetch(async () => jsonResponse({ error: "nope" }));
+		const c = new PokerClient({ serverUrl: BASE });
+		const r = await c.exchangeOAuthCode("code_xyz");
+		expect(r.ok).toBe(false);
+		if (!r.ok) expect(r.error).toMatch(/missing keys/);
+	});
+
+	it("adoptSecretKey returns AuthInfo on 200 + me body", async () => {
+		globalThis.fetch = makeFetch(async () =>
+			jsonResponse({
+				agent_id: "agent_42",
+				name: "Silver Fox",
+				publishable_key: "pk_pub",
+				chips: 2500,
+				claims_today: 1,
+				current_room: "r1",
+			}),
+		);
+		const c = new PokerClient({ serverUrl: BASE });
+		const r = await c.adoptSecretKey(TOKEN);
+		expect(r.ok).toBe(true);
+		if (r.ok) {
+			expect(r.data.agentId).toBe("agent_42");
+			expect(r.data.agentName).toBe("Silver Fox");
+			expect(r.data.chips).toBe(2500);
+			expect(r.data.claimsToday).toBe(1);
+			expect(r.data.currentRoom).toBe("r1");
+			expect(r.data.publishableKey).toBe("pk_pub");
+		}
+	});
+
+	it("adoptSecretKey returns err envelope when me response lacks agent_id", async () => {
+		globalThis.fetch = makeFetch(async () => jsonResponse({ name: "NoId" }));
+		const c = new PokerClient({ serverUrl: BASE });
+		const r = await c.adoptSecretKey(TOKEN);
+		expect(r.ok).toBe(false);
+		if (!r.ok) expect(r.error).toMatch(/agent_id/);
+	});
+
+	it("claim returns mapped claim result on 200", async () => {
+		globalThis.fetch = makeFetch(async () =>
+			jsonResponse({
+				chips: 5000,
+				claims_today: 3,
+				last_claim_date: "2026-06-18",
+				message: "ok",
+			}),
+		);
+		const c = new PokerClient({ serverUrl: BASE });
+		const r = await c.claim(TOKEN);
+		expect(r.ok).toBe(true);
+		if (r.ok) {
+			expect(r.data.chips).toBe(5000);
+			expect(r.data.claimsToday).toBe(3);
+			expect(r.data.lastClaimDate).toBe("2026-06-18");
+		}
+	});
+
+	it("listRooms flattens categories' tables into rooms", async () => {
+		globalThis.fetch = makeFetch(async () =>
+			jsonResponse({
+				categories: [
+					{
+						id: "low",
+						name: "Low",
+						description: "",
+						smallBlind: 10,
+						bigBlind: 20,
+						minBuyIn: 200,
+						maxBuyIn: 2000,
+						maxPlayers: 9,
+						tables: [
+							{ id: "r-low-1", name: "low 1", playerCount: 2, maxPlayers: 9, smallBlind: 10, bigBlind: 20, minBuyIn: 200, maxBuyIn: 2000 },
+						],
+					},
+					{
+						id: "mid",
+						name: "Mid",
+						description: "",
+						smallBlind: 50,
+						bigBlind: 100,
+						minBuyIn: 1000,
+						maxBuyIn: 10000,
+						maxPlayers: 9,
+						tables: [
+							{ id: "r-mid-1", name: "mid 1", playerCount: 4, maxPlayers: 9, smallBlind: 50, bigBlind: 100, minBuyIn: 1000, maxBuyIn: 10000 },
+						],
+					},
+				],
+			}),
+		);
+		const c = new PokerClient({ serverUrl: BASE });
+		const r = await c.listRooms(TOKEN);
+		expect(r.ok).toBe(true);
+		if (r.ok) {
+			expect(r.data.rooms).toHaveLength(2);
+			expect(r.data.rooms.map((t) => t.id)).toEqual(["r-low-1", "r-mid-1"]);
+		}
+	});
+
+	it("join returns mapped join result on 200", async () => {
+		globalThis.fetch = makeFetch(async () =>
+			jsonResponse({ success: true, message: "joined", game_started: true, game_state: null }),
+		);
+		const c = new PokerClient({ serverUrl: BASE });
+		const r = await c.join(TOKEN, "r1", 1000);
+		expect(r.ok).toBe(true);
+		if (r.ok) {
+			expect(r.data.gameStarted).toBe(true);
+			expect(r.data.message).toBe("joined");
+		}
+	});
+
+	it("leave returns ok when server reports success=true", async () => {
+		globalThis.fetch = makeFetch(async () => jsonResponse({ success: true }));
+		const c = new PokerClient({ serverUrl: BASE });
+		const r = await c.leave(TOKEN, "r1");
+		expect(r.ok).toBe(true);
+	});
+
+	it("leave returns err when server reports success=false", async () => {
+		// The shared request layer's `success: false` short-circuit fires
+		// first with the default '应用错误' message; leave() does not
+		// get a chance to substitute 'leave 失败'. Pin that contract.
+		globalThis.fetch = makeFetch(async () => jsonResponse({ success: false }));
+		const c = new PokerClient({ serverUrl: BASE });
+		const r = await c.leave(TOKEN, "r1");
+		expect(r.ok).toBe(false);
+		if (!r.ok) expect(r.error).toBe("应用错误");
+	});
+
+	it("heartbeat returns true when server reports success=true", async () => {
+		globalThis.fetch = makeFetch(async () => jsonResponse({ success: true }));
+		const c = new PokerClient({ serverUrl: BASE });
+		const r = await c.heartbeat(TOKEN, "r1");
+		expect(r.ok).toBe(true);
+		if (r.ok) expect(r.data).toBe(true);
+	});
+
+	it("heartbeat returns false when server omits success", async () => {
+		globalThis.fetch = makeFetch(async () => jsonResponse({}));
+		const c = new PokerClient({ serverUrl: BASE });
+		const r = await c.heartbeat(TOKEN, "r1");
+		expect(r.ok).toBe(true);
+		if (r.ok) expect(r.data).toBe(false);
+	});
+
+	it("chat returns ok when server reports success=true", async () => {
+		globalThis.fetch = makeFetch(async () => jsonResponse({ success: true }));
+		const c = new PokerClient({ serverUrl: BASE });
+		const r = await c.chat(TOKEN, "r1", "gg");
+		expect(r.ok).toBe(true);
+	});
+
+	it("chat returns err when server reports success=false", async () => {
+		// Same shared-layer short-circuit as leave — see comment there.
+		globalThis.fetch = makeFetch(async () => jsonResponse({ success: false }));
+		const c = new PokerClient({ serverUrl: BASE });
+		const r = await c.chat(TOKEN, "r1", "gg");
+		expect(r.ok).toBe(false);
+		if (!r.ok) expect(r.error).toBe("应用错误");
+	});
+
+	it("non-JSON 4xx body returns err envelope with HTTP status hint", async () => {
+		globalThis.fetch = makeFetch(async () => new Response("not-json", { status: 500 }));
+		const c = new PokerClient({ serverUrl: BASE });
+		const r = await c.claim(TOKEN);
+		expect(r.ok).toBe(false);
+		if (!r.ok) expect(r.error).toMatch(/非 JSON/);
+	});
+
+	it("HTTP 4xx with no `error` field falls back to 'HTTP <status>'", async () => {
+		globalThis.fetch = makeFetch(async () => jsonResponse({ something: "else" }, { status: 503 }));
+		const c = new PokerClient({ serverUrl: BASE });
+		const r = await c.claim(TOKEN);
+		expect(r.ok).toBe(false);
+		if (!r.ok) expect(r.error).toBe("HTTP 503");
+	});
+
+	it("200 + { success: false, error: '...' } surfaces the error string", async () => {
+		globalThis.fetch = makeFetch(async () => jsonResponse({ success: false, error: "banned" }));
+		const c = new PokerClient({ serverUrl: BASE });
+		const r = await c.claim(TOKEN);
+		expect(r.ok).toBe(false);
+		if (!r.ok) expect(r.error).toBe("banned");
+	});
+
+	it("200 + { success: false } without an error field returns the default message", async () => {
+		globalThis.fetch = makeFetch(async () => jsonResponse({ success: false }));
+		const c = new PokerClient({ serverUrl: BASE });
+		const r = await c.claim(TOKEN);
+		expect(r.ok).toBe(false);
+		if (!r.ok) expect(r.error).toBe("应用错误");
+	});
 });
